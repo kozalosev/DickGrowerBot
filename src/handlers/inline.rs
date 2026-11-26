@@ -70,7 +70,7 @@ impl InlineCommand {
     /// Whether the command has anything to offer under this config.
     fn is_available(&self, config: &AppConfig) -> bool {
         match self {
-            InlineCommand::Shrinks => config.daily_shrink.enabled(),
+            InlineCommand::Shrinks => config.regular_shrink.enabled(),
             InlineCommand::Buy => config.auction_bot.is_some(),
             InlineCommand::Donate => config.donate_url.is_some(),
             _ => true,

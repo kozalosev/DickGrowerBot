@@ -201,10 +201,10 @@ that the network to Telegram drops answers. A message deleted by somebody during
 waited is counted as ours; that is rare enough not to matter.
 
 **The shrink broadcast exempts only the failed connection**, with
-`DAILY_SHRINK_BROADCAST_RETRY_DELAY`, and its rows end at the next run, as `expired`. A timed-out
+`REGULAR_SHRINK_BROADCAST_RETRY_DELAY`, and its rows end at the next run, as `expired`. A timed-out
 `sendMessage` may have been delivered, and repeating it posts the summary again; exempting it would
 let a request whose answers keep getting lost post one every minute for a day. So a timeout there
-still counts towards `DAILY_SHRINK_BROADCAST_MAX_ATTEMPTS`.
+still counts towards `REGULAR_SHRINK_BROADCAST_MAX_ATTEMPTS`.
 
 **The counter counts endings, one per message.** `self_destruction_total{group,kind,outcome}` grows
 only when a row reaches a terminal state, and the `outcome` values are those states — a rate, where
@@ -321,7 +321,7 @@ stays behind it at `debug`, for the row that crosses the line while the worker i
 headroom under `MAX_AGE` allows for exactly that one.
 
 A worker that hangs therefore also stops the only thing that clears up after it, so
-`self_destruction_last_tick_timestamp_seconds` is what says it happened (see the gauges in `daily-shrink.md`).
+`self_destruction_last_tick_timestamp_seconds` is what says it happened (see the gauges in `regular-shrink.md`).
 
 The command behind an answer is a row of its own (`message_kind = 'command'`), scheduled at
 `fire_after + warning` so that both messages disappear together — a user's message can't be edited

@@ -103,14 +103,14 @@ async fn shrink_all(shrinks: &repo::Shrinks, ratio: Ratio, grace_days: DaysCount
             .await.expect("couldn't read a batch of chats");
         let Some(last) = batch.last().copied() else { break };
         after = Some(last);
-        total += shrinks.perform_daily_shrink(&batch, ratio, grace_days, ramp_up_days)
-            .await.expect("couldn't perform the daily shrink");
+        total += shrinks.perform_regular_shrink(&batch, ratio, grace_days, ramp_up_days)
+            .await.expect("couldn't perform the regular shrink");
     }
     total
 }
 
 #[tokio::test]
-async fn test_perform_daily_shrink() {
+async fn test_perform_regular_shrink() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
@@ -170,7 +170,7 @@ async fn test_perform_daily_shrink() {
 /// A chat the bot can't post to keeps shrinking — only the broadcast is skipped, and the scheduler
 /// needs the flag to know that.
 #[tokio::test]
-async fn test_perform_daily_shrink_reports_unreachable_chats() {
+async fn test_perform_regular_shrink_reports_unreachable_chats() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, chats, .. } = repos(&db);
 
@@ -205,7 +205,7 @@ async fn test_perform_daily_shrink_reports_unreachable_chats() {
 /// A chat known only by its `chat_instance` can't be messaged proactively at all, so it shrinks
 /// without ever being queued. Its members still see the events through the `shrinks` command.
 #[tokio::test]
-async fn test_perform_daily_shrink_queues_nothing_for_an_inline_only_chat() {
+async fn test_perform_regular_shrink_queues_nothing_for_an_inline_only_chat() {
     let db = fresh_db().await;
     let repo::Repositories { shrinks, users, .. } = repos(&db);
 
@@ -229,7 +229,7 @@ async fn test_perform_daily_shrink_queues_nothing_for_an_inline_only_chat() {
 /// The unique index is what keeps a chat from being told twice about the same day, however often
 /// the run is repeated — the property that makes re-running a partly failed day safe.
 #[tokio::test]
-async fn test_perform_daily_shrink_queues_one_summary_per_chat_and_day() {
+async fn test_perform_regular_shrink_queues_one_summary_per_chat_and_day() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
@@ -251,7 +251,7 @@ async fn test_perform_daily_shrink_queues_one_summary_per_chat_and_day() {
     // second length change nor a second summary.
     let batch = shrinks.select_chats_batch(None, BATCH_SIZE)
         .await.expect("couldn't read a batch of chats");
-    let repeated = shrinks.perform_daily_shrink(&batch, literal!(Ratio = 0.1), GRACE_DAYS, NO_RAMP).await;
+    let repeated = shrinks.perform_regular_shrink(&batch, literal!(Ratio = 0.1), GRACE_DAYS, NO_RAMP).await;
     assert!(repeated.is_err(), "shrinking the same chat twice in one day must not go through");
 
     assert_eq!(length_of(&db, victim_uid, chat_id).await, 90);
@@ -259,7 +259,7 @@ async fn test_perform_daily_shrink_queues_one_summary_per_chat_and_day() {
 }
 
 #[tokio::test]
-async fn test_perform_daily_shrink_ramps_up_the_ratio() {
+async fn test_perform_regular_shrink_ramps_up_the_ratio() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
@@ -303,7 +303,7 @@ async fn test_perform_daily_shrink_ramps_up_the_ratio() {
 /// current length so it can never be shrunk past 0 into negative territory. This pins down the
 /// terminal step directly: a 1 cm dick with a tiny ratio still loses exactly 1 cm, landing on 0.
 #[tokio::test]
-async fn test_perform_daily_shrink_floor_reaches_exactly_zero() {
+async fn test_perform_regular_shrink_floor_reaches_exactly_zero() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
@@ -327,7 +327,7 @@ async fn test_perform_daily_shrink_floor_reaches_exactly_zero() {
 }
 
 /// `DaysCount` wraps a `u32`; a `grace_days` above `i32::MAX` (but still a perfectly valid `u32`,
-/// e.g. from a misconfigured `DAILY_SHRINK_INACTIVITY_DAYS`) used to get bound into the query as `.value() as
+/// e.g. from a misconfigured `REGULAR_SHRINK_INACTIVITY_DAYS`) used to get bound into the query as `.value() as
 /// i32`, which silently flipped negative on overflow — turning "hasn't grown in N days" into
 /// "grown within N days" and shrinking *everyone*, including dicks grown moments ago, with no
 /// error anywhere. `DaysCount` now embeds directly (`u32` bumped to `i64`/`bigint` on the wire,
@@ -335,7 +335,7 @@ async fn test_perform_daily_shrink_floor_reaches_exactly_zero() {
 /// now surfaces as a genuine Postgres error instead of silently corrupting the result — fail loud,
 /// not silently wrong. Nothing gets shrunk on this call, so it's a safe failure mode too.
 #[tokio::test]
-async fn test_perform_daily_shrink_rejects_overflowing_grace_days_instead_of_wrapping() {
+async fn test_perform_regular_shrink_rejects_overflowing_grace_days_instead_of_wrapping() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
@@ -352,7 +352,7 @@ async fn test_perform_daily_shrink_rejects_overflowing_grace_days_instead_of_wra
 
     let absurd_grace_days = DaysCount::new(3_000_000_000); // > i32::MAX (~2.15 billion), valid u32
     let chat_ids = &[internal(chat_id)];
-    let result = shrinks.perform_daily_shrink(chat_ids, literal!(Ratio = 0.5), absurd_grace_days, NO_RAMP).await;
+    let result = shrinks.perform_regular_shrink(chat_ids, literal!(Ratio = 0.5), absurd_grace_days, NO_RAMP).await;
 
     assert!(result.is_err(), "an out-of-range grace_days must error, not silently wrap to negative");
     assert_eq!(length_of(&db, victim_uid, chat_id).await, 100,

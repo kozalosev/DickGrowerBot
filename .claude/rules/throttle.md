@@ -53,7 +53,7 @@ it pause every chat, because that points to the bot-wide limit rather than to on
 `telegram_request_errors_total{kind="rate_limited"}`: a steady stream of those means the limits
 should come down.
 
-A hang *inside* the throttle (see `DAILY_SHRINK_BROADCAST_SEND_TIMEOUT` in `daily-shrink.md`) now
+A hang *inside* the throttle (see `REGULAR_SHRINK_BROADCAST_SEND_TIMEOUT` in `regular-shrink.md`) now
 stops the answers to users too, not only the broadcast. Only the broadcast has a timeout around its
 sends.
 

@@ -183,21 +183,21 @@ pub static ANNOUNCEMENT_SHOWN: Lazy<AnnouncementCounter> = Lazy::new(||
     AnnouncementCounter::new("announcement_shown_total", "count of announcements shown at the end of the Dick of the Day message, split by the recipient's language"));
 pub static CHAT_MIGRATION: Lazy<ChatMigrationCounter> = Lazy::new(||
     ChatMigrationCounter::new("chat_migration_total", "count of group to supergroup migrations the bot witnessed, by outcome: migrated when the chat came across whole, migrated_unanchored when it came across but left its inline half behind, untraceable when it wasn't known by its old id at all, conflict when both ids already had a row of their own"));
-pub static DAILY_SHRINK: Lazy<DailyShrinkCounters> = Lazy::new(DailyShrinkCounters::new);
-pub static DAILY_SHRINK_LAST_RUN_TIMESTAMP: Lazy<Gauge> = Lazy::new(||
-    Gauge::new("daily_shrink_last_run_timestamp_seconds", "the moment the last logged shrink was scheduled for (its date at DAILY_SHRINK_TIME, UTC), as a Unix timestamp. Read from the database rather than counted in this process, so it survives a restart: alert when time() minus this passes daily_shrink_period_seconds plus two hours"));
-pub static DAILY_SHRINK_PERIOD: Lazy<Gauge> = Lazy::new(||
-    Gauge::new("daily_shrink_period_seconds", "the value of DAILY_SHRINK_PERIOD_DAYS in seconds, so that the alert on daily_shrink_last_run_timestamp_seconds can allow for the days without a run"));
-pub static DAILY_SHRINK_BROADCAST_PENDING: Lazy<Gauge> = Lazy::new(||
-    Gauge::new("daily_shrink_broadcast_pending", "number of shrink summaries the chats are still owed; a number that only grows means the worker stopped draining the queue"));
-pub static DAILY_SHRINK_BROADCAST_LAST_TICK_TIMESTAMP: Lazy<Gauge> = Lazy::new(||
-    Gauge::new("daily_shrink_broadcast_last_tick_timestamp_seconds", "when the worker's loop last came back around to ticker.tick(), as a Unix timestamp. Set at the very top of every iteration, before a summary is claimed or sent, so a tick stuck inside one send (or inside claim_due) is visible within a poll interval or two — far sooner than daily_shrink_broadcast_pending crossing the six-hour alert threshold. Alert when time() minus this passes a few times DAILY_SHRINK_BROADCAST_POLL"));
-pub static DAILY_SHRINK_BROADCAST_BATCH_SIZE: Lazy<Histogram> = Lazy::new(||
-    Histogram::new("daily_shrink_broadcast_batch_size",
-        "how many summaries one run of the worker took. Read it together with the duration of that run: short batches and long runs mean Telegram is slow, while batches that reach daily_shrink_broadcast_batch_limit mean the queue is full",
+pub static REGULAR_SHRINK: Lazy<RegularShrinkCounters> = Lazy::new(RegularShrinkCounters::new);
+pub static REGULAR_SHRINK_LAST_RUN_TIMESTAMP: Lazy<Gauge> = Lazy::new(||
+    Gauge::new("regular_shrink_last_run_timestamp_seconds", "the moment the last logged shrink was scheduled for (its date at REGULAR_SHRINK_TIME, UTC), as a Unix timestamp. Read from the database rather than counted in this process, so it survives a restart: alert when time() minus this passes regular_shrink_period_seconds plus two hours"));
+pub static REGULAR_SHRINK_PERIOD: Lazy<Gauge> = Lazy::new(||
+    Gauge::new("regular_shrink_period_seconds", "the value of REGULAR_SHRINK_PERIOD_DAYS in seconds, so that the alert on regular_shrink_last_run_timestamp_seconds can allow for the days without a run"));
+pub static REGULAR_SHRINK_BROADCAST_PENDING: Lazy<Gauge> = Lazy::new(||
+    Gauge::new("regular_shrink_broadcast_pending", "number of shrink summaries the chats are still owed; a number that only grows means the worker stopped draining the queue"));
+pub static REGULAR_SHRINK_BROADCAST_LAST_TICK_TIMESTAMP: Lazy<Gauge> = Lazy::new(||
+    Gauge::new("regular_shrink_broadcast_last_tick_timestamp_seconds", "when the worker's loop last came back around to ticker.tick(), as a Unix timestamp. Set at the very top of every iteration, before a summary is claimed or sent, so a tick stuck inside one send (or inside claim_due) is visible within a poll interval or two — far sooner than regular_shrink_broadcast_pending crossing the six-hour alert threshold. Alert when time() minus this passes a few times REGULAR_SHRINK_BROADCAST_POLL"));
+pub static REGULAR_SHRINK_BROADCAST_BATCH_SIZE: Lazy<Histogram> = Lazy::new(||
+    Histogram::new("regular_shrink_broadcast_batch_size",
+        "how many summaries one run of the worker took. Read it together with the duration of that run: short batches and long runs mean Telegram is slow, while batches that reach regular_shrink_broadcast_batch_limit mean the queue is full",
         &[0.0, 1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0]));
-pub static DAILY_SHRINK_BROADCAST_BATCH_LIMIT: Lazy<Gauge> = Lazy::new(||
-    Gauge::new("daily_shrink_broadcast_batch_limit", "the value of DAILY_SHRINK_BROADCAST_BATCH_SIZE, so that a graph can tell a full batch from a small one without knowing the setting"));
+pub static REGULAR_SHRINK_BROADCAST_BATCH_LIMIT: Lazy<Gauge> = Lazy::new(||
+    Gauge::new("regular_shrink_broadcast_batch_limit", "the value of REGULAR_SHRINK_BROADCAST_BATCH_SIZE, so that a graph can tell a full batch from a small one without knowing the setting"));
 pub static TELEGRAM_REQUEST_ERRORS: Lazy<TelegramRequestErrorCounters> = Lazy::new(||
     TelegramRequestErrorCounters::new("telegram_request_errors_total", "count of failed requests to the Telegram Bot API, split by kind (connect/timeout/network/api/rate_limited/too_long/stale_query/not_modified/message_gone/other). A spike of connect/timeout is the DPI-stalling signal; rate_limited means Telegram asked the bot to slow down, so the THROTTLE_* limits are set too high; too_long means a text went over Telegram's 4096 characters"));
 pub static TELEGRAM_REQUEST_DURATION: Lazy<TelegramRequestDuration> = Lazy::new(||
@@ -229,9 +229,9 @@ pub static DB_POOL_CONNECTION_AGE_SECONDS: Lazy<Histogram> = Lazy::new(||
 pub static TASK_WEBHOOK_SERVER: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("webhook_http_server"));
 pub static TASK_POLLING_DISPATCHER: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("polling_dispatcher"));
 pub static TASK_METRICS_SERVER: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("metrics_http_server"));
-pub static TASK_DAILY_SHRINK: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("daily_shrink"));
-pub static TASK_DAILY_SHRINK_BROADCAST: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("daily_shrink_broadcast"));
-pub static TASK_DAILY_SHRINK_BROADCAST_CLEANING: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("daily_shrink_broadcast_cleaning"));
+pub static TASK_REGULAR_SHRINK: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("regular_shrink"));
+pub static TASK_REGULAR_SHRINK_BROADCAST: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("regular_shrink_broadcast"));
+pub static TASK_REGULAR_SHRINK_BROADCAST_CLEANING: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("regular_shrink_broadcast_cleaning"));
 pub static TASK_SELF_DESTRUCTION: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("self_destruction"));
 pub static TASK_SELF_DESTRUCTION_CLEANING: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("self_destruction_cleaning"));
 pub static TASK_CACHE_SWEEPER: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("cache_sweeper"));
@@ -333,7 +333,7 @@ fn force_registration() {
     Lazy::force(&SELF_DESTRUCTION_RETRIES);
     Lazy::force(&ANNOUNCEMENT_SHOWN);
     Lazy::force(&CHAT_MIGRATION);
-    Lazy::force(&DAILY_SHRINK);
+    Lazy::force(&REGULAR_SHRINK);
     Lazy::force(&TELEGRAM_REQUEST_ERRORS);
     Lazy::force(&TELEGRAM_REQUEST_DURATION);
     Lazy::force(&TELEGRAM_THROTTLE_QUEUE_FULL);
@@ -1064,13 +1064,13 @@ pub struct ThresholdCurve {
     thresholds: &'static [u64],
 }
 
-/// Counters of the daily shrink job: the runs, the shrunk dicks, and the summaries the chats are
+/// Counters of the regular shrink job: the runs, the shrunk dicks, and the summaries the chats are
 /// owed. Without them the job is visible in the logs only.
 ///
-/// Whether the scheduler is alive is answered by `daily_shrink_last_run_timestamp_seconds` rather than by
+/// Whether the scheduler is alive is answered by `regular_shrink_last_run_timestamp_seconds` rather than by
 /// any of these: a counter that moves once a day reads zero both when nothing happened and when
 /// nobody scraped it before the process restarted, and nothing afterward tells the two apart.
-pub struct DailyShrinkCounters {
+pub struct RegularShrinkCounters {
     runs: CounterVec,
     victims: CounterVec,
     broadcasts: CounterVec,
@@ -1094,15 +1094,15 @@ impl ThresholdCurve {
     }
 }
 
-impl DailyShrinkCounters {
+impl RegularShrinkCounters {
     fn new() -> Self {
-        let runs = CounterVec::new("daily_shrink_run_total",
-            "count of daily shrink runs by outcome: succeeded when dicks were shrunk, empty when there was nothing to shrink today, failed when at least one batch of the run errored", &["outcome"]);
-        let victims = CounterVec::new("daily_shrink_victims_total",
+        let runs = CounterVec::new("regular_shrink_run_total",
+            "count of regular shrink runs by outcome: succeeded when dicks were shrunk, empty when there was nothing to shrink today, failed when at least one batch of the run errored", &["outcome"]);
+        let victims = CounterVec::new("regular_shrink_victims_total",
             "count of dicks shrunk, by how their owners get to hear about it: broadcast when their chat can be messaged, inline_only when it can't and the shrinks command is the only way to see it, unreachable when the bot can't post to their chat anymore", &["delivery"]);
-        let broadcasts = CounterVec::new("daily_shrink_broadcast_total",
+        let broadcasts = CounterVec::new("regular_shrink_broadcast_total",
             "count of per-chat shrink summaries by outcome, one sample per chat and not per victim: sent, unreachable when Telegram rejected it because the bot can't post to that chat at all (which marks the chat), expired when it waited until it stopped being worth sending, failed when every attempt failed, and skipped for chats already marked and never queued", &["outcome"]);
-        let retries = Counter::new("daily_shrink_broadcast_retries_total",
+        let retries = Counter::new("regular_shrink_broadcast_retries_total",
             "count of failed attempts to send a summary that were worth another one; not an outcome, so the outcomes above still add up to the number of summaries");
         for outcome in ["succeeded", "empty", "failed"] {
             runs.counter(&[outcome]);
@@ -1305,9 +1305,9 @@ mod tests {
     use crate::config::MessageGroup;
     use crate::domain::objects::OriginalBotKind;
     use crate::repo::{ChatMigrationOutcome, DeletionState, MessageKind};
-    use super::{CHAT_MIGRATION, DAILY_SHRINK, DB_POOL_CONNECTIONS_OPENED, DB_POOL_IDLE_SECONDS,
+    use super::{CHAT_MIGRATION, REGULAR_SHRINK, DB_POOL_CONNECTIONS_OPENED, DB_POOL_IDLE_SECONDS,
                 BROADCAST_LANGUAGE, CMD_IMPORT, import_source_label, DB_POOL_CONNECTION_AGE_SECONDS, SELF_DESTRUCTION, SELF_DESTRUCTION_BATCH_SIZE,
-                SELF_DESTRUCTION_RETRIES, TASK_DAILY_SHRINK, language_label, render_metrics,
+                SELF_DESTRUCTION_RETRIES, TASK_REGULAR_SHRINK, language_label, render_metrics,
                 PROMO_ATTEMPT_USERS, RATE_LIMIT_CHAT_WINDOWS, RATE_LIMIT_USER_WINDOWS, ThresholdCurve, RejectionCounter, RejectionReason, CMD_GROW_REJECTED, CMD_TOP_REJECTED, CMD_LOAN_REJECTED,
                 CMD_DOD_REJECTED, CMD_PVP_REJECTED, CMD_PROMO_REJECTED, CMD_LANGUAGE_REJECTED,
                 CMD_TOPICS_REJECTED, CMD_CLEANUP_REJECTED, CMD_MENTIONS_REJECTED, CMD_SUPPORT_REJECTED};
@@ -1448,14 +1448,14 @@ mod tests {
     /// A `failed` series that appears only after the first failure gives no data at all
     /// before it, and an alert can't tell that from a healthy day.
     #[test]
-    fn every_daily_shrink_series_is_exported() {
-        Lazy::force(&DAILY_SHRINK);
+    fn every_regular_shrink_series_is_exported() {
+        Lazy::force(&REGULAR_SHRINK);
         let rendered = render_metrics();
 
         let expected = [
-            ("daily_shrink_run_total", "outcome", ["succeeded", "empty", "failed"].as_slice()),
-            ("daily_shrink_victims_total", "delivery", ["broadcast", "inline_only", "unreachable"].as_slice()),
-            ("daily_shrink_broadcast_total", "outcome", ["sent", "unreachable", "expired", "failed", "skipped"].as_slice()),
+            ("regular_shrink_run_total", "outcome", ["succeeded", "empty", "failed"].as_slice()),
+            ("regular_shrink_victims_total", "delivery", ["broadcast", "inline_only", "unreachable"].as_slice()),
+            ("regular_shrink_broadcast_total", "outcome", ["sent", "unreachable", "expired", "failed", "skipped"].as_slice()),
         ];
         for (metric, label, values) in expected {
             for value in values {
@@ -1473,14 +1473,14 @@ mod tests {
         Lazy::force(&DB_POOL_CONNECTIONS_OPENED);
         Lazy::force(&DB_POOL_IDLE_SECONDS);
         Lazy::force(&DB_POOL_CONNECTION_AGE_SECONDS);
-        Lazy::force(&TASK_DAILY_SHRINK);
+        Lazy::force(&TASK_REGULAR_SHRINK);
         let rendered = render_metrics();
 
         for series in [
             "db_pool_connections_opened_total",
             "db_pool_connection_idle_seconds_bucket",
             "db_pool_connection_age_seconds_bucket",
-            "tokio_task_instrumented_count{task=\"daily_shrink\"}",
+            "tokio_task_instrumented_count{task=\"regular_shrink\"}",
         ] {
             assert!(rendered.contains(series), "{series} is missing from:\n{rendered}");
         }
@@ -1491,10 +1491,10 @@ mod tests {
     /// dispatcher under a webhook, or the webhook server while polling.
     #[test]
     fn a_task_that_was_never_spawned_is_not_exported() {
-        Lazy::force(&TASK_DAILY_SHRINK);
+        Lazy::force(&TASK_REGULAR_SHRINK);
         let rendered = render_metrics();
 
-        assert!(rendered.contains("task=\"daily_shrink\""), "the collector is not registered at all:\n{rendered}");
+        assert!(rendered.contains("task=\"regular_shrink\""), "the collector is not registered at all:\n{rendered}");
         assert!(!rendered.contains("task=\"polling_dispatcher\""), "an unused task is exported:\n{rendered}");
     }
 

@@ -54,7 +54,7 @@ Two limits are Telegram's, not ours, and both shape the design:
   `(dc_id, peer, message_id, access_hash)` — a message's topic isn't derivable from its own id.
   That half is issue #76.
 
-Because the daily-shrink broadcast replies to nothing, it names the topic outright
+Because the regular-shrink broadcast replies to nothing, it names the topic outright
 (`AllowedTopics::primary()`, the lowest allowed id — a jsonb object has no order to recover).
 That also fixes a failure that predates the feature: a forum whose General topic is closed refuses
 a message sent without a topic. The setup message needs none of this — it only ever goes to legacy

@@ -404,7 +404,7 @@ fn outcome_of_warning(result: Result<(), RequestError>, id: ScheduledDeletionId)
 
 /// The wordings Telegram uses for a bot that may not delete that message and that teloxide has no
 /// variant for. The raw text is all there is to look at, as with the unreachable chats of the
-/// daily shrink.
+/// regular shrink.
 const REFUSAL_ERROR_TEXTS: [&str; 2] = [
     "rights to delete",
     "rights to manage messages",

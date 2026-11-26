@@ -16,9 +16,9 @@ paths:
   - "migrations/51_mention-settings.sql"
 ---
 
-## The daily shrink and its broadcast queue
+## The regular shrink and its broadcast queue
 
-The shrink and the summaries it owes are **two jobs, not one** (issue #154). `run_daily_shrink`
+The shrink and the summaries it owes are **two jobs, not one** (issue #154). `run_regular_shrink`
 applies the decay and writes a row per chat; `scheduler/broadcasts.rs` sends them. Nothing is held
 in memory between the two.
 
@@ -33,7 +33,7 @@ growing. Everything below follows from that.
   committed and its summary is not owed. `Scheduled_Shrink_Broadcasts` (migration 38) is a
   transactional outbox, and that is the property a message broker could not provide: publishing
   after committing is a dual write, and a crash in between loses exactly what this exists to keep.
-* **The run walks the chats in batches** of `DAILY_SHRINK_BATCH_SIZE`, read from `Chats` by keyset
+* **The run walks the chats in batches** of `REGULAR_SHRINK_BATCH_SIZE`, read from `Chats` by keyset
   on the primary key (`select_chats_batch`), so it holds one batch at a time however many chats
   there are. Per chat is the right granularity because that is the granularity a summary has: each
   batch is shrunk by one atomic statement, the locks and the memory are bounded, and a failed batch
@@ -45,7 +45,7 @@ growing. Everything below follows from that.
   chat in eight, because nearly every chat has a neglected dick in it. A batch whose chats have
   nothing stale shrinks nothing and costs an index lookup.
 
-  **`DAILY_SHRINK_BATCH_DELAY` is the pace of that walk**, and zero — running the batches back to
+  **`REGULAR_SHRINK_BATCH_DELAY` is the pace of that walk**, and zero — running the batches back to
   back — is only right when the database has nothing else to do. It does: midnight is when the run
   and the chats being answered compete for the same pool. Nothing waits on this job, so resting
   between batches costs a longer run and nothing else. `200ms` over ~200k chats adds about seven
@@ -84,7 +84,7 @@ growing. Everything below follows from that.
   indexes are complements — `(fire_after) WHERE finished_at IS NULL` for the claim,
   `(finished_at) WHERE finished_at IS NOT NULL` for the cleaner — each leaving out what the other
   is about.
-* **`DAILY_SHRINK_BROADCAST_CONCURRENCY` is the throughput knob**, not the batch size: a run gets through
+* **`REGULAR_SHRINK_BROADCAST_CONCURRENCY` is the throughput knob**, not the batch size: a run gets through
   that many messages per round trip. Keep it under `DATABASE_MAX_CONNECTIONS` — every finished
   summary writes a row — and watch `telegram_request_errors_total{kind="rate_limited"}`.
 * **A rejection teloxide has a variant for is final** (`scheduler::broadcasts::is_final`): Telegram
@@ -94,13 +94,13 @@ growing. Everything below follows from that.
 * **A summary left over from an earlier day is `expired`**, and the day is the key rather than an
   age. The run that queues a day's summaries clears the previous ones first
   (`scheduler::shrink::expire_superseded`, `shrink_date < current_date`), in batches of
-  `DAILY_SHRINK_EXPIRY_BATCH_SIZE` paced by `DAILY_SHRINK_BATCH_DELAY`. Yesterday's list is still news in a chat that reads once a day — but
+  `REGULAR_SHRINK_EXPIRY_BATCH_SIZE` paced by `REGULAR_SHRINK_BATCH_DELAY`. Yesterday's list is still news in a chat that reads once a day — but
   not once today's is ready, because then both arrive together, and chats complained about exactly
   that. Nothing is sent to find this out: there is no age to check in `send` and no request to spend.
 
   **The key has to be the day, not the wall clock.** The enqueue conflicts on
   `(chat_id, shrink_date)` and does nothing for a row that is already there, finished or not. So an
-  expiry that took today's rows with it — a restart with `DAILY_SHRINK_RUN_ON_STARTUP` while the
+  expiry that took today's rows with it — a restart with `REGULAR_SHRINK_RUN_ON_STARTUP` while the
   queue is still draining, or any re-run of the day — would clear the day's broadcast and have
   nothing able to put it back. Keyed on the date, a run never touches its own rows, and re-running a
   day stays idempotent. `a_second_run_of_the_same_day_leaves_its_own_summaries_alone` pins it.
@@ -109,27 +109,27 @@ growing. Everything below follows from that.
   arrives.
 
 ```
-DAILY_SHRINK_RATIO=0.01                # unset or 0 => the whole feature is off, queue included
-DAILY_SHRINK_INACTIVITY_DAYS=7
-DAILY_SHRINK_RAMP_UP_DAYS=7
-DAILY_SHRINK_PERIOD_DAYS=1             # days between two runs; 7 => weekly, always on the same weekday
-DAILY_SHRINK_TIME=00:00                # UTC time of day a run starts at
-DAILY_SHRINK_RUN_ON_STARTUP=false      # run once at startup instead of waiting for the next start
-DAILY_SHRINK_BATCH_SIZE=100            # chats per shrinking statement
-DAILY_SHRINK_BATCH_DELAY=0s            # rest between two batches; 0 => back to back
-DAILY_SHRINK_EXPIRY_BATCH_SIZE=5000    # rows one statement of the nightly cleanup expires
-DAILY_SHRINK_BROADCAST_POLL=5s
-DAILY_SHRINK_BROADCAST_BATCH_SIZE=200  # summaries one run claims
-DAILY_SHRINK_BROADCAST_CONCURRENCY=16  # how many it sends at once — the throughput knob
-DAILY_SHRINK_BROADCAST_LEASE=5m
-DAILY_SHRINK_BROADCAST_SEND_TIMEOUT=30s # backstop for a hang BOT_HTTP_TIMEOUT doesn't cover, see below
-DAILY_SHRINK_BROADCAST_RETRY_DELAY=1m
-DAILY_SHRINK_BROADCAST_MAX_RETRY_DELAY=1h
-DAILY_SHRINK_BROADCAST_MAX_ATTEMPTS=3
-DAILY_SHRINK_BROADCAST_TABLE_CLEANING_DELAY=3d       # 0 => finished rows are kept for ever
+REGULAR_SHRINK_RATIO=0.01                # unset or 0 => the whole feature is off, queue included
+REGULAR_SHRINK_INACTIVITY_DAYS=7
+REGULAR_SHRINK_RAMP_UP_DAYS=7
+REGULAR_SHRINK_PERIOD_DAYS=1             # days between two runs; 7 => weekly, always on the same weekday
+REGULAR_SHRINK_TIME=00:00                # UTC time of day a run starts at
+REGULAR_SHRINK_RUN_ON_STARTUP=false      # run once at startup instead of waiting for the next start
+REGULAR_SHRINK_BATCH_SIZE=100            # chats per shrinking statement
+REGULAR_SHRINK_BATCH_DELAY=0s            # rest between two batches; 0 => back to back
+REGULAR_SHRINK_EXPIRY_BATCH_SIZE=5000    # rows one statement of the nightly cleanup expires
+REGULAR_SHRINK_BROADCAST_POLL=5s
+REGULAR_SHRINK_BROADCAST_BATCH_SIZE=200  # summaries one run claims
+REGULAR_SHRINK_BROADCAST_CONCURRENCY=16  # how many it sends at once — the throughput knob
+REGULAR_SHRINK_BROADCAST_LEASE=5m
+REGULAR_SHRINK_BROADCAST_SEND_TIMEOUT=30s # backstop for a hang BOT_HTTP_TIMEOUT doesn't cover, see below
+REGULAR_SHRINK_BROADCAST_RETRY_DELAY=1m
+REGULAR_SHRINK_BROADCAST_MAX_RETRY_DELAY=1h
+REGULAR_SHRINK_BROADCAST_MAX_ATTEMPTS=3
+REGULAR_SHRINK_BROADCAST_TABLE_CLEANING_DELAY=3d       # 0 => finished rows are kept for ever
 ```
 
-**`DAILY_SHRINK_TIME` moves the run off midnight**, which is the bot's busiest hour: the batches
+**`REGULAR_SHRINK_TIME` moves the run off midnight**, which is the bot's busiest hour: the batches
 and the broadcast that follows them compete with the players' `/grow`s for the pool and for
 Telegram's quota. It is a UTC time of day, `HH:MM`, and an unset or unreadable value is midnight.
 It moves only the hour. The growth's own day still turns at UTC midnight, and every date the shrink
@@ -137,11 +137,11 @@ writes or compares (`shrink_date`, `Stale_Dick_Shrinks.created_at`, `expire_supe
 date of the run, so a start of `04:00` shrinks for the day it runs on. The liveness gauge below
 reports that date *at* the start time, so its alert needs no term for it.
 
-**`DAILY_SHRINK_PERIOD_DAYS` makes the game milder, not the cuts deeper.** The scheduler still wakes
-at every start and runs only when `DailyShrinkConfig::is_due` says so — the day's number counted
+**`REGULAR_SHRINK_PERIOD_DAYS` makes the game milder, not the cuts deeper.** The scheduler still wakes
+at every start and runs only when `RegularShrinkConfig::is_due` says so — the day's number counted
 from a fixed date, modulo the period, so nothing has to be remembered and a restart can't shift the
 schedule. A run takes off what a daily one would; the ramp-up and the grace period are counted in
-days of staleness, not in runs, so neither changes meaning. `DAILY_SHRINK_RUN_ON_STARTUP` ignores the
+days of staleness, not in runs, so neither changes meaning. `REGULAR_SHRINK_RUN_ON_STARTUP` ignores the
 period. The summaries of a run stay deliverable until the next one, since `expire_superseded` only
 runs when a run does.
 
@@ -164,18 +164,18 @@ show anybody's own state, and the answer says what the press did. `Player_Settin
 through a chat merge like `Perk_States` (the surviving chat wins key by key) and cleared by
 `erase_user`, which also empties `Users.settings`.
 
-**Whether the scheduler is alive is `daily_shrink_last_run_timestamp_seconds`**, a gauge read from
-`MAX(created_at)` in `Stale_Dick_Shrinks` and published as that date at `DAILY_SHRINK_TIME`, not any of the `daily_shrink_*` counters. A counter that
+**Whether the scheduler is alive is `regular_shrink_last_run_timestamp_seconds`**, a gauge read from
+`MAX(created_at)` in `Stale_Dick_Shrinks` and published as that date at `REGULAR_SHRINK_TIME`, not any of the `regular_shrink_*` counters. A counter that
 moves once a day reads zero both when nothing happened and when nobody scraped it before the process
 restarted, and nothing afterwards tells the two apart — which is how a fortnight of silence went
-unnoticed. Alert on `time() - daily_shrink_last_run_timestamp_seconds > daily_shrink_period_seconds + 2h`, and on
-`daily_shrink_broadcast_pending` staying above zero for hours. Both live in the server-configs
+unnoticed. Alert on `time() - regular_shrink_last_run_timestamp_seconds > regular_shrink_period_seconds + 2h`, and on
+`regular_shrink_broadcast_pending` staying above zero for hours. Both live in the server-configs
 repo's `victoria-observe/vmalert/rules/metrics-alerts.yml`, next to the Grafana dashboard.
 
-**`daily_shrink_broadcast_last_tick_timestamp_seconds` is a faster version of the same idea, scoped
+**`regular_shrink_broadcast_last_tick_timestamp_seconds` is a faster version of the same idea, scoped
 to one tick instead of one day.** It is set at the very top of the worker's loop, before `claim_due`
 or a single send has run, so a tick stuck inside either one stops moving it forward within a poll
-interval or two — instead of waiting for `daily_shrink_broadcast_pending` to cross the six-hour
+interval or two — instead of waiting for `regular_shrink_broadcast_pending` to cross the six-hour
 alert threshold. It exists because of an incident where the worker froze silently for hours: a
 single `send_message` never returned — not even into an error — because it hung *inside
 `Throttle`'s own queue*, waiting on a lock its worker never unlocked. That wait happens before the
@@ -183,7 +183,7 @@ HTTP client is even asked to send anything, so `BOT_HTTP_TIMEOUT`/`BOT_HTTP_CONN
 saw it, and the stuck tick never returned — so `ticker.tick()` was never awaited again, and the
 whole worker stopped for good with no crash, no panic, and no log line to point at it.
 
-`DAILY_SHRINK_BROADCAST_SEND_TIMEOUT` is the fix for that specific hole: a `tokio::time::timeout`
+`REGULAR_SHRINK_BROADCAST_SEND_TIMEOUT` is the fix for that specific hole: a `tokio::time::timeout`
 around `request.send()` (`scheduler::broadcasts::send`), bounding the send itself regardless of
 *where* inside it the hang is. A timeout there ends the tick with a `Retry`, logging the fact at
 `warn!` — inside the `send_and_record` span, so the log line carries the `chat_id`/`id` of whichever
@@ -196,12 +196,12 @@ is looking. A gauge over the finished rows was the opposite trade: grouping a fe
 rows by state every five seconds so that a graph could show what one SQL query already answers.
 
 **A heartbeat is its own worker's; the two depths belong to `spawn_queue_reporter`.**
-`daily_shrink_broadcast_last_tick_timestamp_seconds` and
+`regular_shrink_broadcast_last_tick_timestamp_seconds` and
 `self_destruction_last_tick_timestamp_seconds` have to be written by the tick each measures, so they
 stay there. That the reporter is a task of its own is exactly why neither depth can stand in for a
 heartbeat: both keep being published while the worker they describe is dead, which is what the
 self-destruction one was added for — that queue has no backlog alert beside it, since it is never
-empty for long by design. `daily_shrink_broadcast_pending` and `self_destruction_pending` do not: counting a queue
+empty for long by design. `regular_shrink_broadcast_pending` and `self_destruction_pending` do not: counting a queue
 is a scan of its whole pending index, and hanging that off a five-second poll tied three table scans
 to the workers' cadence, day and night, whether or not either queue had anything in it. They go out
 every `scheduler::QUEUE_GAUGE_INTERVAL` (60s) from a task of their own — a constant on the same

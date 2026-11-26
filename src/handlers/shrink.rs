@@ -104,8 +104,8 @@ pub(crate) fn render_shrinks_page(
         .collect::<Vec<_>>()
         .join("\n");
     let header_key = format!("{prefix}.header");
-    let header = t!(&header_key, locale = lang_code, days = config.daily_shrink.inactivity_days,
-        word_days = days_word_ru(config.daily_shrink.inactivity_days));
+    let header = t!(&header_key, locale = lang_code, days = config.regular_shrink.inactivity_days,
+        word_days = days_word_ru(config.regular_shrink.inactivity_days));
     ShrinksPage { lines: format!("{header}\n{lines}"), has_more_pages }
 }
 
@@ -237,7 +237,7 @@ pub async fn shrink_callback_handler(
     let HandlerDeps { repos, config, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
     let edit_msg_req_params = callbacks::get_params_for_message_edit(&q)?;
-    if !config.daily_shrink.enabled() {
+    if !config.regular_shrink.enabled() {
         return answer_callback_feature_disabled(bot, &q, edit_msg_req_params, lang_code).await
     }
 

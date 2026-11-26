@@ -116,7 +116,7 @@ Three things about that shape are deliberate:
 
 **A shrink gets the same centimetres**, so a long enough streak cancels it: with the default list
 and the default range, a month in a row outweighs the worst roll of −5. That is accepted as what a
-month of daily play earns; inactivity still costs length through the daily shrink.
+month of daily play earns; inactivity still costs length through the regular shrink.
 
 Unlike `help-pussies`, it is **on by default** (`PerksConfig::default`), so it works without a
 change to server-configs.

@@ -165,7 +165,7 @@ repository!(Chats, with_feature_toggles,
             .context("couldn't check whether the chat is anchored")
     }
 ,
-    /// Remembers that the bot couldn't post to this chat, so the daily shrink stops queueing
+    /// Remembers that the bot couldn't post to this chat, so the regular shrink stops queueing
     /// summaries for it.
     ///
     /// Keyed by the Telegram id: that's what the broadcast holds, and a chat known only by its

@@ -186,7 +186,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         personal_language_enabled: language_service.user_service_enabled(),
         support_enabled: support_chat_id.is_some(),
         cleanup_enabled: app_config.self_destruction.configurable(),
-        mentions_enabled: app_config.daily_shrink.enabled(),
+        mentions_enabled: app_config.regular_shrink.enabled(),
         auction_enabled: app_config.auction_bot.is_some(),
         donate_enabled: app_config.donate_url.is_some(),
     };
@@ -217,9 +217,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (metrics_router, prometheus_layer) = metrics::init();
     metrics::register_db_pool_collector(db_conn.clone());
 
-    // Best-effort background job that shrinks inactive dicks at DAILY_SHRINK_TIME. Spawned before
+    // Best-effort background job that shrinks inactive dicks at REGULAR_SHRINK_TIME. Spawned before
     // `deps!` moves the shared services, and before the webhook/polling split so it runs in both.
-    scheduler::spawn_daily_shrink(repos.clone(), app_config.clone());
+    scheduler::spawn_regular_shrink(repos.clone(), app_config.clone());
     scheduler::spawn_broadcast_worker(bot.clone(), repos.clone(), language_service.clone(),
                                       topic_policy.clone(), cache.clone(), app_config.clone());
     scheduler::spawn_broadcast_cleaner(repos.clone(), app_config.clone());

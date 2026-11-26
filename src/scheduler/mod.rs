@@ -18,7 +18,7 @@ use crate::telegram_backoff::TelegramBackoff;
 use crate::repo::Repositories;
 use crate::topics::TopicPolicy;
 use crate::users::LanguageService;
-use shrink::run_daily_shrink;
+use shrink::run_regular_shrink;
 use deletions::{clean_finished_deletions, run_pending_deletions};
 use broadcasts::{clean_finished_broadcasts, run_pending_broadcasts, BroadcastDeps};
 
@@ -32,44 +32,44 @@ const QUEUE_GAUGE_INTERVAL: Duration = Duration::from_mins(1);
 
 const SECONDS_PER_DAY: i64 = 24 * 60 * 60;
 
-/// Spawns a detached, best-effort task that runs the daily shrink at `DAILY_SHRINK_TIME` (UTC),
-/// once every `DAILY_SHRINK_PERIOD_DAYS` days. No-op when the feature is disabled. The run itself
+/// Spawns a detached, best-effort task that runs the regular shrink at `REGULAR_SHRINK_TIME` (UTC),
+/// once every `REGULAR_SHRINK_PERIOD_DAYS` days. No-op when the feature is disabled. The run itself
 /// isn't persisted — a restart just waits for the next start; failures are logged and never abort
 /// the loop.
 ///
 /// What the run produces *is* persisted: the summaries it owes are rows, written by the same
 /// statement that shrank the dicks, so nothing here has to survive for a chat to be notified.
-pub fn spawn_daily_shrink(repos: Repositories, config: AppConfig) {
-    if !config.daily_shrink.enabled() {
-        tracing::info!("the daily shrink is disabled (set DAILY_SHRINK_RATIO and DAILY_SHRINK_INACTIVITY_DAYS to enable it)");
+pub fn spawn_regular_shrink(repos: Repositories, config: AppConfig) {
+    if !config.regular_shrink.enabled() {
+        tracing::info!("the regular shrink is disabled (set REGULAR_SHRINK_RATIO and REGULAR_SHRINK_INACTIVITY_DAYS to enable it)");
         return;
     }
-    let period_days = config.daily_shrink.period_days;
-    metrics::DAILY_SHRINK_PERIOD.set(i64::from(period_days.value()) * SECONDS_PER_DAY);
-    tracing::info!(batch_size = %config.daily_shrink.batch_size, ratio = %config.daily_shrink.ratio,
-        inactivity_days = %config.daily_shrink.inactivity_days, %period_days,
-        start_time = %config.daily_shrink.start_time, "the daily shrink scheduler has started");
-    tokio::spawn(metrics::TASK_DAILY_SHRINK.instrument(async move {
+    let period_days = config.regular_shrink.period_days;
+    metrics::REGULAR_SHRINK_PERIOD.set(i64::from(period_days.value()) * SECONDS_PER_DAY);
+    tracing::info!(batch_size = %config.regular_shrink.batch_size, ratio = %config.regular_shrink.ratio,
+        inactivity_days = %config.regular_shrink.inactivity_days, %period_days,
+        start_time = %config.regular_shrink.start_time, "the regular shrink scheduler has started");
+    tokio::spawn(metrics::TASK_REGULAR_SHRINK.instrument(async move {
         // A failed run is logged and forgotten: the next start tries again, and one bad day
         // must not stop the scheduler for good.
         let run = || async {
-            run_daily_shrink(repos.clone(), config.clone())
+            run_regular_shrink(repos.clone(), config.clone())
                 .await
-                .unwrap_or_else(|e| tracing::error!(error = flat!(e), "the daily shrink run failed"))
+                .unwrap_or_else(|e| tracing::error!(error = flat!(e), "the regular shrink run failed"))
         };
         // Puts the feature into effect at once instead of hours later. Re-running the same day is
         // harmless: nothing here touches `updated_at`, so the repeat picks the same victims and
         // aborts on Stale_Dick_Shrinks' primary key, rolling the length change back with it.
-        if get_env_value_or_default("DAILY_SHRINK_RUN_ON_STARTUP", false) {
-            tracing::warn!(variable = "DAILY_SHRINK_RUN_ON_STARTUP", "the variable is set, running the daily shrink right now");
+        if get_env_value_or_default("REGULAR_SHRINK_RUN_ON_STARTUP", false) {
+            tracing::warn!(variable = "REGULAR_SHRINK_RUN_ON_STARTUP", "the variable is set, running the regular shrink right now");
             resilient(run()).await;
         }
         loop {
-            let till_next_run = config.daily_shrink.till_next_run(chrono::Utc::now());
+            let till_next_run = config.regular_shrink.till_next_run(chrono::Utc::now());
             tracing::debug!(sleeping_for = ?till_next_run, "waiting for the next shrink run");
             tokio::time::sleep(till_next_run).await;
 
-            if !config.daily_shrink.is_due(chrono::Utc::now().date_naive()) {
+            if !config.regular_shrink.is_due(chrono::Utc::now().date_naive()) {
                 tracing::debug!("not a shrink day");
                 continue
             }
@@ -78,7 +78,7 @@ pub fn spawn_daily_shrink(repos: Repositories, config: AppConfig) {
     }));
 }
 
-/// Spawns the task that sends the shrink summaries the chats are owed. No-op when the daily shrink
+/// Spawns the task that sends the shrink summaries the chats are owed. No-op when the regular shrink
 /// is disabled, since nothing would ever write a row.
 ///
 /// Unlike the shrink above, this one survives a restart: what it acts on are rows, and the tick
@@ -92,23 +92,23 @@ pub fn spawn_broadcast_worker(
     cache: Cache,
     config: AppConfig,
 ) {
-    if !config.daily_shrink.enabled() {
+    if !config.regular_shrink.enabled() {
         return;
     }
     // Published so that a graph of the batch size can be read against the limit it may reach,
     // instead of against a number written into the dashboard.
-    metrics::DAILY_SHRINK_BROADCAST_BATCH_LIMIT.set(i64::from(config.daily_shrink.broadcast.batch_size));
-    tracing::info!(poll_interval = ?config.daily_shrink.broadcast.poll_interval,
-        batch_size = %config.daily_shrink.broadcast.batch_size,
-        concurrency = %config.daily_shrink.broadcast.concurrency,
+    metrics::REGULAR_SHRINK_BROADCAST_BATCH_LIMIT.set(i64::from(config.regular_shrink.broadcast.batch_size));
+    tracing::info!(poll_interval = ?config.regular_shrink.broadcast.poll_interval,
+        batch_size = %config.regular_shrink.broadcast.batch_size,
+        concurrency = %config.regular_shrink.broadcast.concurrency,
         "the shrink broadcast worker has started");
-    tokio::spawn(metrics::TASK_DAILY_SHRINK_BROADCAST.instrument(async move {
-        let mut ticker = paced(config.daily_shrink.broadcast.poll_interval);
+    tokio::spawn(metrics::TASK_REGULAR_SHRINK_BROADCAST.instrument(async move {
+        let mut ticker = paced(config.regular_shrink.broadcast.poll_interval);
         loop {
             ticker.tick().await;
             // Set before any work of the tick, not after: a tick stuck inside claim_due or a send
             // must stop moving this forward, which is the whole point of a heartbeat.
-            metrics::DAILY_SHRINK_BROADCAST_LAST_TICK_TIMESTAMP.set(chrono::Utc::now().timestamp());
+            metrics::REGULAR_SHRINK_BROADCAST_LAST_TICK_TIMESTAMP.set(chrono::Utc::now().timestamp());
 
             // A failed tick is logged and forgotten: the rows are still there, and the next tick
             // picks them up. Only the count is skipped, as it comes from the same database.
@@ -129,17 +129,17 @@ pub fn spawn_broadcast_worker(
 /// the worker so that the history of what it did can be kept (and read) for as long as the
 /// retention says — zero keeps it for ever, which is what to set while debugging the worker itself.
 pub fn spawn_broadcast_cleaner(repos: Repositories, config: AppConfig) {
-    let retention = config.daily_shrink.broadcast.retention;
-    if !config.daily_shrink.enabled() {
+    let retention = config.regular_shrink.broadcast.retention;
+    if !config.regular_shrink.enabled() {
         return;
     }
     if retention.is_zero() {
-        tracing::info!(variable = "DAILY_SHRINK_BROADCAST_TABLE_CLEANING_DELAY",
+        tracing::info!(variable = "REGULAR_SHRINK_BROADCAST_TABLE_CLEANING_DELAY",
             "the finished shrink summaries are kept for ever");
         return;
     }
     tracing::info!(?retention, "the shrink broadcast cleaner has started");
-    tokio::spawn(metrics::TASK_DAILY_SHRINK_BROADCAST_CLEANING.instrument(async move {
+    tokio::spawn(metrics::TASK_REGULAR_SHRINK_BROADCAST_CLEANING.instrument(async move {
         // Runs as often as it keeps, so a row lives between one and two retention periods. There's
         // nothing to gain from looking more often: nothing becomes stale in between.
         let mut ticker = paced(retention);
@@ -320,13 +320,13 @@ fn never_reached_telegram(error: &RequestError) -> bool {
 /// down has already been reported by the run that failed.
 async fn report_queues(repos: &Repositories, config: &AppConfig) {
     match repos.broadcasts.count_pending().await {
-        Ok(pending) => metrics::DAILY_SHRINK_BROADCAST_PENDING.set(pending.saturating_into()),
+        Ok(pending) => metrics::REGULAR_SHRINK_BROADCAST_PENDING.set(pending.saturating_into()),
         Err(e) => tracing::warn!(error = flat!(e), "couldn't count the pending shrink summaries"),
     }
     match repos.shrinks.get_last_shrink_timestamp().await {
         Ok(Some(at)) => {
-            let scheduled_at = config.daily_shrink.scheduled_at(at.date_naive());
-            metrics::DAILY_SHRINK_LAST_RUN_TIMESTAMP.set(scheduled_at.timestamp())
+            let scheduled_at = config.regular_shrink.scheduled_at(at.date_naive());
+            metrics::REGULAR_SHRINK_LAST_RUN_TIMESTAMP.set(scheduled_at.timestamp())
         },
         Ok(None) => {},
         Err(e) => tracing::warn!(error = flat!(e), "couldn't read the time of the last shrink"),

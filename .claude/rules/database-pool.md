@@ -59,7 +59,7 @@ inside a transaction block, which is what a multi-statement query string becomes
 
 A timeout is a backstop, not a fix: it makes a bad plan loud, and says nothing about why the plan is
 bad. That answer is in `EXPLAIN (ANALYZE, BUFFERS)`, and usually in the statistics behind it (see
-`daily-shrink.md`).
+`regular-shrink.md`).
 
 That list is only how fast a banned user sees the polite message — **the enforcement is migration
 36**, a `BEFORE UPDATE` trigger on `Users` that refuses any statement touching a banned user's row

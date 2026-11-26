@@ -4,7 +4,7 @@ use crate::config::caches::CachesConfig;
 use crate::config::env::*;
 use crate::config::toggles::*;
 use crate::config::self_destruction::*;
-use crate::config::shrink::{BroadcastConfig, DailyShrinkConfig};
+use crate::config::shrink::{BroadcastConfig, RegularShrinkConfig};
 use crate::config::incrementor::IncrementorConfig;
 use crate::config::rate_limit::RateLimitConfig;
 use crate::domain::primitives::{AttemptsCount, Bet, BonusPercent, DaysCount, Limit, PayoutRatio, RateLimit, Ratio, StartParameter, Username};
@@ -22,7 +22,7 @@ pub struct AppConfig {
     pub dod_recent_wins_days: DaysCount,
     pub pvp_default_bet: Bet,
     pub incrementor: IncrementorConfig,
-    pub daily_shrink: DailyShrinkConfig,
+    pub regular_shrink: RegularShrinkConfig,
     pub self_destruction: SelfDestructionConfig,
     pub command_toggles: CachedEnvToggles,
     pub support_chat_id: Option<TelegramChatId>,
@@ -69,25 +69,25 @@ impl AppConfig {
         let show_stats_notice = get_env_value_or_default("PVP_STATS_SHOW_NOTICE", true);
         let most_popular_language_enabled = get_env_value_or_default("MOST_POPULAR_LANGUAGE_ENABLED", true);
         let hide_inactive_zero_length_from_top = get_env_value_or_default("HIDE_INACTIVE_ZERO_LENGTH_FROM_TOP", true);
-        let daily_shrink = DailyShrinkConfig {
-            ratio: env_value!("DAILY_SHRINK_RATIO": Ratio),
-            inactivity_days: env_value!("DAILY_SHRINK_INACTIVITY_DAYS": DaysCount, or = 7),
-            ramp_up_days: env_value!("DAILY_SHRINK_RAMP_UP_DAYS": DaysCount, or = 7),
-            period_days: env_value!("DAILY_SHRINK_PERIOD_DAYS": DaysCount, or = 1, at_least = 1),
-            start_time: get_optional_env_value("DAILY_SHRINK_TIME"),
-            batch_size: env_value!("DAILY_SHRINK_BATCH_SIZE": Limit, or = 100, at_least = 1),
-            batch_delay: env_duration!("DAILY_SHRINK_BATCH_DELAY"),
-            expiry_batch_size: env_value!("DAILY_SHRINK_EXPIRY_BATCH_SIZE": Limit, or = 5000, at_least = 1),
+        let regular_shrink = RegularShrinkConfig {
+            ratio: env_value!("REGULAR_SHRINK_RATIO": Ratio),
+            inactivity_days: env_value!("REGULAR_SHRINK_INACTIVITY_DAYS": DaysCount, or = 7),
+            ramp_up_days: env_value!("REGULAR_SHRINK_RAMP_UP_DAYS": DaysCount, or = 7),
+            period_days: env_value!("REGULAR_SHRINK_PERIOD_DAYS": DaysCount, or = 1, at_least = 1),
+            start_time: get_optional_env_value("REGULAR_SHRINK_TIME"),
+            batch_size: env_value!("REGULAR_SHRINK_BATCH_SIZE": Limit, or = 100, at_least = 1),
+            batch_delay: env_duration!("REGULAR_SHRINK_BATCH_DELAY"),
+            expiry_batch_size: env_value!("REGULAR_SHRINK_EXPIRY_BATCH_SIZE": Limit, or = 5000, at_least = 1),
             broadcast: BroadcastConfig {
-                poll_interval: env_duration!("DAILY_SHRINK_BROADCAST_POLL", or = secs(5), at_least = secs(1)),
-                batch_size: env_value!("DAILY_SHRINK_BROADCAST_BATCH_SIZE": Limit, or = 200, at_least = 1),
-                concurrency: env_value!("DAILY_SHRINK_BROADCAST_CONCURRENCY": Limit, or = 16, at_least = 1),
-                lease: env_duration!("DAILY_SHRINK_BROADCAST_LEASE", or = mins(5), at_least = secs(1)),
-                send_timeout: env_duration!("DAILY_SHRINK_BROADCAST_SEND_TIMEOUT", or = secs(30), at_least = secs(1)),
-                retry_delay: env_duration!("DAILY_SHRINK_BROADCAST_RETRY_DELAY", or = mins(1), at_least = secs(1)),
-                max_retry_delay: env_duration!("DAILY_SHRINK_BROADCAST_MAX_RETRY_DELAY", or = hours(1), at_least = secs(1)),
-                max_attempts: env_value!("DAILY_SHRINK_BROADCAST_MAX_ATTEMPTS": AttemptsCount, or = 3, at_least = 1),
-                retention: env_duration!("DAILY_SHRINK_BROADCAST_TABLE_CLEANING_DELAY", or = days(3)),
+                poll_interval: env_duration!("REGULAR_SHRINK_BROADCAST_POLL", or = secs(5), at_least = secs(1)),
+                batch_size: env_value!("REGULAR_SHRINK_BROADCAST_BATCH_SIZE": Limit, or = 200, at_least = 1),
+                concurrency: env_value!("REGULAR_SHRINK_BROADCAST_CONCURRENCY": Limit, or = 16, at_least = 1),
+                lease: env_duration!("REGULAR_SHRINK_BROADCAST_LEASE", or = mins(5), at_least = secs(1)),
+                send_timeout: env_duration!("REGULAR_SHRINK_BROADCAST_SEND_TIMEOUT", or = secs(30), at_least = secs(1)),
+                retry_delay: env_duration!("REGULAR_SHRINK_BROADCAST_RETRY_DELAY", or = mins(1), at_least = secs(1)),
+                max_retry_delay: env_duration!("REGULAR_SHRINK_BROADCAST_MAX_RETRY_DELAY", or = hours(1), at_least = secs(1)),
+                max_attempts: env_value!("REGULAR_SHRINK_BROADCAST_MAX_ATTEMPTS": AttemptsCount, or = 3, at_least = 1),
+                retention: env_duration!("REGULAR_SHRINK_BROADCAST_TABLE_CLEANING_DELAY", or = days(3)),
                 language_sample: env_value!("MOST_POPULAR_LANGUAGE_SAMPLE_SIZE": Limit, or = 100, at_least = 1),
             },
         };
@@ -137,7 +137,7 @@ impl AppConfig {
             dod_recent_wins_days,
             pvp_default_bet,
             incrementor: IncrementorConfig::from_env(),
-            daily_shrink,
+            regular_shrink,
             self_destruction,
             command_toggles: Default::default(),
             support_chat_id,

@@ -58,13 +58,13 @@ enum Outcome {
 #[autometrics]
 #[tracing::instrument(skip_all)]
 pub async fn run_pending_broadcasts(deps: BroadcastDeps<'_>) -> anyhow::Result<()> {
-    let config = &deps.config.daily_shrink.broadcast;
+    let config = &deps.config.regular_shrink.broadcast;
     let due = deps.repos.broadcasts
         .claim_due(config.batch_size, Utc::now() + config.lease)
         .await?;
     // The empty runs are measured too: an idle worker is what tells a queue that keeps up from one
     // that is merely being asked for less than it holds.
-    metrics::DAILY_SHRINK_BROADCAST_BATCH_SIZE.observe(due.len().approx_into());
+    metrics::REGULAR_SHRINK_BROADCAST_BATCH_SIZE.observe(due.len().approx_into());
     if due.is_empty() {
         return Ok(())
     }
@@ -105,7 +105,7 @@ pub async fn clean_finished_broadcasts(repos: &Repositories, retention: Duration
 /// one midnight would be a few hundred thousand spans. `OTEL_SPAN_FILTER=debug` brings them back.
 #[tracing::instrument(level = "debug", skip_all, fields(id = %broadcast.id, chat_id = %broadcast.chat_id, date = %broadcast.shrink_date))]
 async fn send_and_record(deps: BroadcastDeps<'_>, broadcast: ScheduledBroadcast) {
-    let config = &deps.config.daily_shrink.broadcast;
+    let config = &deps.config.regular_shrink.broadcast;
     let id = broadcast.id;
     let failures = broadcast.attempts;
     // The language travels back out so that the row can remember it: whatever happens to this
@@ -120,7 +120,7 @@ async fn send_and_record(deps: BroadcastDeps<'_>, broadcast: ScheduledBroadcast)
         Outcome::Unreachable => finish(deps.repos, id, BroadcastState::Unreachable, lang).await,
         Outcome::Failed => finish(deps.repos, id, BroadcastState::Failed, lang).await,
         Outcome::Retry => {
-            metrics::DAILY_SHRINK.broadcast_retried();
+            metrics::REGULAR_SHRINK.broadcast_retried();
             let next_attempt = Utc::now() + backoff(config.retry_delay, failures, config.max_retry_delay);
             match deps.repos.broadcasts.postpone(id, next_attempt, lang).await {
                 Ok(attempts) if attempts >= config.max_attempts => {
@@ -131,7 +131,7 @@ async fn send_and_record(deps: BroadcastDeps<'_>, broadcast: ScheduledBroadcast)
             }
         },
         Outcome::Offline => {
-            metrics::DAILY_SHRINK.broadcast_retried();
+            metrics::REGULAR_SHRINK.broadcast_retried();
             deps.repos.broadcasts.defer(id, Utc::now() + config.retry_delay, lang).await
         },
     };
@@ -148,7 +148,7 @@ async fn finish(
     state: BroadcastState,
     lang: Option<SupportedLanguage>,
 ) -> anyhow::Result<()> {
-    metrics::DAILY_SHRINK.broadcast_finished(state);
+    metrics::REGULAR_SHRINK.broadcast_finished(state);
     repos.broadcasts.finish(id, state, lang).await
 }
 
@@ -158,7 +158,7 @@ async fn finish(
 /// what it reads after tapping are one list rather than two orderings of it.
 async fn send(deps: BroadcastDeps<'_>, broadcast: &ScheduledBroadcast) -> (Outcome, Option<SupportedLanguage>) {
     let BroadcastDeps { bot, repos, topics, config, .. } = deps;
-    let broadcast_config = &config.daily_shrink.broadcast;
+    let broadcast_config = &config.regular_shrink.broadcast;
 
     let chat = ChatIdKind::from(broadcast.chat_id);
     // What an earlier attempt settled on wins outright: it is already what this chat was going to
@@ -332,7 +332,7 @@ async fn tallied_language(
     let ttl = config.caches.broadcast_language;
     cache.read_through(key, ttl, &metrics::BROADCAST_LANGUAGE_TALLY, || async {
         let uids: Vec<TeloxideUserId> = repos.dicks
-            .get_player_uids_sample(internal_chat_id, config.daily_shrink.broadcast.language_sample).await
+            .get_player_uids_sample(internal_chat_id, config.regular_shrink.broadcast.language_sample).await
             .inspect_err(|e| tracing::warn!(error = flat!(e), "couldn't list the players of the chat"))
             .unwrap_or_default()
             .into_iter()

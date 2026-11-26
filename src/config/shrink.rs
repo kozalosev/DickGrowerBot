@@ -3,10 +3,10 @@ use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeDelta, Utc};
 use crate::domain::primitives::{AttemptsCount, DaysCount, Limit, Ratio};
 use domain_types::literal;
 
-/// Tuning for the daily job that shrinks dicks neglected for a while (issue #15), and for the
+/// Tuning for the regular job that shrinks dicks neglected for a while (issue #15), and for the
 /// worker that delivers the summaries it owes (issue #154).
 #[derive(Clone, Default)]
-pub struct DailyShrinkConfig {
+pub struct RegularShrinkConfig {
     pub ratio: Ratio,
     pub inactivity_days: DaysCount,
     pub ramp_up_days: DaysCount,
@@ -63,8 +63,8 @@ pub struct BroadcastConfig {
     pub language_sample: Limit,
 }
 
-impl DailyShrinkConfig {
-    /// The daily shrink runs only when both knobs are meaningfully set: a positive ratio to lose
+impl RegularShrinkConfig {
+    /// The regular shrink runs only when both knobs are meaningfully set: a positive ratio to lose
     /// and a positive grace period. Either being zero disables the feature — there's no separate flag.
     pub fn enabled(&self) -> bool {
         self.ratio > literal!(Ratio = 0.0) && !self.inactivity_days.is_zero()
@@ -114,7 +114,7 @@ mod test {
     use std::time::Duration;
     use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
     use crate::domain::primitives::DaysCount;
-    use super::DailyShrinkConfig;
+    use super::RegularShrinkConfig;
 
     #[test]
     fn a_daily_period_is_due_every_day() {
@@ -170,7 +170,7 @@ mod test {
 
     #[test]
     fn the_default_start_is_midnight() {
-        let wait = DailyShrinkConfig::default().till_next_run(at(22, 15));
+        let wait = RegularShrinkConfig::default().till_next_run(at(22, 15));
         assert_eq!(wait, Duration::from_mins(105));
     }
 
@@ -180,13 +180,13 @@ mod test {
         assert_eq!(scheduled, at(4, 30));
     }
 
-    fn config(period: u32) -> DailyShrinkConfig {
-        DailyShrinkConfig { period_days: DaysCount::new(period), ..Default::default() }
+    fn config(period: u32) -> RegularShrinkConfig {
+        RegularShrinkConfig { period_days: DaysCount::new(period), ..Default::default() }
     }
 
-    fn starting_at(hour: u32, minute: u32) -> DailyShrinkConfig {
+    fn starting_at(hour: u32, minute: u32) -> RegularShrinkConfig {
         let start_time = NaiveTime::from_hms_opt(hour, minute, 0).expect("a valid time");
-        DailyShrinkConfig { start_time, ..Default::default() }
+        RegularShrinkConfig { start_time, ..Default::default() }
     }
 
     fn at(hour: u32, minute: u32) -> DateTime<Utc> {

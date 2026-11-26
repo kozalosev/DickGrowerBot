@@ -90,7 +90,7 @@ async fn chat_with_a_victim(repos: &repo::Repositories, db: &sqlx::Pool<sqlx::Po
     seed_aged_dick(db, chat_id, VICTIM_UID, 100, 10).await;
 
     let chat_id = InternalChatId::new(chat_id.try_into().expect("the internal chat id must be positive"));
-    repos.shrinks.perform_daily_shrink(&[chat_id], literal!(Ratio = 0.1), DaysCount::new(7), DaysCount::new(0))
+    repos.shrinks.perform_regular_shrink(&[chat_id], literal!(Ratio = 0.1), DaysCount::new(7), DaysCount::new(0))
         .await.expect("couldn't shrink");
     chat_id
 }

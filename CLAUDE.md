@@ -127,7 +127,7 @@ since "below" means nothing across files.
 | The bot's usernames; how a player's name is shown | `bot-names-and-usernames.md` |
 | Restricting the bot to forum topics | `topics.md` |
 | Self-destruction of messages and its worker | `self-destruction.md` |
-| The daily shrink and its broadcast queue | `daily-shrink.md` |
+| The regular shrink and its broadcast queue | `regular-shrink.md` |
 | The one `Throttle` | `throttle.md` |
 | Tracing, logs, errors, panics | `observability.md` |
 | Telegram API observer, moot refusals, unexpected ids | `telegram-api.md` |
@@ -279,7 +279,7 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
 
 - **A comment never points against the dependencies.** This one is strict. A module may describe
   what it is and what it depends on; it must **not** name, list or explain the things that depend on
-  it. No `[`crate::handlers::…`]` in `cache.rs`, no "used by the daily shrink" in a repo method, no
+  it. No `[`crate::handlers::…`]` in `cache.rs`, no "used by the regular shrink" in a repo method, no
   roll-call of call sites anywhere.
 
   Two reasons, and the first is enough. Such a comment is a second place to update when the caller
@@ -329,7 +329,7 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
 
   ```rust
   // ❌ the values are baked into the text, the message is unique every time
-  tracing::warn!("daily shrink: couldn't notify chat {chat_id}: {err:#}");
+  tracing::warn!("regular shrink: couldn't notify chat {chat_id}: {err:#}");
 
   // ✅ constant message, values as fields (chat_id comes from the span)
   tracing::warn!(error = flat!(err), "couldn't notify the chat about the shrinks");
