@@ -5,6 +5,7 @@ use anyhow::{anyhow, bail};
 use itertools::Itertools;
 use once_cell::sync::Lazy;
 use regex::{Captures, Regex};
+use strum::IntoEnumIterator;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
 use teloxide::requests::Requester;
@@ -13,16 +14,20 @@ use crate::config::ThrottledBot;
 use crate::metrics::RejectionReason;
 use crate::handlers::{HandlerDeps, HandlerResult, reply_html};
 use crate::{metrics, reply_html, repo};
-use crate::domain::objects::{ExternalUser, OriginalBotKind};
-use crate::domain::primitives::{LanguageCode, Length, UserId as DomainUserId, Username};
-
-pub const ORIGINAL_BOT_USERNAMES: [&str; 2] = ["pipisabot", "kraft28_bot"];
+use crate::domain::objects::{ExternalUser, CompetitorBotKind};
+use crate::domain::primitives::{DisplayName, LanguageCode, Length, UserId as DomainUserId, Username};
 
 const MAX_MEMBERS_FOR_IMPORT: usize = 10;
 
 static TOP_LINE_REGEXP: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"\d{1,3}((\. )|\|)(?<name>.+?) — (?<length>\d+) см\.?")
         .expect("TOP_LINE_REGEXP is invalid")
+});
+
+static COMPETITOR_BOTS: Lazy<String> = Lazy::new(|| {
+    CompetitorBotKind::iter()
+        .map(Username::from)
+        .join(", ")
 });
 
 #[derive(BotCommands, Clone)]
@@ -32,7 +37,7 @@ pub enum ImportCommands {
     Import
 }
 
-struct ParseResult(OriginalBotKind, String);
+struct ParseResult(CompetitorBotKind, String);
 
 enum CheckRejection {
     NotAdmin,
@@ -70,7 +75,7 @@ impl From<&ImportError> for RejectionReason {
 }
 
 struct OriginalUser {
-    name: Username,
+    name: DisplayName,
     length: u32
 }
 
@@ -81,14 +86,14 @@ struct ChatMember {
 
 struct UserInfo {
     uid: UserId,
-    name: Username,
+    name: DisplayName,
     length: u32
 }
 
 struct ImportResult {
     imported: Vec<UserInfo>,
     already_present: Vec<UserInfo>,
-    not_found: Vec<Username>,
+    not_found: Vec<DisplayName>,
 }
 
 #[derive(Debug, derive_more::Display, derive_more::Error)]
@@ -96,7 +101,7 @@ enum ImportError {
     #[display("no leaderboard entries found")]
     NothingFound,
     #[display("ambiguous names: {_0:?}")]
-    AmbiguousNames(#[error(not(source))] Vec<Username>),
+    AmbiguousNames(#[error(not(source))] Vec<DisplayName>),
     #[display("invalid lines: {_0:?}")]
     InvalidLines(#[error(not(source))] Vec<String>),
 }
@@ -178,10 +183,11 @@ fn check_rejection_text(rejection: CheckRejection, lang_code: &LanguageCode) -> 
     match rejection {
         CheckRejection::NotAdmin => t!("commands.import.errors.not_admin", locale = lang_code),
         CheckRejection::BotNotAdmin => t!("commands.import.errors.bot_not_admin", locale = lang_code),
-        CheckRejection::NotReply => {
-            let origin_bots = ORIGINAL_BOT_USERNAMES.map(|name| format!("@{name}")).join(", ");
-            t!("commands.import.errors.not_reply", locale = lang_code, origin_bots = origin_bots)
-        },
+        CheckRejection::NotReply => t!(
+            "commands.import.errors.not_reply",
+            locale = lang_code,
+            competitor_bots = COMPETITOR_BOTS.as_str(),
+        ),
         CheckRejection::LegacyGroup => t!("commands.import.errors.legacy_group", locale = lang_code),
         CheckRejection::TooManyMembers => t!("commands.import.errors.too_many_members", locale = lang_code),
     }.into_owned()
@@ -257,20 +263,12 @@ fn replied_leaderboard(msg: &Message) -> Option<ParseResult> {
 }
 
 fn check_reply_source_and_text(reply: &Message) -> Option<ParseResult> {
-    reply.from.as_ref()
+    let kind = reply.from.as_ref()
         .filter(|u| u.is_bot)
-        .and_then(|u| u.username.as_ref())
-        .filter(|name| ORIGINAL_BOT_USERNAMES.contains(&name.as_ref()))
-        .and_then(|name| {
-            let name = name.as_str().try_into()
-                .map_err(|name| tracing::error!(name = %name, "couldn't convert the name"))
-                .ok();
-            if let (Some(name), Some(text)) = (name, reply.text()) {
-                Some(ParseResult(name, text.to_owned()))
-            } else {
-                None
-            }
-        })
+        .and_then(|u| u.username.as_deref())
+        .and_then(|name| CompetitorBotKind::try_from(name).ok())?;
+    let text = reply.text()?;
+    Some(ParseResult(kind, text.to_owned()))
 }
 
 #[autometrics]
@@ -282,7 +280,7 @@ async fn import_impl(repos: &repo::Repositories, chat_id: ChatId, parsed: ParseR
         .await?.into_iter()
         .map(|m| ChatMember {
             uid: m.uid.into(),
-            full_name: m.name.value().to_owned()
+            full_name: m.name.into()
         })
         .collect();
     let (existing, not_found) = resolve_users(&parsed.0, top, &members)?;
@@ -311,14 +309,14 @@ async fn import_impl(repos: &repo::Repositories, chat_id: ChatId, parsed: ParseR
 /// is shown more than once, or fits more than one member, cannot be attributed to anybody, so it
 /// fails the whole import.
 fn resolve_users(
-    kind: &OriginalBotKind,
+    kind: &CompetitorBotKind,
     top: Vec<OriginalUser>,
     members: &[ChatMember],
-) -> Result<(Vec<UserInfo>, Vec<Username>), ImportError> {
-    let mut shown: AHashSet<Username> = AHashSet::new();
-    let mut ambiguous: Vec<Username> = Vec::new();
+) -> Result<(Vec<UserInfo>, Vec<DisplayName>), ImportError> {
+    let mut shown: AHashSet<DisplayName> = AHashSet::new();
+    let mut ambiguous: Vec<DisplayName> = Vec::new();
     let mut found: Vec<UserInfo> = Vec::new();
-    let mut not_found: Vec<Username> = Vec::new();
+    let mut not_found: Vec<DisplayName> = Vec::new();
 
     for user in top {
         let repeated = !shown.insert(user.name.clone());
@@ -332,7 +330,7 @@ fn resolve_users(
         match member {
             Some(member) => found.push(UserInfo {
                 uid: member.uid,
-                name: Username::new(member.full_name.clone()),
+                name: DisplayName::new(member.full_name.clone()),
                 length: user.length,
             }),
             None => not_found.push(user.name),
@@ -376,7 +374,7 @@ fn parse_top_lines(text: &str) -> Vec<Result<Captures<'_>, String>> {
 
 fn map_user(pos: Captures) -> Option<OriginalUser> {
     if let (Some(name), Some(length)) = (pos.name("name"), pos.name("length")) {
-        let name = Username::new(name.as_str().to_owned());
+        let name = DisplayName::new(name.as_str().to_owned());
         let length = length.as_str().parse().ok()?;
         return Some(OriginalUser { name, length })
     }
@@ -412,45 +410,35 @@ mod tests {
         assert!(top[2].is_ok());
     }
 
-    #[test]
-    fn the_username_list_names_every_original_bot() {
-        use strum::IntoEnumIterator;
-
-        let names: Vec<String> = OriginalBotKind::iter()
-            .map(|kind| kind.to_string())
-            .collect();
-        assert_eq!(names, ORIGINAL_BOT_USERNAMES);
-    }
-
     fn member(uid: u64, name: &str) -> ChatMember {
         ChatMember { uid: UserId(uid), full_name: name.to_owned() }
     }
 
     fn user(name: &str) -> OriginalUser {
-        OriginalUser { name: Username::new(name.to_owned()), length: 1 }
+        OriginalUser { name: DisplayName::new(name.to_owned()), length: 1 }
     }
 
     #[test]
     fn two_members_fitting_one_first_name_are_ambiguous() {
         let members = [member(1, "Leonid Smith"), member(2, "Leonid Jones"), member(3, "Alice")];
         let top = vec![user("Leonid"), user("Alice")];
-        let result = resolve_users(&OriginalBotKind::Kraft28, top, &members);
-        assert!(matches!(result, Err(ImportError::AmbiguousNames(names)) if names == [Username::from("Leonid")]));
+        let result = resolve_users(&CompetitorBotKind::Kraft28, top, &members);
+        assert!(matches!(result, Err(ImportError::AmbiguousNames(names)) if names == [DisplayName::from("Leonid")]));
     }
 
     #[test]
     fn a_name_shown_twice_is_ambiguous_even_with_no_member() {
         let members = [member(1, "Alice")];
         let top = vec![user("Bob"), user("Bob"), user("Alice")];
-        let result = resolve_users(&OriginalBotKind::Kraft28, top, &members);
-        assert!(matches!(result, Err(ImportError::AmbiguousNames(names)) if names == [Username::from("Bob")]));
+        let result = resolve_users(&CompetitorBotKind::Kraft28, top, &members);
+        assert!(matches!(result, Err(ImportError::AmbiguousNames(names)) if names == [DisplayName::from("Bob")]));
     }
 
     #[test]
     fn pipisa_finds_cut_names_with_random_emoji() {
         let members = [member(1, "Leonid SadBot Rust'a'man"), member(2, "Leonid Kozarin")];
         let top = vec![user("Leonid SadBot🍆..."), user("Leonid Kozari🤥...")];
-        let (found, not_found) = resolve_users(&OriginalBotKind::Pipisa, top, &members)
+        let (found, not_found) = resolve_users(&CompetitorBotKind::Pipisa, top, &members)
             .expect("the names are distinct");
         let found_uids: Vec<UserId> = found.iter().map(|u| u.uid).collect();
         assert_eq!(found_uids, [UserId(1), UserId(2)]);
@@ -461,7 +449,7 @@ mod tests {
     fn two_members_with_the_same_beginning_are_ambiguous_for_a_cut_name() {
         let members = [member(1, "Leonid SadBot One"), member(2, "Leonid SadBot Two")];
         let top = vec![user("Leonid SadBot🍆...")];
-        let result = resolve_users(&OriginalBotKind::Pipisa, top, &members);
+        let result = resolve_users(&CompetitorBotKind::Pipisa, top, &members);
         assert!(matches!(result, Err(ImportError::AmbiguousNames(_))));
     }
 
@@ -469,7 +457,7 @@ mod tests {
     fn distinct_names_are_split_into_found_and_not_found() {
         let members = [member(1, "Leonid Smith"), member(2, "Alice")];
         let top = vec![user("Leonid"), user("Alice"), user("Bob")];
-        let (found, not_found) = resolve_users(&OriginalBotKind::Kraft28, top, &members)
+        let (found, not_found) = resolve_users(&CompetitorBotKind::Kraft28, top, &members)
             .expect("the names are distinct");
         let found_uids: Vec<UserId> = found.iter().map(|u| u.uid).collect();
         assert_eq!(found_uids, [UserId(1), UserId(2)]);

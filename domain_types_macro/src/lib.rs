@@ -9,6 +9,7 @@ mod kw {
     syn::custom_keyword!(number);
     syn::custom_keyword!(validated);
     syn::custom_keyword!(error_message);
+    syn::custom_keyword!(normalizer);
     syn::custom_keyword!(features);
     syn::custom_keyword!(no_auto_display);
     syn::custom_keyword!(no_auto_default);
@@ -71,6 +72,7 @@ struct DomainTypeAttr {
     features: Features,
     validator: Option<syn::Expr>,
     error_msg: Option<syn::LitStr>,
+    normalizer: Option<syn::Expr>,
     division_result: Option<syn::Path>,
 }
 
@@ -86,6 +88,7 @@ impl Parse for DomainTypeAttr {
         let mut number = false;
         let mut validator = None;
         let mut error_msg = None;
+        let mut normalizer = None;
         let mut features = Features::default();
         let mut division_result = None;
 
@@ -97,9 +100,10 @@ impl Parse for DomainTypeAttr {
             }
             else if lookahead.peek(kw::validated) {
                 input.parse::<kw::validated>()?;
-                let (v, msg) = parse_validated(input)?;
-                validator = Some(v);
-                error_msg = Some(msg);
+                let validated = parse_validated(input)?;
+                validator = Some(validated.validator);
+                error_msg = Some(validated.error_msg);
+                normalizer = validated.normalizer;
             }
             else if lookahead.peek(kw::division_result) {
                 input.parse::<kw::division_result>()?;
@@ -126,13 +130,25 @@ impl Parse for DomainTypeAttr {
             features,
             validator,
             error_msg,
+            normalizer,
             division_result,
         })
     }
 }
 
-/// Parses the `(validator_fn, error_message("..."))` payload of `validated(...)`.
-fn parse_validated(input: ParseStream) -> syn::Result<(syn::Expr, syn::LitStr)> {
+/// The payload of `validated(...)`.
+struct Validated {
+    validator: syn::Expr,
+    error_msg: syn::LitStr,
+    normalizer: Option<syn::Expr>,
+}
+
+/// Parses `(validator_fn, error_message("..."), normalizer(normalizer_fn))`, the last one optional.
+///
+/// The normalizer is for strings: `new` passes the `String` through it before validating, so a
+/// value arriving at runtime may take a looser form. `check_literal` doesn't, so `literal!` takes
+/// the canonical form only.
+fn parse_validated(input: ParseStream) -> syn::Result<Validated> {
     let content;
     syn::parenthesized!(content in input);
 
@@ -145,7 +161,18 @@ fn parse_validated(input: ParseStream) -> syn::Result<(syn::Expr, syn::LitStr)> 
     let error_msg = msg_content.parse()?;
     content.parse::<syn::Token![,]>().ok();
 
-    Ok((validator, error_msg))
+    let normalizer = if content.peek(kw::normalizer) {
+        content.parse::<kw::normalizer>()?;
+        let normalizer_content;
+        syn::parenthesized!(normalizer_content in content);
+        let normalizer = normalizer_content.parse()?;
+        content.parse::<syn::Token![,]>().ok();
+        Some(normalizer)
+    } else {
+        None
+    };
+
+    Ok(Validated { validator, error_msg, normalizer })
 }
 
 /// Parses the comma-separated flag list inside `features(...)`.
@@ -280,6 +307,9 @@ pub fn domain_type(args: proc_macro::TokenStream, input: proc_macro::TokenStream
         InnerTypeKind::String => DomainTypeKind::String { validated: args.validator.is_some() },
         InnerTypeKind::Unsupported => panic!("unsupported domain type"),
     };
+    if args.normalizer.is_some() && !matches!(variant, DomainTypeKind::String { .. }) {
+        panic!("only a string domain type takes a normalizer");
+    }
 
     let is_integer_number = matches!(&variant,
         DomainTypeKind::Number(NumberKind { primitive: PrimitiveKind::Integer(_), is_number: true, .. })
@@ -1116,9 +1146,12 @@ fn generate_validated_domain_string_impls(info: &TypeInfo) -> TokenStream {
     let TypeInfo { name, args, .. } = info;
     let validator = args.validator.as_ref().expect("a validator must be given");
     let error_msg = args.error_msg.as_ref().expect("an error message must be given");
+    let normalize = args.normalizer.as_ref()
+        .map(|normalizer| quote! { let value = #normalizer(value); });
     quote! {
         impl #name {
             pub fn new(value: String) -> Result<Self, ::domain_types::errors::DomainAssertionError<String>> {
+                #normalize
                 if #validator(value.as_str()) {
                     Ok(Self(value))
                 } else {

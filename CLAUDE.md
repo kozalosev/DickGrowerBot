@@ -219,9 +219,9 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
 
 ## Code Style
 
-- **`new` builds a domain value; `literal!` is for the validated types only.** Six types validate
+- **`new` builds a domain value; `literal!` is for the validated types only.** Seven types validate
   anything: `Ratio`, `Percentage`, `FloatPercentage` (`ratio.rs`), `PromoCode` (`promo.rs`),
-  `PerkName` (`perk.rs`) and `StartParameter` (`deeplink.rs`).
+  `PerkName` (`perk.rs`), `StartParameter` (`deeplink.rs`) and `Username` (`username.rs`).
   They alone have the `check_literal`/`from_literal` pair, and
   `literal!(Ratio = 0.5)` is what makes the `assert!` run while the code is compiled; a bare
   `Ratio::from_literal(0.5)` skips the `const` block, and with it the check.
@@ -248,6 +248,11 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
   the source and the values arriving from the database, the environment and Telegram. Working on
   `&str` in a `const fn` means working on bytes, since `chars()` isn't const; `validators.rs` has
   the helpers.
+
+  **A string type may also take a looser form at runtime**, through
+  `validated(…, normalizer(f))`: `new` passes the `String` through `f` before the check, and so do
+  `FromStr` and `Deserialize`, which go through `new`. `check_literal` doesn't, so a literal in the
+  source has one spelling only. `Username` takes the `@` off this way.
 
   **Nothing has to be remembered here** — the compiler picks for you. A validated `new` returns a
   `Result`, so it will not compile where the value itself is wanted; an unvalidated type has no

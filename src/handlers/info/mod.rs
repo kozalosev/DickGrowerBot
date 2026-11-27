@@ -8,9 +8,8 @@ use teloxide::types::ReplyMarkup;
 use crate::commands::{CommandToggles, MenuScope, PublishedCommands};
 use crate::config::{AppConfig, ThrottledBot};
 use crate::config::MessageGroup::Notice;
-use crate::domain::primitives::{LanguageCode, StartParameter, Username};
+use crate::domain::primitives::LanguageCode;
 use crate::domain::primitives::SupportedLanguage::{EN, RU, IT, FA, ZH};
-use crate::errors::flat::flat;
 use crate::handlers::{checks, HandlerDeps, HandlerImplResult, HandlerResult, LinkButton, reply_html};
 use crate::handlers::utils::is_chat_admin;
 use crate::metrics::RejectionReason;
@@ -189,14 +188,10 @@ fn build(cmd: InfoCommands, config: &AppConfig, lang_code: &LanguageCode) -> Han
             HandlerImplResult::OnlyText(VOUCHER.get(lang_code).to_owned()),
         InfoCommands::Reset =>
             HandlerImplResult::OnlyText(RESET.get(lang_code).to_owned()),
-        InfoCommands::Buy | InfoCommands::Auctions => match &config.auction_bot {
-            Some(auction_bot) => {
-                let text = t!("commands.buy.text", bot = auction_bot, locale = lang_code).into_owned();
-                if let Some(url) = auction_link(auction_bot, config.auction_start_parameter.as_ref()) {
-                    HandlerImplResult::WithLink { text, button: link_button(key, url, lang_code) }
-                } else {
-                    HandlerImplResult::OnlyText(text)
-                }
+        InfoCommands::Buy | InfoCommands::Auctions => match &config.auction {
+            Some(auction) => HandlerImplResult::WithLink {
+                text: t!("commands.buy.text", bot = auction.bot(), locale = lang_code).into_owned(),
+                button: link_button(key, auction.url().clone(), lang_code),
             },
             None => feature_disabled(lang_code),
         },
@@ -214,17 +209,6 @@ fn feature_disabled(lang_code: &LanguageCode) -> HandlerImplResult {
     HandlerImplResult::OnlyText(t!("errors.feature_disabled", locale = lang_code).into_owned())
 }
 
-fn auction_link(auction_bot: &Username, start_parameter: Option<&StartParameter>) -> Option<Url> {
-    let name = auction_bot.value().trim_start_matches('@');
-    let url = match start_parameter {
-        Some(start_parameter) => format!("https://t.me/{name}?start={start_parameter}"),
-        None => format!("https://t.me/{name}"),
-    };
-    Url::parse(&url)
-        .inspect_err(|e| tracing::warn!(error = flat!(e), %url, "couldn't parse the link of an info button"))
-        .ok()
-}
-
 fn link_button(key: &str, url: Url, lang_code: &LanguageCode) -> LinkButton {
     let label_key = format!("commands.{key}.button");
     let label = t!(&label_key, locale = lang_code).into_owned();
@@ -235,6 +219,7 @@ fn link_button(key: &str, url: Url, lang_code: &LanguageCode) -> LinkButton {
 mod test {
     use rust_i18n::t;
     use teloxide::types::InlineKeyboardButtonKind;
+    use crate::domain::objects::AuctionLink;
     use crate::domain::primitives::{LanguageCode, StartParameter, Username};
     use domain_types::literal;
     use reqwest::Url;
@@ -310,8 +295,10 @@ mod test {
         let lang_code = language("en");
 
         let tagged = AppConfig {
-            auction_bot: Some(Username::from("DickAuctionBot")),
-            auction_start_parameter: Some(literal!(StartParameter = "utm-dgb")),
+            auction: Some(AuctionLink::new(
+                literal!(Username = "DickAuctionBot"),
+                Some(literal!(StartParameter = "utm-dgb")),
+            )),
             ..AppConfig::default()
         };
         let with = build(InfoCommands::Auctions, &tagged, &lang_code);
@@ -320,7 +307,10 @@ mod test {
         let url = button_url(&with);
         assert_eq!(url.as_deref(), Some("https://t.me/DickAuctionBot?start=utm-dgb"));
 
-        let bare = AppConfig { auction_start_parameter: None, ..tagged };
+        let bare = AppConfig {
+            auction: Some(AuctionLink::new(literal!(Username = "DickAuctionBot"), None)),
+            ..tagged
+        };
         let untagged = build(InfoCommands::Buy, &bare, &lang_code);
         let url = button_url(&untagged);
         assert_eq!(url.as_deref(), Some("https://t.me/DickAuctionBot"));

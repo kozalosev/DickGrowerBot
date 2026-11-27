@@ -9,8 +9,8 @@ use teloxide::types::UpdateKind;
 use tokio_metrics_collector::TaskMonitor;
 use domain_types::traits::SaturatingInto;
 use crate::config::MessageGroup;
-use crate::domain::objects::OriginalBotKind;
-use crate::domain::primitives::SupportedLanguage;
+use crate::domain::objects::CompetitorBotKind;
+use crate::domain::primitives::{SupportedLanguage, Username};
 use crate::errors::moot::Moot;
 use crate::repo::{BroadcastState, ChatMigrationOutcome, DeletionState, MessageKind};
 
@@ -668,7 +668,7 @@ impl ImportCommandCounters {
             "count of /import invocations answered with what the user has to change, by reason and source bot",
             &["reason", "bot"],
         );
-        for bot in OriginalBotKind::iter().map(Some).chain([None]) {
+        for bot in CompetitorBotKind::iter().map(Some).chain([None]) {
             let label = import_source_label(bot);
             usage.counter(&["invoked", &label]);
             if bot.is_some() {
@@ -681,23 +681,23 @@ impl ImportCommandCounters {
         Self { usage, rejected, reasons }
     }
 
-    pub fn invoked(&self, bot: Option<OriginalBotKind>) {
+    pub fn invoked(&self, bot: Option<CompetitorBotKind>) {
         self.usage.inc(&["invoked", &import_source_label(bot)])
     }
 
-    pub fn finished(&self, bot: Option<OriginalBotKind>) {
+    pub fn finished(&self, bot: Option<CompetitorBotKind>) {
         debug_assert!(bot.is_some(), "an import finished without a source bot");
         self.usage.inc(&["finished", &import_source_label(bot)])
     }
 
-    pub fn rejected(&self, reason: RejectionReason, bot: Option<OriginalBotKind>) {
+    pub fn rejected(&self, reason: RejectionReason, bot: Option<CompetitorBotKind>) {
         debug_assert!(self.reasons.possible(bot).any(|r| r == reason), "{reason} is not a reason of /import here");
         self.rejected.inc(&[&reason.to_string(), &import_source_label(bot)])
     }
 }
 
 impl ImportReasons {
-    fn possible(&self, bot: Option<OriginalBotKind>) -> impl Iterator<Item = RejectionReason> + '_ {
+    fn possible(&self, bot: Option<CompetitorBotKind>) -> impl Iterator<Item = RejectionReason> + '_ {
         let by_source = if bot.is_some() { self.with_source } else { self.without_source };
         self.any_source.iter().chain(by_source).copied()
     }
@@ -1294,8 +1294,8 @@ pub(crate) fn render_metrics() -> String {
         .expect("the metrics buffer is not valid UTF-8")
 }
 
-fn import_source_label(bot: Option<OriginalBotKind>) -> String {
-    bot.map_or_else(|| "none".to_owned(), |kind| kind.to_string())
+fn import_source_label(bot: Option<CompetitorBotKind>) -> String {
+    bot.map_or_else(|| "none".to_owned(), |kind| Username::from(kind).into())
 }
 
 #[cfg(test)]
@@ -1303,7 +1303,7 @@ mod tests {
     use once_cell::sync::Lazy;
     use strum::IntoEnumIterator;
     use crate::config::MessageGroup;
-    use crate::domain::objects::OriginalBotKind;
+    use crate::domain::objects::CompetitorBotKind;
     use crate::repo::{ChatMigrationOutcome, DeletionState, MessageKind};
     use super::{CHAT_MIGRATION, REGULAR_SHRINK, DB_POOL_CONNECTIONS_OPENED, DB_POOL_IDLE_SECONDS,
                 BROADCAST_LANGUAGE, CMD_IMPORT, import_source_label, DB_POOL_CONNECTION_AGE_SECONDS, SELF_DESTRUCTION, SELF_DESTRUCTION_BATCH_SIZE,
@@ -1333,7 +1333,7 @@ mod tests {
         let rendered = render_metrics();
         let reasons = &CMD_IMPORT.reasons;
         let every_reason: Vec<_> = [reasons.any_source, reasons.without_source, reasons.with_source].concat();
-        for bot in OriginalBotKind::iter().map(Some).chain([None]) {
+        for bot in CompetitorBotKind::iter().map(Some).chain([None]) {
             let label = import_source_label(bot);
             for (state, possible) in [("invoked", true), ("finished", bot.is_some())] {
                 let series = format!("command_import_usage_total{{bot=\"{label}\",state=\"{state}\"}}");

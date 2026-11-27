@@ -2,7 +2,7 @@ use rust_i18n::t;
 use serde::Serialize;
 use serde_with::{serde_as, DisplayFromStr};
 use tinytemplate::TinyTemplate;
-use crate::domain::primitives::{LanguageCode, Percentage, Username};
+use crate::domain::primitives::{DisplayName, LanguageCode, Percentage, Username};
 use crate::domain::primitives::SupportedLanguage::{EN, RU, IT, FA, ZH};
 
 static EN_HELP: &str = include_str!("en.html");
@@ -21,9 +21,9 @@ pub struct HelpContainer {
 }
 
 impl HelpContainer {
-    pub fn get_start_message(&self, username: Username, lang_code: &LanguageCode) -> String {
+    pub fn get_start_message(&self, name: DisplayName, lang_code: &LanguageCode) -> String {
         let greeting = t!("titles.greeting", locale = lang_code);
-        format!("{}, <b>{}</b>!\n\n{}", greeting, username.escaped(), self.get_help_message(lang_code))
+        format!("{}, <b>{}</b>!\n\n{}", greeting, name.escaped(), self.get_help_message(lang_code))
     }
 
     pub fn get_help_message(&self, lang_code: &LanguageCode) -> String {
@@ -42,7 +42,7 @@ impl HelpContainer {
 pub struct Context {
     pub grow_min: String,
     pub grow_max: String,
-    pub other_bots: String,
+    pub competitor_bots: String,
     #[serde_as(as = "DisplayFromStr")]
     pub admin_channel_ru: Username,
     #[serde_as(as = "DisplayFromStr")]
@@ -87,16 +87,16 @@ mod test {
         Context {
             grow_min: "-5".to_owned(),
             grow_max: "10".to_owned(),
-            other_bots: String::new(),
-            admin_channel_ru: Username::from("kozaloru"),
-            admin_channel_en: Username::from("@kozalo_blog"),
-            admin_chat_ru: Username::from("kozalo_chat_ru"),
-            admin_chat_en: Username::from("kozalo_chat_en"),
+            competitor_bots: String::new(),
+            admin_channel_ru: literal!(Username = "kozaloru"),
+            admin_channel_en: literal!(Username = "kozalo_blog"),
+            admin_chat_ru: literal!(Username = "kozalo_chat_ru"),
+            admin_chat_en: literal!(Username = "kozalo_chat_en"),
             git_repo: String::new(),
             support_enabled: true,
             cleanup_enabled: true,
             shrink_enabled: true,
-            auction_bot: Some(Username::from("DickAuctionBot")),
+            auction_bot: Some(literal!(Username = "DickAuctionBot")),
             help_pussies_percentage: literal!(Percentage = 0),
             streak_bonus_grades: "2, 4, 8, 16, 32".to_owned(),
         }
@@ -112,7 +112,7 @@ mod test {
         assert!(ru.contains("пишите @kozalo_chat_ru,"), "{ru}");
 
         let en = help.get_help_message(&LanguageCode::new("en".to_owned()));
-        assert!(en.contains("Subscribe to @kozalo_blog "), "an at sign already there must not be doubled: {en}");
+        assert!(en.contains("Subscribe to @kozalo_blog "), "{en}");
         assert!(en.contains("write to @kozalo_chat_en,"), "{en}");
     }
 

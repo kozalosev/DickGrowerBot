@@ -27,6 +27,6 @@ string — which `{{ if }}` takes as false — when `STREAK_BONUS_GRADES` is emp
 is set.
 
 tinytemplate reads the context through `Serialize`, never through `Display` — `render` turns it
-into a `serde_json::Value` before any formatter sees it. So a `Username` that must be shown with its
-`@` is marked `#[serde_as(as = "DisplayFromStr")]`; the derived `Serialize` writes the bare name.
+into a `serde_json::Value` before any formatter sees it. So a `Username`, which `Display` shows with
+its `@`, is marked `#[serde_as(as = "DisplayFromStr")]`; the derived `Serialize` writes the bare name.
 

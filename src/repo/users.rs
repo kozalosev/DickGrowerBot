@@ -1,7 +1,7 @@
 use autometrics::autometrics;
 use anyhow::Context;
 use crate::domain::objects::{BannedUser, User};
-use crate::domain::primitives::{BonusPercent, DaysCount, Ratio, UserId, Username};
+use crate::domain::primitives::{BonusPercent, DaysCount, Ratio, UserId, DisplayName};
 use crate::errors::details::DetailedContext;
 use crate::repo::ChatIdKind;
 use crate::repository;
@@ -14,7 +14,7 @@ repository!(Users,
         sqlx::query_as!(User,
             r#"INSERT INTO Users(uid, name) VALUES ($1, $2)
                 ON CONFLICT (uid) DO UPDATE SET name = $2
-                RETURNING uid AS "uid: UserId", name AS "name: Username", created_at"#,
+                RETURNING uid AS "uid: UserId", name AS "name: DisplayName", created_at"#,
                 user_id as UserId, name)
             .fetch_one(&self.pool)
             .await
@@ -25,7 +25,7 @@ repository!(Users,
     #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
     pub async fn get_chat_members(&self, chat_id: &ChatIdKind) -> anyhow::Result<Vec<User>> {
         sqlx::query_as!(User,
-            r#"SELECT u.uid AS "uid: UserId", name AS "name: Username", created_at FROM Users u
+            r#"SELECT u.uid AS "uid: UserId", name AS "name: DisplayName", created_at FROM Users u
                 JOIN Dicks d USING (uid)
                 JOIN Chats c ON d.chat_id = c.id
                 WHERE c.chat_id = $1::bigint OR c.chat_instance = $1::text"#,
@@ -43,7 +43,7 @@ repository!(Users,
         inactivity_days: DaysCount,
     ) -> anyhow::Result<Option<User>> {
         sqlx::query_as!(User,
-            r#"SELECT u.uid AS "uid: UserId", name AS "name: Username", u.created_at FROM Users u
+            r#"SELECT u.uid AS "uid: UserId", name AS "name: DisplayName", u.created_at FROM Users u
                 JOIN Dicks d USING (uid)
                 JOIN Chats c ON d.chat_id = c.id
                 WHERE (c.chat_id = $1::bigint OR c.chat_instance = $1::text)
@@ -73,7 +73,7 @@ repository!(Users,
                     WHERE (c.chat_id = $1::bigint OR c.chat_instance = $1::text)
                         AND updated_at > current_timestamp - make_interval(days => $3::bigint::int)
             )
-            SELECT uid AS "uid: UserId", name AS "name: Username", created_at
+            SELECT uid AS "uid: UserId", name AS "name: DisplayName", created_at
             FROM ranked_users
             WHERE percentile_rank <= $2
             ORDER BY random() LIMIT 1"#,
@@ -123,7 +123,7 @@ repository!(Users,
                  random_value AS (
                      SELECT RANDOM() * (SELECT total_weight FROM cumulative_weights LIMIT 1) AS rand_value  -- Generate one random value
                  )
-            SELECT uid AS "uid: UserId", name AS "name: Username", created_at
+            SELECT uid AS "uid: UserId", name AS "name: DisplayName", created_at
             FROM cumulative_weights, random_value
             WHERE cumulative_weight >= random_value.rand_value
             ORDER BY cumulative_weight
@@ -138,7 +138,7 @@ repository!(Users,
     #[autometrics]
     #[tracing::instrument(skip_all, fields(uid = user_id.value()))]
     pub async fn get_user(&self, user_id: UserId) -> anyhow::Result<Option<User>> {
-        sqlx::query_as!(User, r#"SELECT uid AS "uid: UserId", name AS "name: Username", created_at FROM Users WHERE uid = $1"#, user_id as UserId)
+        sqlx::query_as!(User, r#"SELECT uid AS "uid: UserId", name AS "name: DisplayName", created_at FROM Users WHERE uid = $1"#, user_id as UserId)
             .fetch_optional(&self.pool)
             .await
             .user_context(user_id, "couldn't get the user")
@@ -185,7 +185,7 @@ repository!(Users,
 ,
     #[cfg(test)]
     pub async fn get_all_users(&self) -> anyhow::Result<Vec<User>> {
-        sqlx::query_as!(User, r#"SELECT uid AS "uid: UserId", name AS "name: Username", created_at FROM Users"#)
+        sqlx::query_as!(User, r#"SELECT uid AS "uid: UserId", name AS "name: DisplayName", created_at FROM Users"#)
             .fetch_all(&self.pool)
             .await
             .map_err(Into::into)

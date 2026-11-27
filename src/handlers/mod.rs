@@ -651,6 +651,7 @@ pub mod checks {
     #[cfg(test)]
     mod test {
         use teloxide::types::{CallbackQuery, Message};
+        use domain_types::literal;
         use crate::domain::primitives::Username;
         use crate::domain::objects::BotNames;
         use crate::domain::primitives::chat::{ChatIdKind, TelegramChatId, TopicId};
@@ -791,7 +792,7 @@ pub mod checks {
 
         /// The bot the commands are addressed to in the tests below.
         fn names() -> BotNames {
-            BotNames::new(Username::from("DickGrowerBot"), [Username::from("DickGrowerGame")])
+            BotNames::new(literal!(Username = "DickGrowerBot"), [literal!(Username = "DickGrowerGame")])
         }
 
         fn callback(data: &str, message: Option<Message>) -> CallbackQuery {

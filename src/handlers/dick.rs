@@ -13,7 +13,7 @@ use crate::config::{AppConfig, MessageGroup, ThrottledBot};
 use crate::{metrics, reply_html_ephemeral, repo};
 use crate::domain::objects::GrowthResult;
 use crate::domain::primitives::chat::ChatIdPartiality;
-use crate::domain::primitives::{LanguageCode, Username, Offset, Page, UserId, DaysCount, InvalidPage};
+use crate::domain::primitives::{LanguageCode, DisplayName, Offset, Page, UserId, DaysCount, InvalidPage};
 use crate::errors::details::Details;
 use crate::handlers::{answer_callback_feature_disabled, banned_until_of, HandlerDeps, HandlerResult, TaggedReply, reply_html, utils};
 use crate::handlers::utils::{callbacks, days_word_ru, Incrementor};
@@ -156,7 +156,7 @@ pub(crate) async fn top_impl(
         .take(usize::from(config.top_limit))
         .enumerate()
         .map(|(i, d)| {
-            let escaped_name = Username::new(d.owner_name).escaped();
+            let escaped_name = DisplayName::new(d.owner_name).escaped();
             let name = if d.owner_uid == from.id {
                 format!("<u>{escaped_name}</u>")
             } else {

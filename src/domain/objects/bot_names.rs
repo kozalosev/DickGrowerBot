@@ -39,7 +39,7 @@ impl BotNames {
 impl Display for BotNames {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         let names = self.0.iter()
-            .map(Username::value_with_at_sign)
+            .map(Username::to_string)
             .join(", ");
         f.write_str(&names)
     }
@@ -48,6 +48,7 @@ impl Display for BotNames {
 #[cfg(test)]
 mod test {
     use teloxide::macros::BotCommands;
+    use domain_types::literal;
     use crate::domain::primitives::Username;
     use super::BotNames;
 
@@ -79,7 +80,7 @@ mod test {
 
     #[test]
     fn only_the_primary_name_is_known_without_others() {
-        let names = BotNames::new(Username::from("DickGrowerBot"), []);
+        let names = BotNames::new(literal!(Username = "DickGrowerBot"), []);
         assert_eq!(names.parse("/grow@DickGrowerBot"), Some(Command::Grow));
         assert_eq!(names.parse::<Command>("/grow@DickGrowerGame"), None);
     }
@@ -87,16 +88,20 @@ mod test {
     #[test]
     fn the_names_are_deduplicated_regardless_of_case() {
         let names = BotNames::new(
-            Username::from("DickGrowerBot"),
-            ["dickgrowerbot", "DickGrowerGame"].map(Username::from),
+            literal!(Username = "DickGrowerBot"),
+            [literal!(Username = "dickgrowerbot"), literal!(Username = "DickGrowerGame")],
         );
         assert_eq!(names.to_string(), "@DickGrowerBot, @DickGrowerGame");
     }
 
     fn names() -> BotNames {
         BotNames::new(
-            Username::from("DickGrowerBot"),
-            ["DickGrowerBot", "DickGrowerGame", "mydick"].map(Username::from),
+            literal!(Username = "DickGrowerBot"),
+            [
+                literal!(Username = "DickGrowerBot"),
+                literal!(Username = "DickGrowerGame"),
+                literal!(Username = "mydick"),
+            ],
         )
     }
 }

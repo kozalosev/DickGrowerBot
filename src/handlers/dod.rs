@@ -8,7 +8,7 @@ use crate::{metrics, reply_html_ephemeral, repo};
 use crate::config::{AppConfig, DickOfDaySelectionMode, MessageGroup, ThrottledBot};
 use crate::domain::objects::{DickOfDayResult, GrowthResult, User};
 use crate::repo::DickOfDayIntentStatus;
-use crate::domain::primitives::{LanguageCode, Username};
+use crate::domain::primitives::{LanguageCode, DisplayName};
 use crate::handlers::{FromRefs, HandlerDeps, HandlerResult, TaggedReply, reply_html, utils};
 use crate::handlers::utils::{Increment, Incrementor};
 use crate::handlers::utils::disabled_link_preview;
@@ -113,7 +113,7 @@ fn chosen_answer(
     (text, MessageGroup::Event)
 }
 
-fn already_chosen_answer(name: &Username, lang_code: &LanguageCode) -> (String, MessageGroup) {
+fn already_chosen_answer(name: &DisplayName, lang_code: &LanguageCode) -> (String, MessageGroup) {
     metrics::CMD_DOD_REJECTED.rejected(RejectionReason::DoneToday);
     let text = t!("commands.dod.already_chosen", locale = lang_code, name = name.escaped()).into_owned();
     (text, MessageGroup::Notice)

@@ -1,7 +1,7 @@
 use autometrics::autometrics;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDate, Utc};
-use crate::domain::primitives::{Count, DaysCount, Length, Limit, Offset, Ratio, UserId, Username};
+use crate::domain::primitives::{Count, DaysCount, Length, Limit, Offset, Ratio, UserId, DisplayName};
 use crate::domain::primitives::chat::{ChatIdKind, InternalChatId};
 use crate::errors::details::{DetailedContext, Details};
 use crate::repo::Chat;
@@ -45,7 +45,7 @@ impl std::ops::AddAssign for ShrinkBatchOutcome {
 /// `Dicks` join — the post-shrink value when read moments after the regular run, self-updating later.
 pub struct RecentShrink {
     pub uid: UserId,
-    pub owner_name: Username,
+    pub owner_name: DisplayName,
     pub lost_length: Length,
     pub length: Length,
     /// Whether the owner is tagged. Taken from their setting for this chat; if there is none, from
@@ -184,7 +184,7 @@ repository!(Shrinks,
         limit: Limit,
     ) -> anyhow::Result<Vec<RecentShrink>> {
         sqlx::query_as!(RecentShrink,
-            r#"SELECT s.uid AS "uid: UserId", usr.name AS "owner_name: Username",
+            r#"SELECT s.uid AS "uid: UserId", usr.name AS "owner_name: DisplayName",
                        s.lost_length AS "lost_length!: Length", d.length AS "length!: Length",
                        COALESCE((ps.settings->>'shrink_mentions_enabled')::bool,
                                 (usr.settings->>'shrink_mentions_enabled')::bool, true) AS "shrink_mentions_enabled!"
@@ -224,7 +224,7 @@ repository!(Shrinks,
         limit: Limit,
     ) -> anyhow::Result<Vec<RecentShrink>> {
         sqlx::query_as!(RecentShrink,
-            r#"SELECT s.uid AS "uid: UserId", usr.name AS "owner_name: Username",
+            r#"SELECT s.uid AS "uid: UserId", usr.name AS "owner_name: DisplayName",
                        s.lost_length AS "lost_length!: Length", d.length AS "length!: Length",
                        COALESCE((ps.settings->>'shrink_mentions_enabled')::bool,
                                 (usr.settings->>'shrink_mentions_enabled')::bool, true) AS "shrink_mentions_enabled!"

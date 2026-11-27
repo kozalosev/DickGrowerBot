@@ -13,7 +13,7 @@ pub use self_destruction::*;
 use teloxide::prelude::{Requester, UserId};
 use teloxide::types::{Chat, ChatKind, LinkPreviewOptions, Message, PublicChatKind, User};
 use crate::config::ThrottledBot;
-use crate::domain::primitives::{DaysCount, Username};
+use crate::domain::primitives::{DaysCount, DisplayName};
 
 pub fn disabled_link_preview() -> LinkPreviewOptions {
     LinkPreviewOptions {
@@ -49,11 +49,11 @@ pub async fn is_chat_admin(bot: &ThrottledBot, msg: &Message, user_id: UserId) -
     Ok(admins.into_iter().any(|member| member.user.id == user_id))
 }
 
-pub fn get_full_name(user: &User) -> Username {
+pub fn get_full_name(user: &User) -> DisplayName {
     let name = user.last_name.as_ref()
         .map(|last_name| format!("{} {}", user.first_name, last_name))
         .unwrap_or(user.first_name.clone());
-    Username::new(name)
+    DisplayName::new(name)
 }
 
 /// The Russian declension of "day" a count governs: день for 1, дня for 2-4, дней for everything

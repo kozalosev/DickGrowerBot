@@ -259,7 +259,7 @@ pub async fn shrink_callback_handler(
 #[cfg(test)]
 mod test {
     use crate::config::AppConfig;
-    use crate::domain::primitives::{Length, LanguageCode, Limit, UserId, Username};
+    use crate::domain::primitives::{Length, LanguageCode, Limit, UserId, DisplayName};
     use crate::repo::RecentShrink;
     use super::{render_shrinks_page, ShrinkView};
 
@@ -286,7 +286,7 @@ mod test {
     fn shrink(uid: u64, name: &str, shrink_mentions_enabled: bool) -> RecentShrink {
         RecentShrink {
             uid: UserId::new(uid),
-            owner_name: Username::new(name.to_owned()),
+            owner_name: DisplayName::new(name.to_owned()),
             lost_length: Length::new(3),
             length: Length::new(30),
             shrink_mentions_enabled,

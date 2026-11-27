@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO Users(uid, name) VALUES ($1, $2)\n                ON CONFLICT (uid) DO UPDATE SET name = $2\n                RETURNING uid AS \"uid: UserId\", name AS \"name: Username\", created_at",
+  "query": "INSERT INTO Users(uid, name) VALUES ($1, $2)\n                ON CONFLICT (uid) DO UPDATE SET name = $2\n                RETURNING uid AS \"uid: UserId\", name AS \"name: DisplayName\", created_at",
   "describe": {
     "columns": [
       {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "name: Username",
+        "name": "name: DisplayName",
         "type_info": "Varchar",
         "origin": {
           "Table": {
@@ -49,5 +49,5 @@
       false
     ]
   },
-  "hash": "e2ae327b2b77596a344761a4184c68c4c619da298b8aaa59910ce4ed29e12736"
+  "hash": "559b65c52030aacdf77f50a8300d8311083ec2138692a06904907db0b1d193be"
 }

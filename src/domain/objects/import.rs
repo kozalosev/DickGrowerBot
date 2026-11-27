@@ -1,19 +1,27 @@
+use domain_types::literal;
 use strum::IntoEnumIterator;
+use crate::domain::primitives::Username;
 
 const PIPISA_NAME_LENGTH: usize = 13;
 const ELLIPSIS: &str = "...";
 const PIPISA_MARKS: [&str; 2] = ["🍆", "🤥"];
 
-/// The `Display` strings are the usernames of the bots, without the `@`.
-#[derive(Debug, PartialEq, Eq, Clone, Copy, strum_macros::Display, strum_macros::EnumIter)]
-pub enum OriginalBotKind {
-    #[strum(serialize = "pipisabot")]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, strum_macros::EnumIter)]
+pub enum CompetitorBotKind {
     Pipisa,
-    #[strum(serialize = "kraft28_bot")]
     Kraft28,
 }
 
-impl OriginalBotKind {
+impl From<CompetitorBotKind> for Username {
+    fn from(kind: CompetitorBotKind) -> Self {
+        match kind {
+            CompetitorBotKind::Pipisa => literal!(Username = "pipisabot"),
+            CompetitorBotKind::Kraft28 => literal!(Username = "kraft28_bot"),
+        }
+    }
+}
+
+impl CompetitorBotKind {
     /// Whether a leaderboard of this bot, which shows `shown_name`, may mean a user whose name is
     /// `full_name`.
     ///
@@ -23,7 +31,7 @@ impl OriginalBotKind {
     /// name only.
     pub fn matches_name(&self, full_name: &str, shown_name: &str) -> bool {
         match self {
-            OriginalBotKind::Pipisa => {
+            CompetitorBotKind::Pipisa => {
                 full_name == shown_name
                     || full_name == strip_mark(shown_name)
                     || shown_name.strip_suffix(ELLIPSIS).is_some_and(|cut| {
@@ -31,7 +39,7 @@ impl OriginalBotKind {
                             && full_name.chars().take(PIPISA_NAME_LENGTH).eq(strip_mark(cut).chars())
                     })
             },
-            OriginalBotKind::Kraft28 => {
+            CompetitorBotKind::Kraft28 => {
                 full_name == shown_name
                     || full_name.strip_prefix(shown_name).is_some_and(|rest| rest.starts_with(' '))
             }
@@ -45,14 +53,14 @@ fn strip_mark(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-impl TryFrom<&str> for OriginalBotKind {
+impl TryFrom<&str> for CompetitorBotKind {
     type Error = String;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        let username = value.trim_start_matches('@');
-        Self::iter()
-            .find(|kind| kind.to_string() == username)
-            .ok_or_else(|| "Unknown OriginalBotKind".to_owned())
+        value.parse::<Username>()
+            .ok()
+            .and_then(|username| Self::iter().find(|&kind| Username::from(kind) == username))
+            .ok_or_else(|| "Unknown CompetitorBotKind".to_owned())
     }
 }
 
@@ -62,7 +70,7 @@ mod tests {
 
     #[test]
     fn pipisa_shows_a_short_name_whole() {
-        let p = OriginalBotKind::Pipisa;
+        let p = CompetitorBotKind::Pipisa;
         assert!(p.matches_name("SadBot", "SadBot"));
         assert!(p.matches_name("Alice...", "Alice..."));
         assert!(!p.matches_name("SadBot #incel", "SadBot"));
@@ -71,7 +79,7 @@ mod tests {
 
     #[test]
     fn pipisa_cuts_a_long_name_to_thirteen_characters() {
-        let p = OriginalBotKind::Pipisa;
+        let p = CompetitorBotKind::Pipisa;
         assert!(p.matches_name("Leonid SadBot Rust'a'man", "Leonid SadBot🍆..."));
         assert!(p.matches_name("Leonid Kozarin", "Leonid Kozari🤥..."));
         assert!(p.matches_name("Leonid Kozarin", "Leonid Kozari..."));
@@ -80,7 +88,7 @@ mod tests {
 
     #[test]
     fn pipisa_marks_a_short_name_of_the_first_and_the_last_place() {
-        let p = OriginalBotKind::Pipisa;
+        let p = CompetitorBotKind::Pipisa;
         assert!(p.matches_name("Кошка", "Кошка🤥"));
         assert!(p.matches_name("Кошка", "Кошка🍆"));
         assert!(!p.matches_name("Кошка", "Кошка🐱"), "not one of the two marks");
@@ -89,7 +97,7 @@ mod tests {
 
     #[test]
     fn pipisa_requires_the_cut_and_the_ellipsis() {
-        let p = OriginalBotKind::Pipisa;
+        let p = CompetitorBotKind::Pipisa;
         assert!(!p.matches_name("Leonid Kozarin", "Leonid Kozarix..."), "a letter instead of a mark");
         assert!(!p.matches_name("Leonid Kozarin", "Leonid Kozari"), "no ellipsis, a name of its own");
         assert!(!p.matches_name("Leonid Kozarin", "Leonid Kozari🤥"), "no ellipsis");
@@ -100,7 +108,7 @@ mod tests {
 
     #[test]
     fn pipisa_counts_characters_whatever_is_inside_the_name() {
-        let p = OriginalBotKind::Pipisa;
+        let p = CompetitorBotKind::Pipisa;
         assert!(p.matches_name("Le🍆o Kozarin Smith", "Le🍆o Kozarin 🤥..."));
         assert!(p.matches_name(
             "👨\u{200d}👩\u{200d}👧 Family Name",
@@ -110,7 +118,7 @@ mod tests {
 
     #[test]
     fn kraft28_shows_the_first_name() {
-        let k = OriginalBotKind::Kraft28;
+        let k = CompetitorBotKind::Kraft28;
         assert!(k.matches_name("Leonid SadBot Rust'a'man", "Leonid"));
         assert!(k.matches_name("Leonid", "Leonid"));
         assert!(k.matches_name("Mary Ann Smith", "Mary Ann"));
@@ -119,12 +127,12 @@ mod tests {
     }
 
     #[test]
-    fn original_bot_kind_try_from() {
+    fn competitor_bot_kind_try_from() {
         let check = |variant: &str, kind| {
             let second_variant = variant.strip_prefix('@').expect("no '@' prefix");
             let valid_variants = [variant, second_variant];
             assert!(valid_variants.into_iter()
-                .all(|v| OriginalBotKind::try_from(v)
+                .all(|v| CompetitorBotKind::try_from(v)
                     .is_ok_and(|k| k == kind)));
 
             let invalid_variants = valid_variants.into_iter()
@@ -134,11 +142,11 @@ mod tests {
                         .expect("no 'bot' suffix")
                 });
             assert!(invalid_variants.into_iter()
-                .all(|v| OriginalBotKind::try_from(v)
+                .all(|v| CompetitorBotKind::try_from(v)
                     .is_err()));
         } ;
 
-        check("@pipisabot", OriginalBotKind::Pipisa);
-        check("@kraft28_bot", OriginalBotKind::Kraft28);
+        check("@pipisabot", CompetitorBotKind::Pipisa);
+        check("@kraft28_bot", CompetitorBotKind::Kraft28);
     }
 }

@@ -7,7 +7,7 @@ use crate::config::ThrottledBot;
 use crate::handlers::{HandlerDeps, HandlerImplResult, HandlerResult, try_activate, PROMO_START_PARAM_PREFIX, reply_html};
 use crate::{metrics, reply_html_ephemeral};
 use crate::config::MessageGroup::Notice;
-use crate::domain::primitives::{PromoCode, Username};
+use crate::domain::primitives::{PromoCode, DisplayName};
 use crate::help::HelpContainer;
 use crate::rate_limit::RateLimiter;
 
@@ -50,8 +50,8 @@ pub async fn start_cmd_handler(
             }
             StartCommands::Start(_) => {
                 metrics::CMD_START_COUNTER.inc();
-                let username = Username::new(msg.from.as_ref().unwrap().first_name.clone());
-                Some(HandlerImplResult::OnlyText(help.get_start_message(username, &lang_code)))
+                let name = DisplayName::new(msg.from.as_ref().unwrap().first_name.clone());
+                Some(HandlerImplResult::OnlyText(help.get_start_message(name, &lang_code)))
             }
         }
     };

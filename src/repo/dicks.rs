@@ -5,7 +5,7 @@ use domain_types::traits::SaturatingInto;
 use sqlx::{Acquire, Executor, PgConnection, Pool, Postgres, Transaction};
 use crate::config::FeatureToggles;
 use crate::domain::objects::{Dick, DickOfDayResult, GrowthResult};
-use crate::domain::primitives::{Bet, DaysCount, LengthChange, Limit, Offset, UserId, Position, Length, Username};
+use crate::domain::primitives::{Bet, DaysCount, LengthChange, Limit, Offset, UserId, Position, Length, DisplayName};
 use crate::domain::primitives::chat::{ChatIdPartiality, ChatIdKind, InternalChatId};
 use crate::errors::details::{DetailedContext, Details};
 use super::Chats;
@@ -44,7 +44,7 @@ pub struct Dicks {
 /// What claiming the day for the Dick of the Day election came to.
 pub enum DickOfDayIntentStatus {
     Vacant(GrowthTx),
-    AlreadyChosen(Username),
+    AlreadyChosen(DisplayName),
 }
 
 /// Which dick a growth belongs to: the row it locked and the chat as the caller named it.
@@ -404,9 +404,9 @@ impl Dicks {
     /// began would be invisible to a `SELECT` in the same statement.
     #[autometrics]
     #[tracing::instrument(skip_all, fields(internal_chat_id = %chat_id_internal))]
-    async fn get_dod_winner_name(&self, chat_id_internal: InternalChatId) -> anyhow::Result<Username> {
+    async fn get_dod_winner_name(&self, chat_id_internal: InternalChatId) -> anyhow::Result<DisplayName> {
         sqlx::query_scalar!(
-            r#"SELECT u.name AS "name: Username" FROM Dick_of_Day dod
+            r#"SELECT u.name AS "name: DisplayName" FROM Dick_of_Day dod
                 JOIN Users u ON u.uid = dod.winner_uid
                 WHERE dod.chat_id = $1 AND dod.created_at = current_date"#,
                 chat_id_internal as InternalChatId)

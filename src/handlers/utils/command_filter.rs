@@ -26,7 +26,13 @@ pub async fn fetch_bot_names(bot: &ThrottledBot, me: &Me) -> BotNames {
         .ok()
         .and_then(|chat| chat.active_usernames().map(<[String]>::to_vec))
         .unwrap_or_default();
-    let names = BotNames::new(Username::from(me.username()), others.into_iter().map(Username::new));
+    let primary = Username::new(me.username().to_owned())
+        .expect("Telegram gave the bot a username outside its own rule");
+    let others = others.into_iter()
+        .filter_map(|name| Username::new(name)
+            .inspect_err(|e| tracing::warn!(error = flat!(e), "skipping a username of the bot outside Telegram's rule"))
+            .ok());
+    let names = BotNames::new(primary, others);
     tracing::info!(%names, "the bot answers to its usernames");
     names
 }

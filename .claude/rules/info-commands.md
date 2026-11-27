@@ -45,9 +45,10 @@ included, get the standard `errors.not_group_chat`, the same as the game command
 `command_rejected_total{command="reset",reason="admins_only"}`. `DISABLE_CMD_<KEY>` hides one of them from the menu and also stops
 the bot answering it, aliases included. `/buy` also leaves the menu when `HELP_AUCTION_BOT` is
 unset, and `/donate` without `DONATE_URL`; both then answer with the standard
-`errors.feature_disabled`. A `DONATE_URL` that isn't a URL, and a
+`errors.feature_disabled`. A `DONATE_URL` that isn't a URL, a `HELP_AUCTION_BOT` that isn't a
+username (`Username`: 4 to 32 Latin letters, digits or `_`, the `@` optional), and a
 `HELP_AUCTION_START_PARAMETER` that breaks Telegram's rule for it (`StartParameter`: 1 to 64 Latin
-letters, digits, `_` or `-`), is logged and counts as unset.
+letters, digits, `_` or `-`), are logged and count as unset.
 
 **Clicks on the buttons are not counted here, because they can't be.** Telegram never tells a bot
 that a URL button was pressed. The links say where the click came from instead: the `start` of the

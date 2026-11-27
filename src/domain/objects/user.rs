@@ -1,10 +1,10 @@
 use chrono::{DateTime, Utc};
-use crate::domain::primitives::{Length, UserId, Username};
+use crate::domain::primitives::{Length, UserId, DisplayName};
 
 #[derive(sqlx::FromRow, Debug)]
 pub struct User {
     pub uid: UserId,
-    pub name: Username,
+    pub name: DisplayName,
     pub created_at: DateTime<Utc>
 }
 

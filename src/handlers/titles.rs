@@ -50,6 +50,7 @@ mod test {
     use teloxide::dptree;
     use teloxide::dptree::description::Unspecified;
     use teloxide::types::Message;
+    use domain_types::literal;
     use crate::domain::primitives::Username;
     use crate::domain::objects::BotNames;
     use crate::domain::primitives::chat::{ChatTitle, TelegramChatId};
@@ -119,6 +120,6 @@ mod test {
     }
 
     fn names() -> BotNames {
-        BotNames::new(Username::from("DickGrowerBot"), [])
+        BotNames::new(literal!(Username = "DickGrowerBot"), [])
     }
 }

@@ -15,7 +15,7 @@ use teloxide::types::ParseMode::Html;
 use crate::errors::moot::IgnoreMoot;
 use crate::config::{AppConfig, MessageGroup, ThrottledBot};
 use crate::domain::objects::InlineMessageIdInfo;
-use crate::domain::primitives::{CharCount, LanguageCode, Page, UserId as DomainUserId, Username};
+use crate::domain::primitives::{CharCount, LanguageCode, Page, UserId as DomainUserId, DisplayName};
 use crate::domain::primitives::chat::{ChatIdFull, ChatIdSource, InlineMessageId, TelegramChatInstanceId};
 use crate::errors::details::{DetailedContext, Details};
 use crate::errors::flat::flat;
@@ -71,7 +71,7 @@ impl InlineCommand {
     fn is_available(&self, config: &AppConfig) -> bool {
         match self {
             InlineCommand::Shrinks => config.regular_shrink.enabled(),
-            InlineCommand::Buy => config.auction_bot.is_some(),
+            InlineCommand::Buy => config.auction.is_some(),
             InlineCommand::Donate => config.donate_url.is_some(),
             _ => true,
         }
@@ -148,7 +148,7 @@ impl InlineCommand {
     }
 }
 
-type ExternalVariantBuilder = fn(&InlineQuery, &LanguageCode, &AppConfig, &Username) -> InlineQueryResult;
+type ExternalVariantBuilder = fn(&InlineQuery, &LanguageCode, &AppConfig, &DisplayName) -> InlineQueryResult;
 
 struct ExternalVariant {
     result_id: &'static str,

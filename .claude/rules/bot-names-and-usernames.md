@@ -4,6 +4,7 @@ paths:
   - "src/handlers/utils/command_filter.rs"
   - "src/handlers/utils/mod.rs"
   - "src/domain/primitives/username.rs"
+  - "src/domain/primitives/display_name.rs"
   - "src/handlers/mod.rs"
   - "clippy.toml"
 ---
@@ -16,6 +17,13 @@ to any of them is ours. `getMe` returns only the first, so `handlers::utils::fet
 startup: a username added later starts working after a restart. If the call fails, the bot answers
 to `getMe`'s name alone and logs a warning.
 
+A username is a `Username`, kept without its `@` and shown with it. `new` (and with it parsing,
+which the settings go through) takes one leading `@` off before checking, so what a person writes
+and what `Display` wrote are both accepted; `literal!` takes the bare form only. A player's name is a
+`DisplayName`, which is free text. The two never stand in for each other. A name from
+`active_usernames` that breaks Telegram's own rule is skipped with a warning; one from `getMe` would
+stop the bot at startup, since without it no command could be told apart.
+
 `domain::objects::BotNames` is a dependency of the dispatcher, and both places that tell our commands apart use it:
 the command branches, through `filter_bot_command`, and `checks::is_our_command`, which serves the
 rate limiter, the topics gate, the title keeper and the span-skipping in `trace_updates`. teloxide's
@@ -24,7 +32,7 @@ own `filter_command` passes `getMe`'s name to the parser, so it would refuse the
 
 ## How a player's name is shown
 
-Every name the bot prints goes through `Username::escaped()`, and that is where a link in it is
+Every name the bot prints goes through `DisplayName::escaped()`, and that is where a link in it is
 defused: spammers put URLs into their display names, and Telegram would make them clickable in the
 bot's message. Each link becomes the custom 🚫 emoji (a `<tg-emoji>`, which needs the bot to own a
 Fragment username — it does).

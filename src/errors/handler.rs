@@ -207,6 +207,7 @@ mod test {
     use tracing_subscriber::layer::{Context, SubscriberExt};
     use teloxide::dptree;
     use teloxide::types::{Update, UpdateKind};
+    use domain_types::literal;
     use crate::domain::primitives::{LengthChange, UserId, Username};
     use crate::domain::objects::BotNames;
     use crate::errors::details::{DetailedContext, Details};
@@ -487,7 +488,7 @@ mod test {
     }
 
     fn names() -> BotNames {
-        BotNames::new(Username::from("DickGrowerBot"), [])
+        BotNames::new(literal!(Username = "DickGrowerBot"), [])
     }
 
     #[derive(Clone, Default)]

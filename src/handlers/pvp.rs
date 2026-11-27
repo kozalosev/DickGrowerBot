@@ -21,7 +21,7 @@ use crate::handlers::{reply_html, send_error_callback_answer, utils, CallbackBut
 use crate::{metrics, reply_html, reply_html_ephemeral, repo};
 use crate::config::{BattlesFeatureToggles, MessageGroup};
 use crate::domain::objects::{BattleStats, GrowthResult, User, WinRateAware};
-use crate::domain::primitives::{Bet, CharCount, LanguageCode, LengthChange, LoanPayout, UserId, Username};
+use crate::domain::primitives::{Bet, CharCount, LanguageCode, LengthChange, LoanPayout, UserId, DisplayName};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, InlineMessageId, TelegramChatId};
 use crate::errors::moot::IgnoreMoot;
 use crate::errors::flat::flat;
@@ -174,7 +174,7 @@ pub async fn pvp_inline_handler(bot: ThrottledBot, query: InlineQuery, deps: Han
 pub(super) fn build_inline_keyboard_article_result(
     uid: UserId,
     lang_code: &LanguageCode,
-    name: &Username,
+    name: &DisplayName,
     bet: Bet,
 ) -> InlineQueryResult {
     tracing::debug!(uid = %uid, bet = %bet, "building an inline PvP offer");
@@ -289,7 +289,7 @@ pub(crate) struct BattleParams {
 #[derive(Clone)]
 pub(crate) struct UserInfo {
     uid: UserId,
-    name: Username,
+    name: DisplayName,
 }
 
 impl From<&TeloxideUser> for UserInfo {
@@ -527,7 +527,7 @@ struct OfferTexts<'a> {
 }
 
 impl<'a> OfferTexts<'a> {
-    fn new(lang_code: &'a LanguageCode, name: &Username, bet: Bet) -> Self {
+    fn new(lang_code: &'a LanguageCode, name: &DisplayName, bet: Bet) -> Self {
         Self {
             title: t!("inline.results.titles.pvp", locale = lang_code, bet = bet),
             text:  t!("commands.pvp.results.start", locale = lang_code, name = name.escaped(), bet = bet),

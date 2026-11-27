@@ -12,6 +12,8 @@ const PROMO_CODE_MIN_LENGTH: usize = 3;
 const PROMO_CODE_MAX_LENGTH: usize = 16;
 const PERK_NAME_MAX_LENGTH: usize = 32;
 const START_PARAMETER_MAX_LENGTH: usize = 64;
+const USERNAME_MIN_LENGTH: usize = 4;
+const USERNAME_MAX_LENGTH: usize = 32;
 
 pub const fn ratio_range_validator(x: &f64) -> bool {
     *x >= 0.0 && *x <= 1.0
@@ -57,11 +59,25 @@ pub const fn start_parameter_validator(parameter: &str) -> bool {
     !bytes.is_empty() && bytes.len() <= START_PARAMETER_MAX_LENGTH && all_start_parameter_bytes(bytes)
 }
 
+/// Telegram's alphabet for a username, written without its `@`: 4 to 32 Latin letters, digits or
+/// underscores. Four is the length of the shortest collectible ones; an ordinary username takes five.
+pub const fn username_validator(username: &str) -> bool {
+    let bytes = username.as_bytes();
+    bytes.len() >= USERNAME_MIN_LENGTH && bytes.len() <= USERNAME_MAX_LENGTH && all_username_bytes(bytes)
+}
+
 /// Iterators aren't const, so the walk is a recursion over the slice.
 const fn all_start_parameter_bytes(bytes: &[u8]) -> bool {
     match bytes {
         [] => true,
         [c, rest @ ..] => (c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')) && all_start_parameter_bytes(rest),
+    }
+}
+
+const fn all_username_bytes(bytes: &[u8]) -> bool {
+    match bytes {
+        [] => true,
+        [c, rest @ ..] => (c.is_ascii_alphanumeric() || *c == b'_') && all_username_bytes(rest),
     }
 }
 
@@ -156,6 +172,19 @@ mod test {
         assert!(!start_parameter_validator(""), "an empty one passes nothing");
         for parameter in ["utm:dgb", "utm dgb", "utm=dgb", "промо"] {
             assert!(!start_parameter_validator(parameter), "{parameter} breaks the rule");
+        }
+    }
+
+    #[test]
+    fn a_username_follows_telegrams_rule() {
+        assert!(username_validator("DickGrowerBot"));
+        assert!(username_validator("kozalo_blog"));
+        assert!(username_validator("abcd"), "4 characters is the minimum");
+        assert!(!username_validator("abc"), "3 is below it");
+        assert!(username_validator(&"a".repeat(32)), "32 characters is the limit");
+        assert!(!username_validator(&"a".repeat(33)), "33 is past it");
+        for username in ["@kozalo_blog", "kozalo-blog", "kozalo blog", "козало"] {
+            assert!(!username_validator(username), "{username} breaks the rule");
         }
     }
 
