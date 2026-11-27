@@ -8,7 +8,7 @@
 //! The containers deliberately outlive the run: each is marked reusable, so the next run finds it
 //! instead of paying the startup again. `task test:clean` is the only thing that removes them.
 
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt, ReuseDirective};
 use testcontainers::core::{IntoContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
@@ -108,7 +108,7 @@ where
     RUNTIME.spawn(future)
 }
 
-static RUNTIME: Lazy<Runtime> = Lazy::new(|| {
+static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
     Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

@@ -37,6 +37,6 @@ ended is `invoked − finished − rejected − failed`, and a refused path must
 too.
 
 A new command that can refuse gets a `RejectionCounter` with its reasons, adding to
-`RejectionReason` only a refusal no other command gives, and joins the `Lazy::force` list in
+`RejectionReason` only a refusal no other command gives, and joins the `LazyLock::force` list in
 `metrics::force_registration`.
 

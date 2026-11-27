@@ -123,13 +123,13 @@ impl CacheKey for PromoKey {}
 
 #[cfg(test)]
 mod test {
+    use std::sync::LazyLock;
     use std::time::Duration;
     use futures::{stream, StreamExt};
     use teloxide::types::ChatId;
     use crate::cache::Cache;
     use crate::config::{CacheConfig, CacheMode, CommandSpamLimit, Commands, RateLimitConfig};
     use crate::domain::primitives::{Limit, RateLimit, UserId};
-    use once_cell::sync::Lazy;
     use crate::metrics::{self, render_metrics};
     use super::{Exceeded, RateLimiter};
 
@@ -261,9 +261,9 @@ mod test {
 
     /// The curves register on first use, so they are forced here for a test that never observes one.
     fn reached(name: &str, threshold: u64) -> u64 {
-        Lazy::force(&metrics::RATE_LIMIT_USER_WINDOWS);
-        Lazy::force(&metrics::RATE_LIMIT_CHAT_WINDOWS);
-        Lazy::force(&metrics::PROMO_ATTEMPT_USERS);
+        LazyLock::force(&metrics::RATE_LIMIT_USER_WINDOWS);
+        LazyLock::force(&metrics::RATE_LIMIT_CHAT_WINDOWS);
+        LazyLock::force(&metrics::PROMO_ATTEMPT_USERS);
         let series = format!("{name}{{reached=\"{threshold}\"}} ");
         render_metrics()
             .lines()

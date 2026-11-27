@@ -1,8 +1,8 @@
 use axum::routing::get;
 use axum_prometheus::PrometheusMetricLayer;
-use once_cell::sync::Lazy;
 use prometheus::{Encoder, IntCounter, IntCounterVec, Opts, TextEncoder};
 use strum::IntoEnumIterator;
+use std::sync::LazyLock;
 use std::time::Duration;
 use teloxide::adaptors::throttle::ThrottledChatKind;
 use teloxide::types::UpdateKind;
@@ -15,228 +15,228 @@ use crate::errors::moot::Moot;
 use crate::repo::{BroadcastState, ChatMigrationOutcome, DeletionState, MessageKind};
 
 /// Additional metrics of our own are registered into this registry by the constructors below.
-static REGISTRY: Lazy<prometheus::Registry> = Lazy::new(prometheus::Registry::new);
+static REGISTRY: LazyLock<prometheus::Registry> = LazyLock::new(prometheus::Registry::new);
 
 // Export special preconstructed counters for Teloxide's handlers.
-pub static INLINE_COUNTER: Lazy<ComplexCommandCounters> = Lazy::new(||
+pub static INLINE_COUNTER: LazyLock<ComplexCommandCounters> = LazyLock::new(||
     ComplexCommandCounters::new("inline_usage_total", "count of inline queries processed by the bot", ["query", "chosen"]));
-pub static CMD_START_COUNTER: Lazy<Counter> = Lazy::new(||
+pub static CMD_START_COUNTER: LazyLock<Counter> = LazyLock::new(||
     Counter::new("command_start_usage_total", "count of /start invocations"));
-pub static CMD_HELP_COUNTER: Lazy<Counter> = Lazy::new(||
+pub static CMD_HELP_COUNTER: LazyLock<Counter> = LazyLock::new(||
     Counter::new("command_help_usage_total", "count of /help invocations"));
-pub static CMD_PRIVACY_COUNTER: Lazy<Counter> = Lazy::new(||
+pub static CMD_PRIVACY_COUNTER: LazyLock<Counter> = LazyLock::new(||
     Counter::new("command_privacy_usage_total", "count of /privacy invocations"));
-pub static CMD_SUPPORT_COUNTER: Lazy<Counter> = Lazy::new(||
+pub static CMD_SUPPORT_COUNTER: LazyLock<Counter> = LazyLock::new(||
     Counter::new("command_support_usage_total", "count of /support invocations"));
-pub static CMD_VOUCHER_COUNTER: Lazy<Counter> = Lazy::new(||
+pub static CMD_VOUCHER_COUNTER: LazyLock<Counter> = LazyLock::new(||
     Counter::new("command_voucher_usage_total", "count of /voucher invocations, its aliases included"));
-pub static CMD_RESET_COUNTER: Lazy<Counter> = Lazy::new(||
+pub static CMD_RESET_COUNTER: LazyLock<Counter> = LazyLock::new(||
     Counter::new("command_reset_usage_total", "count of /reset invocations"));
-pub static CMD_BUY_COUNTER: Lazy<Counter> = Lazy::new(||
+pub static CMD_BUY_COUNTER: LazyLock<Counter> = LazyLock::new(||
     Counter::new("command_buy_usage_total", "count of /buy invocations, its aliases included"));
-pub static CMD_DONATE_COUNTER: Lazy<Counter> = Lazy::new(||
+pub static CMD_DONATE_COUNTER: LazyLock<Counter> = LazyLock::new(||
     Counter::new("command_donate_usage_total", "count of /donate invocations"));
-pub static BANNED_UPDATES_BLOCKED: Lazy<Counter> = Lazy::new(||
+pub static BANNED_UPDATES_BLOCKED: LazyLock<Counter> = LazyLock::new(||
     Counter::new("banned_updates_blocked_total", "count of updates rejected because their sender is banned"));
-pub static RATE_LIMITED_UPDATES: Lazy<Counter> = Lazy::new(||
+pub static RATE_LIMITED_UPDATES: LazyLock<Counter> = LazyLock::new(||
     Counter::new("rate_limited_updates_total", "count of updates dropped because their sender or their chat went over RATE_LIMIT_USER_REQUESTS or RATE_LIMIT_CHAT_REQUESTS; only the first RATE_LIMIT_WARNINGS of them in a window are answered"));
-pub static STALE_COMMANDS: Lazy<Counter> = Lazy::new(||
+pub static STALE_COMMANDS: LazyLock<Counter> = LazyLock::new(||
     Counter::new("stale_commands_total", "count of commands dropped without an answer because they reached the bot more than COMMAND_MAX_AGE after they were sent"));
-pub static START_SPAM_LIMITED: Lazy<Counter> = Lazy::new(||
+pub static START_SPAM_LIMITED: LazyLock<Counter> = LazyLock::new(||
     Counter::new("start_spam_limited_total", "count of bare /start commands dropped without an answer because their chat went over SPAM_LIMIT_START_REQUESTS in SPAM_LIMIT_START_WINDOW"));
-pub static RATE_LIMIT_USER_WINDOWS: Lazy<ThresholdCurve> = Lazy::new(||
+pub static RATE_LIMIT_USER_WINDOWS: LazyLock<ThresholdCurve> = LazyLock::new(||
     ThresholdCurve::new("rate_limit_user_windows_total", "count of windows in which a user's counted requests reached this many. reached=\"1\" is every window with a request in it; the share of it at a higher threshold is the share of active windows that busy. Nothing is counted while RATE_LIMIT_USER_REQUESTS is 0",
         &[1, 2, 3, 5, 8, 10, 15, 20, 25, 30, 50, 100, 200]));
-pub static RATE_LIMIT_CHAT_WINDOWS: Lazy<ThresholdCurve> = Lazy::new(||
+pub static RATE_LIMIT_CHAT_WINDOWS: LazyLock<ThresholdCurve> = LazyLock::new(||
     ThresholdCurve::new("rate_limit_chat_windows_total", "count of windows in which a chat's counted requests reached this many. reached=\"1\" is every window with a request in it; the share of it at a higher threshold is the share of active windows that busy. Nothing is counted while RATE_LIMIT_CHAT_REQUESTS is 0",
         &[1, 2, 5, 10, 20, 30, 40, 50, 60, 80, 100, 150, 200, 500]));
-pub static CMD_GROW_COUNTER: Lazy<BothModesCounters> = Lazy::new(||
+pub static CMD_GROW_COUNTER: LazyLock<BothModesCounters> = LazyLock::new(||
     BothModesCounters::new("command_grow_usage_total", "count of /grow invocations"));
-pub static CMD_TOP_COUNTER: Lazy<BothModesCounters> = Lazy::new(||
+pub static CMD_TOP_COUNTER: LazyLock<BothModesCounters> = LazyLock::new(||
     BothModesCounters::new("command_top_usage_total", "count of /top invocations"));
-pub static CMD_LOAN_COUNTER: Lazy<BothModesComplexCommandCounters> = Lazy::new(||
+pub static CMD_LOAN_COUNTER: LazyLock<BothModesComplexCommandCounters> = LazyLock::new(||
     BothModesComplexCommandCounters::new("command_loan_usage_total", "count of /loan invocations"));
-pub static CMD_DOD_COUNTER: Lazy<BothModesCounters> = Lazy::new(||
+pub static CMD_DOD_COUNTER: LazyLock<BothModesCounters> = LazyLock::new(||
     BothModesCounters::new("command_dick_of_day_usage_total", "count of /dick_of_day invocations"));
-pub static CMD_PVP_COUNTER: Lazy<BothModesCounters> = Lazy::new(||
+pub static CMD_PVP_COUNTER: LazyLock<BothModesCounters> = LazyLock::new(||
     BothModesCounters::new("command_pvp_usage_total", "count of /pvp invocations"));
-pub static PVP_DOUBLE_ATTACKS_BLOCKED: Lazy<Counter> = Lazy::new(||
+pub static PVP_DOUBLE_ATTACKS_BLOCKED: LazyLock<Counter> = LazyLock::new(||
     Counter::new("pvp_double_attacks_blocked_total", "count of answers to a battle offer that were refused because another answer to the same offer was still being resolved. A user tapping twice is the ordinary cause; read it against command_pvp_usage_total{mode=\"inline\"}, which counts the answers that went through"));
-pub static CMD_STATS: Lazy<BothModesCounters> = Lazy::new(||
+pub static CMD_STATS: LazyLock<BothModesCounters> = LazyLock::new(||
     BothModesCounters::new("command_stats_usage_total", "count of /stats invocations"));
-pub static CMD_SHRINKS: Lazy<Counter> = Lazy::new(||
+pub static CMD_SHRINKS: LazyLock<Counter> = LazyLock::new(||
     Counter::new("command_shrinks_usage_total", "count of the inline shrinks command invocations"));
-pub static CMD_IMPORT: Lazy<ImportCommandCounters> = Lazy::new(|| ImportCommandCounters::new(ImportReasons {
+pub static CMD_IMPORT: LazyLock<ImportCommandCounters> = LazyLock::new(|| ImportCommandCounters::new(ImportReasons {
     any_source: &[RejectionReason::LegacyGroup, RejectionReason::AdminsOnly, RejectionReason::BotNotAdmin,
         RejectionReason::TooManyMembers],
     without_source: &[RejectionReason::NotReply],
     with_source: &[RejectionReason::NothingFound, RejectionReason::AmbiguousNames, RejectionReason::InvalidLines],
 }));
-static COMMAND_REJECTIONS: Lazy<CounterVec> = Lazy::new(||
+static COMMAND_REJECTIONS: LazyLock<CounterVec> = LazyLock::new(||
     CounterVec::new("command_rejected_total", "count of command invocations answered with why nothing was done, by command and reason",
         &["command", "reason"]));
-pub static CMD_GROW_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
+pub static CMD_GROW_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("grow", &[RejectionReason::DoneToday, RejectionReason::Banned]));
-pub static CMD_TOP_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
+pub static CMD_TOP_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("top", &[RejectionReason::FeatureDisabled]));
-pub static CMD_LOAN_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
+pub static CMD_LOAN_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("loan", &[
         RejectionReason::FeatureDisabled, RejectionReason::Debt, RejectionReason::PositiveLength,
         RejectionReason::PayoutRatioChanged, RejectionReason::AnotherUser,
     ]));
-pub static CMD_DOD_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
+pub static CMD_DOD_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("dick_of_day", &[RejectionReason::DoneToday, RejectionReason::NoCandidates]));
-pub static CMD_PVP_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
+pub static CMD_PVP_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("pvp", &[
         RejectionReason::MissingArgument, RejectionReason::SamePerson, RejectionReason::NotEnoughInitiator,
         RejectionReason::NotEnoughAcceptor, RejectionReason::AlreadyInProgress,
     ]));
-pub static CMD_PROMO_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
+pub static CMD_PROMO_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("promo", &[
         RejectionReason::InvalidArgument, RejectionReason::NotFound, RejectionReason::NotStarted,
         RejectionReason::Expired, RejectionReason::Exhausted, RejectionReason::NotPlaying,
         RejectionReason::AlreadyActivated, RejectionReason::TooOften,
     ]));
-pub static CMD_LANGUAGE_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
+pub static CMD_LANGUAGE_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("language", &[
         RejectionReason::FeatureDisabled, RejectionReason::InvalidArgument, RejectionReason::AdminsOnly,
         RejectionReason::AnotherUser, RejectionReason::NotRegistered,
     ]));
-pub static CMD_TOPICS_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
+pub static CMD_TOPICS_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("topics", &[
         RejectionReason::NotAForum, RejectionReason::AdminsOnly, RejectionReason::AnotherUser,
     ]));
-pub static CMD_RESET_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
+pub static CMD_RESET_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("reset", &[RejectionReason::AdminsOnly]));
-pub static CMD_CLEANUP_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
+pub static CMD_CLEANUP_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("cleanup", &[
         RejectionReason::FeatureDisabled, RejectionReason::AdminsOnly, RejectionReason::AnotherUser,
     ]));
-pub static CMD_MENTIONS_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
+pub static CMD_MENTIONS_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("mentions", &[RejectionReason::GroupHint, RejectionReason::NotPlaying]));
-pub static CMD_SUPPORT_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
+pub static CMD_SUPPORT_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("support", &[RejectionReason::FeatureDisabled, RejectionReason::TooOften]));
-pub static CMD_PROMO: Lazy<DeepLinkedCommandsCounters> = Lazy::new(||
+pub static CMD_PROMO: LazyLock<DeepLinkedCommandsCounters> = LazyLock::new(||
     DeepLinkedCommandsCounters::new("command_promo_usage_total", "count of /promo invocations and successes"));
-pub static PROMO_ATTEMPTS: Lazy<CounterVec> = Lazy::new(||
+pub static PROMO_ATTEMPTS: LazyLock<CounterVec> = LazyLock::new(||
     CounterVec::new("promo_activation_attempts_total", "count of promo code activation attempts typed or followed by a user, by what became of them: success, confirmation (asked to confirm a code that shrinks), invalid_format, or the reason the code was refused", &["outcome"]));
-pub static PROMO_ATTEMPT_USERS: Lazy<ThresholdCurve> = Lazy::new(||
+pub static PROMO_ATTEMPT_USERS: LazyLock<ThresholdCurve> = LazyLock::new(||
     ThresholdCurve::new("promo_attempt_users_total", "count of users who reached this many promo code attempts within SPAM_LIMIT_PROMO_WINDOW. reached=\"1\" is everyone who tried; the share of it at a higher threshold is the share who needed that many attempts or more. Nothing is counted while SPAM_LIMIT_PROMO_REQUESTS is 0",
         &[1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 50, 100]));
-pub static USER_SERVICE: Lazy<UserServiceCounters> = Lazy::new(||
+pub static USER_SERVICE: LazyLock<UserServiceCounters> = LazyLock::new(||
     UserServiceCounters::new("user_service_get_total", "count of user-service get() resolutions, split by whether they were served from cache or sent over gRPC"));
-pub static CMD_LANGUAGE: Lazy<LanguageCommandCounters> = Lazy::new(||
+pub static CMD_LANGUAGE: LazyLock<LanguageCommandCounters> = LazyLock::new(||
     LanguageCommandCounters::new("command_language_usage_total", "count of /language usage, by scope (personal/chat) and state (invoked when the command is used, finished when a language is actually changed)"));
-pub static CHAT_LANGUAGE: Lazy<CacheSourceCounters> = Lazy::new(||
+pub static CHAT_LANGUAGE: LazyLock<CacheSourceCounters> = LazyLock::new(||
     CacheSourceCounters::new("chat_language_get_total", "count of chat-wide language resolutions, split by whether they were served from cache or read from the database"));
-pub static CMD_TOPICS: Lazy<ComplexCommandCounters> = Lazy::new(||
+pub static CMD_TOPICS: LazyLock<ComplexCommandCounters> = LazyLock::new(||
     ComplexCommandCounters::new("command_topics_usage_total", "count of /topics invocations and changes of the setting", ["invoked", "finished"]));
-pub static BROADCAST_LANGUAGE_TALLY: Lazy<CacheSourceCounters> = Lazy::new(||
+pub static BROADCAST_LANGUAGE_TALLY: LazyLock<CacheSourceCounters> = LazyLock::new(||
     CacheSourceCounters::new("broadcast_language_tally_get_total", "count of the language tallies the shrink broadcast needed for chats with no language of their own, split by whether they were served from cache or worked out afresh from the chat's players and the user-service"));
-pub static CHAT_TOPICS: Lazy<CacheSourceCounters> = Lazy::new(||
+pub static CHAT_TOPICS: LazyLock<CacheSourceCounters> = LazyLock::new(||
     CacheSourceCounters::new("chat_topics_get_total", "count of allowed-topics lookups, split by whether they were served from cache or read from the database"));
-pub static CMD_CLEANUP: Lazy<ComplexCommandCounters> = Lazy::new(||
+pub static CMD_CLEANUP: LazyLock<ComplexCommandCounters> = LazyLock::new(||
     ComplexCommandCounters::new("command_cleanup_usage_total", "count of /cleanup invocations and changes of the setting", ["invoked", "finished"]));
-pub static CMD_MENTIONS: Lazy<ComplexCommandCounters> = Lazy::new(||
+pub static CMD_MENTIONS: LazyLock<ComplexCommandCounters> = LazyLock::new(||
     ComplexCommandCounters::new("command_mentions_usage_total", "count of /mentions invocations and changes of the setting, the button under a shrink summary included", ["invoked", "finished"]));
-pub static CHAT_CLEANUP: Lazy<CacheSourceCounters> = Lazy::new(||
+pub static CHAT_CLEANUP: LazyLock<CacheSourceCounters> = LazyLock::new(||
     CacheSourceCounters::new("chat_cleanup_get_total", "count of per-chat cleanup-setting lookups, split by whether they were served from cache or read from the database"));
-pub static PANICS_TOTAL: Lazy<CounterVec> = Lazy::new(||
+pub static PANICS_TOTAL: LazyLock<CounterVec> = LazyLock::new(||
     CounterVec::new("panics_total", "count of panics caught by the process-wide hook installed in observability.rs, by the source location (file:line) that panicked. A hook, rather than catch_unwind at every call site, is what makes this cover every panic in the process, including ones in code that isn't wrapped for it. Any nonzero rate is worth paging on: a panic inside a fire-and-forget background task (the schedulers) kills that task for good with no other signal until its own heartbeat goes stale", &["location"]));
-pub static CACHE_LOCAL_ENTRIES: Lazy<Gauge> = Lazy::new(||
+pub static CACHE_LOCAL_ENTRIES: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("cache_local_entries", "number of values the cache is holding in this process, as of the last sweep. Zero when the values are shared through Redis and it is answering; non-zero there too, for as long as cache_fallback_active reports an outage, since that is when a Redis backend starts holding its own values here instead. A number to watch rather than to alert on: keeping the values here is a setting, and the only one a single instance of the bot needs"));
-pub static CACHE_FALLBACK_ACTIVE: Lazy<Gauge> = Lazy::new(||
+pub static CACHE_FALLBACK_ACTIVE: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("cache_fallback_active", "1 when the bot was told to share its cached values through Redis and isn't: either it fell back to its own process as it started, or the most recent call to Redis failed. 0 once a call succeeds again. cache_local_entries says whether the values are kept here, this says only whether Redis is presently answering"));
-pub static STARTUP_VERIFICATION_ERROR: Lazy<StartupVerificationGauge> = Lazy::new(||
+pub static STARTUP_VERIFICATION_ERROR: LazyLock<StartupVerificationGauge> = LazyLock::new(||
     StartupVerificationGauge::new("startup_verification_error", "1 for each check made at startup that failed, 0 for one that passed, by kind. The feature behind a failed check is off until the next restart, which is the only time the value changes. A check that didn't run, because its feature isn't configured, has no series"));
-pub static BOT_ADMIN_LOOKUP: Lazy<CacheLookupCounters> = Lazy::new(||
+pub static BOT_ADMIN_LOOKUP: LazyLock<CacheLookupCounters> = LazyLock::new(||
     CacheLookupCounters::new("bot_admin_lookup_total", "count of lookups of the bot's right to delete messages in a chat, split by whether the cache knew the answer"));
-pub static BROADCAST_LANGUAGE: Lazy<BroadcastLanguageCounter> = Lazy::new(||
+pub static BROADCAST_LANGUAGE: LazyLock<BroadcastLanguageCounter> = LazyLock::new(||
     BroadcastLanguageCounter::new("broadcast_language_total", "count of proactive broadcasts by where their language came from: chat when the chat has one of its own, tally when the players' own languages decided it, default when neither did and English was used. A tally share of nearly zero means the round trip it costs is buying nothing"));
-pub static USER_SERVICE_LANGUAGES_BATCH_SIZE: Lazy<Histogram> = Lazy::new(||
+pub static USER_SERVICE_LANGUAGES_BATCH_SIZE: LazyLock<Histogram> = LazyLock::new(||
     Histogram::new("user_service_languages_batch_size",
         "how many users one batch language lookup asked about — the size of the chat, as the tally sees it. Kept apart from user_service_get_total, which counts resolutions of a single user and would otherwise mix one user with forty",
         &[0.0, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0]));
-pub static TOPIC_RESTRICTED: Lazy<Counter> = Lazy::new(||
+pub static TOPIC_RESTRICTED: LazyLock<Counter> = LazyLock::new(||
     Counter::new("topic_restricted_total", "count of updates dropped because they came from a forum topic the chat doesn't let the bot work in"));
-pub static USED_LANGUAGE: Lazy<SpokenLanguageCounter> = Lazy::new(||
+pub static USED_LANGUAGE: LazyLock<SpokenLanguageCounter> = LazyLock::new(||
     SpokenLanguageCounter::new("used_language_total", "count of updates by the sender's Telegram (client) language_code, region suffix kept — an anonymous proxy for the languages the audience speaks"));
-pub static UPDATE_KIND: Lazy<UpdateKindCounter> = Lazy::new(||
+pub static UPDATE_KIND: LazyLock<UpdateKindCounter> = LazyLock::new(||
     UpdateKindCounter::new("update_kind_total", "count of all updates received from Telegram, by update kind — the total is the bot's real update rate, and the breakdown shows how much of it is traffic no handler acts on"));
-pub static SELF_DESTRUCTION: Lazy<SelfDestructionCounters> = Lazy::new(||
+pub static SELF_DESTRUCTION: LazyLock<SelfDestructionCounters> = LazyLock::new(||
     SelfDestructionCounters::new("self_destruction_total", "count of the messages the self-destruction feature has finished with, by message group, kind (reply/command/inline) and the state the message ended in. How many rows currently sit in each state is a question for Scheduled_Message_Deletions itself, through Grafana's Postgres datasource"));
-pub static SELF_DESTRUCTION_RETRIES: Lazy<SelfDestructionRetryCounters> = Lazy::new(||
+pub static SELF_DESTRUCTION_RETRIES: LazyLock<SelfDestructionRetryCounters> = LazyLock::new(||
     SelfDestructionRetryCounters::new("self_destruction_retries_total", "count of the attempts that failed but were worth trying again, by message group and kind. Kept out of self_destruction_total because a message can be retried many times and still end as removed"));
-pub static SELF_DESTRUCTION_PENDING: Lazy<Gauge> = Lazy::new(||
+pub static SELF_DESTRUCTION_PENDING: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("self_destruction_pending", "number of messages waiting for their self-destruction; a number that only grows means the worker stopped draining the queue"));
-pub static SELF_DESTRUCTION_BATCH_SIZE: Lazy<Histogram> = Lazy::new(||
+pub static SELF_DESTRUCTION_BATCH_SIZE: LazyLock<Histogram> = LazyLock::new(||
     Histogram::new("self_destruction_batch_size",
         "how many messages one run of the worker took. Read it together with the duration of that run: short batches and long runs mean Telegram is slow, while batches that reach self_destruction_batch_limit mean the queue is full. The two need opposite changes to MSG_SELFDESTRUCT_POLL",
         &[0.0, 1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0]));
-pub static SELF_DESTRUCTION_BATCH_LIMIT: Lazy<Gauge> = Lazy::new(||
+pub static SELF_DESTRUCTION_BATCH_LIMIT: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("self_destruction_batch_limit", "the value of MSG_SELFDESTRUCT_BATCH_SIZE, so that a graph can tell a full batch from a small one without knowing the setting"));
-pub static SELF_DESTRUCTION_PAUSED: Lazy<Gauge> = Lazy::new(||
+pub static SELF_DESTRUCTION_PAUSED: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("self_destruction_paused", "1 while the deletion worker rests because Telegram refused MSG_SELFDESTRUCT_PAUSE_THRESHOLD requests in a minute with a rate limit, 0 otherwise. The messages are still scheduled and are taken away once it is back to 0"));
-pub static SELF_DESTRUCTION_LAST_TICK_TIMESTAMP: Lazy<Gauge> = Lazy::new(||
+pub static SELF_DESTRUCTION_LAST_TICK_TIMESTAMP: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("self_destruction_last_tick_timestamp_seconds", "when the worker's loop last came back around to ticker.tick(), as a Unix timestamp. Set at the very top of every iteration, before a message is claimed or acted on, so a tick stuck inside one request (or inside claim_due) is visible within a poll interval or two. self_destruction_pending cannot stand in for it: that gauge is published by the queue reporter, a task of its own, so it keeps updating while this worker is dead. Alert when time() minus this passes a few times MSG_SELFDESTRUCT_POLL"));
-pub static ANNOUNCEMENT_SHOWN: Lazy<AnnouncementCounter> = Lazy::new(||
+pub static ANNOUNCEMENT_SHOWN: LazyLock<AnnouncementCounter> = LazyLock::new(||
     AnnouncementCounter::new("announcement_shown_total", "count of announcements shown at the end of the Dick of the Day message, split by the recipient's language"));
-pub static CHAT_MIGRATION: Lazy<ChatMigrationCounter> = Lazy::new(||
+pub static CHAT_MIGRATION: LazyLock<ChatMigrationCounter> = LazyLock::new(||
     ChatMigrationCounter::new("chat_migration_total", "count of group to supergroup migrations the bot witnessed, by outcome: migrated when the chat came across whole, migrated_unanchored when it came across but left its inline half behind, untraceable when it wasn't known by its old id at all, conflict when both ids already had a row of their own"));
-pub static REGULAR_SHRINK: Lazy<RegularShrinkCounters> = Lazy::new(RegularShrinkCounters::new);
-pub static REGULAR_SHRINK_LAST_RUN_TIMESTAMP: Lazy<Gauge> = Lazy::new(||
+pub static REGULAR_SHRINK: LazyLock<RegularShrinkCounters> = LazyLock::new(RegularShrinkCounters::new);
+pub static REGULAR_SHRINK_LAST_RUN_TIMESTAMP: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("regular_shrink_last_run_timestamp_seconds", "the moment the last logged shrink was scheduled for (its date at REGULAR_SHRINK_TIME, UTC), as a Unix timestamp. Read from the database rather than counted in this process, so it survives a restart: alert when time() minus this passes regular_shrink_period_seconds plus two hours"));
-pub static REGULAR_SHRINK_PERIOD: Lazy<Gauge> = Lazy::new(||
+pub static REGULAR_SHRINK_PERIOD: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("regular_shrink_period_seconds", "the value of REGULAR_SHRINK_PERIOD_DAYS in seconds, so that the alert on regular_shrink_last_run_timestamp_seconds can allow for the days without a run"));
-pub static REGULAR_SHRINK_BROADCAST_PENDING: Lazy<Gauge> = Lazy::new(||
+pub static REGULAR_SHRINK_BROADCAST_PENDING: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("regular_shrink_broadcast_pending", "number of shrink summaries the chats are still owed; a number that only grows means the worker stopped draining the queue"));
-pub static REGULAR_SHRINK_BROADCAST_LAST_TICK_TIMESTAMP: Lazy<Gauge> = Lazy::new(||
+pub static REGULAR_SHRINK_BROADCAST_LAST_TICK_TIMESTAMP: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("regular_shrink_broadcast_last_tick_timestamp_seconds", "when the worker's loop last came back around to ticker.tick(), as a Unix timestamp. Set at the very top of every iteration, before a summary is claimed or sent, so a tick stuck inside one send (or inside claim_due) is visible within a poll interval or two — far sooner than regular_shrink_broadcast_pending crossing the six-hour alert threshold. Alert when time() minus this passes a few times REGULAR_SHRINK_BROADCAST_POLL"));
-pub static REGULAR_SHRINK_BROADCAST_BATCH_SIZE: Lazy<Histogram> = Lazy::new(||
+pub static REGULAR_SHRINK_BROADCAST_BATCH_SIZE: LazyLock<Histogram> = LazyLock::new(||
     Histogram::new("regular_shrink_broadcast_batch_size",
         "how many summaries one run of the worker took. Read it together with the duration of that run: short batches and long runs mean Telegram is slow, while batches that reach regular_shrink_broadcast_batch_limit mean the queue is full",
         &[0.0, 1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0]));
-pub static REGULAR_SHRINK_BROADCAST_BATCH_LIMIT: Lazy<Gauge> = Lazy::new(||
+pub static REGULAR_SHRINK_BROADCAST_BATCH_LIMIT: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("regular_shrink_broadcast_batch_limit", "the value of REGULAR_SHRINK_BROADCAST_BATCH_SIZE, so that a graph can tell a full batch from a small one without knowing the setting"));
-pub static TELEGRAM_REQUEST_ERRORS: Lazy<TelegramRequestErrorCounters> = Lazy::new(||
+pub static TELEGRAM_REQUEST_ERRORS: LazyLock<TelegramRequestErrorCounters> = LazyLock::new(||
     TelegramRequestErrorCounters::new("telegram_request_errors_total", "count of failed requests to the Telegram Bot API, split by kind (connect/timeout/network/api/rate_limited/too_long/stale_query/not_modified/message_gone/other). A spike of connect/timeout is the DPI-stalling signal; rate_limited means Telegram asked the bot to slow down, so the THROTTLE_* limits are set too high; too_long means a text went over Telegram's 4096 characters"));
-pub static TELEGRAM_REQUEST_DURATION: Lazy<TelegramRequestDuration> = Lazy::new(||
+pub static TELEGRAM_REQUEST_DURATION: LazyLock<TelegramRequestDuration> = LazyLock::new(||
     TelegramRequestDuration::new("telegram_request_duration_seconds",
         "how long a request to the Telegram Bot API took, by method and outcome — the failed ones are measured too, so that a timeout (the slowest case there is) is not missing from the histogram"));
-pub static TELEGRAM_THROTTLE_QUEUE_FULL: Lazy<Counter> = Lazy::new(||
+pub static TELEGRAM_THROTTLE_QUEUE_FULL: LazyLock<Counter> = LazyLock::new(||
     Counter::new("telegram_throttle_queue_full_total", "how many times requests that their chats' limits allowed were still waiting because THROTTLE_MESSAGES_PER_SEC_OVERALL was used up, which means the bot asks for more than the overall limit allows. Teloxide reports this at most once every 4 seconds, so this counts moments, not requests"));
-pub static TELEGRAM_THROTTLE_WAIT: Lazy<TelegramThrottleWait> = Lazy::new(||
+pub static TELEGRAM_THROTTLE_WAIT: LazyLock<TelegramThrottleWait> = LazyLock::new(||
     TelegramThrottleWait::new("telegram_throttle_wait_seconds",
         "how long a request waited in the throttle before it was let through to Telegram, by the kind of its chat (private/group/supergroup, or malformed for an id outside every range Telegram assigns)"));
-pub static UNEXPECTED_TELEGRAM_IDS: Lazy<UnexpectedTelegramIds> = Lazy::new(||
+pub static UNEXPECTED_TELEGRAM_IDS: LazyLock<UnexpectedTelegramIds> = LazyLock::new(||
     UnexpectedTelegramIds::new("unexpected_telegram_ids_total", "count of ids that don't have the shape the bot expects, by source: inline_message_id (an id that doesn't decode) or outgoing_chat_id (a request to a chat id outside every range Telegram assigns). Either may mean Telegram changed a format; the logs carry the id itself"));
 
-pub static DB_POOL_CONNECTIONS_OPENED: Lazy<Counter> = Lazy::new(||
+pub static DB_POOL_CONNECTIONS_OPENED: LazyLock<Counter> = LazyLock::new(||
     Counter::new("db_pool_connections_opened_total", "count of new physical connections opened by the sqlx pool"));
-pub static DB_POOL_IDLE_SECONDS: Lazy<Histogram> = Lazy::new(||
+pub static DB_POOL_IDLE_SECONDS: LazyLock<Histogram> = LazyLock::new(||
     Histogram::new("db_pool_connection_idle_seconds",
         "how long a connection sat idle in the pool before being handed out to a caller",
         &[0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1800.0]));
-pub static DB_POOL_ACQUIRE_SECONDS: Lazy<Histogram> = Lazy::new(||
+pub static DB_POOL_ACQUIRE_SECONDS: LazyLock<Histogram> = LazyLock::new(||
     Histogram::new("db_pool_acquire_seconds",
         "how long a query waited for a connection from the sqlx pool. A wait means the pool was empty; an acquire that ran out DATABASE_ACQUIRE_TIMEOUT failed and is not here",
         &[0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0]));
-pub static DB_POOL_CONNECTION_AGE_SECONDS: Lazy<Histogram> = Lazy::new(||
+pub static DB_POOL_CONNECTION_AGE_SECONDS: LazyLock<Histogram> = LazyLock::new(||
     Histogram::new("db_pool_connection_age_seconds",
         "how old a connection was (time since it was first opened) when it was returned to the pool",
         &[1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1800.0, 3600.0]));
 
-pub static TASK_WEBHOOK_SERVER: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("webhook_http_server"));
-pub static TASK_POLLING_DISPATCHER: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("polling_dispatcher"));
-pub static TASK_METRICS_SERVER: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("metrics_http_server"));
-pub static TASK_REGULAR_SHRINK: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("regular_shrink"));
-pub static TASK_REGULAR_SHRINK_BROADCAST: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("regular_shrink_broadcast"));
-pub static TASK_REGULAR_SHRINK_BROADCAST_CLEANING: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("regular_shrink_broadcast_cleaning"));
-pub static TASK_SELF_DESTRUCTION: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("self_destruction"));
-pub static TASK_SELF_DESTRUCTION_CLEANING: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("self_destruction_cleaning"));
-pub static TASK_CACHE_SWEEPER: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("cache_sweeper"));
-pub static TASK_CACHE_REDIS_HEALTH_CHECK: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("cache_redis_health_check"));
-pub static TASK_BAN_LIST_LISTENER: Lazy<TaskMonitor> = Lazy::new(|| task_monitor("ban_list_listener"));
+pub static TASK_WEBHOOK_SERVER: LazyLock<TaskMonitor> = LazyLock::new(|| task_monitor("webhook_http_server"));
+pub static TASK_POLLING_DISPATCHER: LazyLock<TaskMonitor> = LazyLock::new(|| task_monitor("polling_dispatcher"));
+pub static TASK_METRICS_SERVER: LazyLock<TaskMonitor> = LazyLock::new(|| task_monitor("metrics_http_server"));
+pub static TASK_REGULAR_SHRINK: LazyLock<TaskMonitor> = LazyLock::new(|| task_monitor("regular_shrink"));
+pub static TASK_REGULAR_SHRINK_BROADCAST: LazyLock<TaskMonitor> = LazyLock::new(|| task_monitor("regular_shrink_broadcast"));
+pub static TASK_REGULAR_SHRINK_BROADCAST_CLEANING: LazyLock<TaskMonitor> = LazyLock::new(|| task_monitor("regular_shrink_broadcast_cleaning"));
+pub static TASK_SELF_DESTRUCTION: LazyLock<TaskMonitor> = LazyLock::new(|| task_monitor("self_destruction"));
+pub static TASK_SELF_DESTRUCTION_CLEANING: LazyLock<TaskMonitor> = LazyLock::new(|| task_monitor("self_destruction_cleaning"));
+pub static TASK_CACHE_SWEEPER: LazyLock<TaskMonitor> = LazyLock::new(|| task_monitor("cache_sweeper"));
+pub static TASK_CACHE_REDIS_HEALTH_CHECK: LazyLock<TaskMonitor> = LazyLock::new(|| task_monitor("cache_redis_health_check"));
+pub static TASK_BAN_LIST_LISTENER: LazyLock<TaskMonitor> = LazyLock::new(|| task_monitor("ban_list_listener"));
 
 pub fn init() -> (axum::Router, PrometheusMetricLayer<'static>) {
     force_registration();
@@ -265,7 +265,7 @@ pub fn register_db_pool_collector(pool: sqlx::Pool<sqlx::Postgres>) {
         .unwrap_or_else(|e| panic!("unable to register the db pool collector: {e}"));
 }
 
-/// The counters are registered on the first dereference of their `Lazy` statics, so all of them
+/// The counters are registered on the first dereference of their `LazyLock` statics, so all of them
 /// must be forced here to make even never incremented counters appear in the `/metrics` output.
 ///
 /// The `TASK_*` monitors are the exception: each of them registers itself when its task is first
@@ -273,86 +273,86 @@ pub fn register_db_pool_collector(pool: sqlx::Pool<sqlx::Postgres>) {
 /// the polling dispatcher are never both in use, and the cache sweeper runs only when the values
 /// are kept in this process.
 fn force_registration() {
-    Lazy::force(&INLINE_COUNTER);
-    Lazy::force(&CMD_START_COUNTER);
-    Lazy::force(&CMD_HELP_COUNTER);
-    Lazy::force(&CMD_PRIVACY_COUNTER);
-    Lazy::force(&CMD_SUPPORT_COUNTER);
-    Lazy::force(&CMD_VOUCHER_COUNTER);
-    Lazy::force(&CMD_RESET_COUNTER);
-    Lazy::force(&CMD_BUY_COUNTER);
-    Lazy::force(&CMD_DONATE_COUNTER);
-    Lazy::force(&BANNED_UPDATES_BLOCKED);
-    Lazy::force(&RATE_LIMITED_UPDATES);
-    Lazy::force(&STALE_COMMANDS);
-    Lazy::force(&START_SPAM_LIMITED);
-    Lazy::force(&RATE_LIMIT_USER_WINDOWS);
-    Lazy::force(&RATE_LIMIT_CHAT_WINDOWS);
-    Lazy::force(&CMD_GROW_COUNTER);
-    Lazy::force(&CMD_TOP_COUNTER);
-    Lazy::force(&CMD_LOAN_COUNTER);
-    Lazy::force(&CMD_DOD_COUNTER);
-    Lazy::force(&CMD_PVP_COUNTER);
-    Lazy::force(&PVP_DOUBLE_ATTACKS_BLOCKED);
-    Lazy::force(&CMD_STATS);
-    Lazy::force(&CMD_SHRINKS);
-    Lazy::force(&CMD_IMPORT);
-    Lazy::force(&CMD_GROW_REJECTED);
-    Lazy::force(&CMD_TOP_REJECTED);
-    Lazy::force(&CMD_LOAN_REJECTED);
-    Lazy::force(&CMD_DOD_REJECTED);
-    Lazy::force(&CMD_PVP_REJECTED);
-    Lazy::force(&CMD_PROMO_REJECTED);
-    Lazy::force(&CMD_LANGUAGE_REJECTED);
-    Lazy::force(&CMD_TOPICS_REJECTED);
-    Lazy::force(&CMD_RESET_REJECTED);
-    Lazy::force(&CMD_CLEANUP_REJECTED);
-    Lazy::force(&CMD_MENTIONS_REJECTED);
-    Lazy::force(&CMD_SUPPORT_REJECTED);
-    Lazy::force(&CMD_PROMO);
-    Lazy::force(&PROMO_ATTEMPTS);
-    Lazy::force(&PROMO_ATTEMPT_USERS);
-    Lazy::force(&USER_SERVICE);
-    Lazy::force(&CMD_LANGUAGE);
-    Lazy::force(&CHAT_LANGUAGE);
-    Lazy::force(&CMD_TOPICS);
-    Lazy::force(&CHAT_TOPICS);
-    Lazy::force(&CMD_CLEANUP);
-    Lazy::force(&CMD_MENTIONS);
-    Lazy::force(&CHAT_CLEANUP);
-    Lazy::force(&CACHE_LOCAL_ENTRIES);
-    Lazy::force(&CACHE_FALLBACK_ACTIVE);
-    Lazy::force(&BOT_ADMIN_LOOKUP);
-    Lazy::force(&BROADCAST_LANGUAGE);
-    Lazy::force(&USER_SERVICE_LANGUAGES_BATCH_SIZE);
-    Lazy::force(&TOPIC_RESTRICTED);
-    Lazy::force(&SELF_DESTRUCTION_PAUSED);
-    Lazy::force(&USED_LANGUAGE);
-    Lazy::force(&UPDATE_KIND);
-    Lazy::force(&SELF_DESTRUCTION);
-    Lazy::force(&SELF_DESTRUCTION_RETRIES);
-    Lazy::force(&ANNOUNCEMENT_SHOWN);
-    Lazy::force(&CHAT_MIGRATION);
-    Lazy::force(&REGULAR_SHRINK);
-    Lazy::force(&TELEGRAM_REQUEST_ERRORS);
-    Lazy::force(&TELEGRAM_REQUEST_DURATION);
-    Lazy::force(&TELEGRAM_THROTTLE_QUEUE_FULL);
-    Lazy::force(&TELEGRAM_THROTTLE_WAIT);
-    Lazy::force(&UNEXPECTED_TELEGRAM_IDS);
+    LazyLock::force(&INLINE_COUNTER);
+    LazyLock::force(&CMD_START_COUNTER);
+    LazyLock::force(&CMD_HELP_COUNTER);
+    LazyLock::force(&CMD_PRIVACY_COUNTER);
+    LazyLock::force(&CMD_SUPPORT_COUNTER);
+    LazyLock::force(&CMD_VOUCHER_COUNTER);
+    LazyLock::force(&CMD_RESET_COUNTER);
+    LazyLock::force(&CMD_BUY_COUNTER);
+    LazyLock::force(&CMD_DONATE_COUNTER);
+    LazyLock::force(&BANNED_UPDATES_BLOCKED);
+    LazyLock::force(&RATE_LIMITED_UPDATES);
+    LazyLock::force(&STALE_COMMANDS);
+    LazyLock::force(&START_SPAM_LIMITED);
+    LazyLock::force(&RATE_LIMIT_USER_WINDOWS);
+    LazyLock::force(&RATE_LIMIT_CHAT_WINDOWS);
+    LazyLock::force(&CMD_GROW_COUNTER);
+    LazyLock::force(&CMD_TOP_COUNTER);
+    LazyLock::force(&CMD_LOAN_COUNTER);
+    LazyLock::force(&CMD_DOD_COUNTER);
+    LazyLock::force(&CMD_PVP_COUNTER);
+    LazyLock::force(&PVP_DOUBLE_ATTACKS_BLOCKED);
+    LazyLock::force(&CMD_STATS);
+    LazyLock::force(&CMD_SHRINKS);
+    LazyLock::force(&CMD_IMPORT);
+    LazyLock::force(&CMD_GROW_REJECTED);
+    LazyLock::force(&CMD_TOP_REJECTED);
+    LazyLock::force(&CMD_LOAN_REJECTED);
+    LazyLock::force(&CMD_DOD_REJECTED);
+    LazyLock::force(&CMD_PVP_REJECTED);
+    LazyLock::force(&CMD_PROMO_REJECTED);
+    LazyLock::force(&CMD_LANGUAGE_REJECTED);
+    LazyLock::force(&CMD_TOPICS_REJECTED);
+    LazyLock::force(&CMD_RESET_REJECTED);
+    LazyLock::force(&CMD_CLEANUP_REJECTED);
+    LazyLock::force(&CMD_MENTIONS_REJECTED);
+    LazyLock::force(&CMD_SUPPORT_REJECTED);
+    LazyLock::force(&CMD_PROMO);
+    LazyLock::force(&PROMO_ATTEMPTS);
+    LazyLock::force(&PROMO_ATTEMPT_USERS);
+    LazyLock::force(&USER_SERVICE);
+    LazyLock::force(&CMD_LANGUAGE);
+    LazyLock::force(&CHAT_LANGUAGE);
+    LazyLock::force(&CMD_TOPICS);
+    LazyLock::force(&CHAT_TOPICS);
+    LazyLock::force(&CMD_CLEANUP);
+    LazyLock::force(&CMD_MENTIONS);
+    LazyLock::force(&CHAT_CLEANUP);
+    LazyLock::force(&CACHE_LOCAL_ENTRIES);
+    LazyLock::force(&CACHE_FALLBACK_ACTIVE);
+    LazyLock::force(&BOT_ADMIN_LOOKUP);
+    LazyLock::force(&BROADCAST_LANGUAGE);
+    LazyLock::force(&USER_SERVICE_LANGUAGES_BATCH_SIZE);
+    LazyLock::force(&TOPIC_RESTRICTED);
+    LazyLock::force(&SELF_DESTRUCTION_PAUSED);
+    LazyLock::force(&USED_LANGUAGE);
+    LazyLock::force(&UPDATE_KIND);
+    LazyLock::force(&SELF_DESTRUCTION);
+    LazyLock::force(&SELF_DESTRUCTION_RETRIES);
+    LazyLock::force(&ANNOUNCEMENT_SHOWN);
+    LazyLock::force(&CHAT_MIGRATION);
+    LazyLock::force(&REGULAR_SHRINK);
+    LazyLock::force(&TELEGRAM_REQUEST_ERRORS);
+    LazyLock::force(&TELEGRAM_REQUEST_DURATION);
+    LazyLock::force(&TELEGRAM_THROTTLE_QUEUE_FULL);
+    LazyLock::force(&TELEGRAM_THROTTLE_WAIT);
+    LazyLock::force(&UNEXPECTED_TELEGRAM_IDS);
 
-    Lazy::force(&DB_POOL_CONNECTIONS_OPENED);
-    Lazy::force(&DB_POOL_IDLE_SECONDS);
-    Lazy::force(&DB_POOL_ACQUIRE_SECONDS);
-    Lazy::force(&DB_POOL_CONNECTION_AGE_SECONDS);
+    LazyLock::force(&DB_POOL_CONNECTIONS_OPENED);
+    LazyLock::force(&DB_POOL_IDLE_SECONDS);
+    LazyLock::force(&DB_POOL_ACQUIRE_SECONDS);
+    LazyLock::force(&DB_POOL_CONNECTION_AGE_SECONDS);
 }
 
-static TASK_COLLECTOR_REGISTERED: Lazy<()> = Lazy::new(|| {
+static TASK_COLLECTOR_REGISTERED: LazyLock<()> = LazyLock::new(|| {
     REGISTRY.register(Box::new(tokio_metrics_collector::default_task_collector()))
         .unwrap_or_else(|e| panic!("unable to register the tokio task collector: {e}"));
 });
 
 fn task_monitor(label: &'static str) -> TaskMonitor {
-    Lazy::force(&TASK_COLLECTOR_REGISTERED);
+    LazyLock::force(&TASK_COLLECTOR_REGISTERED);
     let monitor = TaskMonitor::new();
     tokio_metrics_collector::default_task_collector()
         .add(label, monitor.clone())
@@ -1300,7 +1300,7 @@ fn import_source_label(bot: Option<CompetitorBotKind>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use once_cell::sync::Lazy;
+    use std::sync::LazyLock;
     use strum::IntoEnumIterator;
     use crate::config::MessageGroup;
     use crate::domain::objects::CompetitorBotKind;
@@ -1316,7 +1316,7 @@ mod tests {
     /// to be exported at zero rather than spring into existence the first time a chat is lost.
     #[test]
     fn every_chat_migration_outcome_is_exported() {
-        Lazy::force(&CHAT_MIGRATION);
+        LazyLock::force(&CHAT_MIGRATION);
         let rendered = render_metrics();
 
         for outcome in ChatMigrationOutcome::iter() {
@@ -1329,7 +1329,7 @@ mod tests {
     /// can never move is not exported.
     #[test]
     fn import_counters_export_only_the_possible_combinations() {
-        Lazy::force(&CMD_IMPORT);
+        LazyLock::force(&CMD_IMPORT);
         let rendered = render_metrics();
         let reasons = &CMD_IMPORT.reasons;
         let every_reason: Vec<_> = [reasons.any_source, reasons.without_source, reasons.with_source].concat();
@@ -1381,8 +1381,8 @@ mod tests {
     /// what `self_destruction_finished` shows as a current number, this one counts as a rate.
     #[test]
     fn every_self_destruction_series_is_exported() {
-        Lazy::force(&SELF_DESTRUCTION);
-        Lazy::force(&SELF_DESTRUCTION_RETRIES);
+        LazyLock::force(&SELF_DESTRUCTION);
+        LazyLock::force(&SELF_DESTRUCTION_RETRIES);
         let rendered = render_metrics();
 
         for group in MessageGroup::iter() {
@@ -1401,8 +1401,8 @@ mod tests {
     /// retried twice and then removed is one `removed` plus two retries.
     #[test]
     fn a_retry_is_counted_apart_from_the_outcomes() {
-        Lazy::force(&SELF_DESTRUCTION);
-        Lazy::force(&SELF_DESTRUCTION_RETRIES);
+        LazyLock::force(&SELF_DESTRUCTION);
+        LazyLock::force(&SELF_DESTRUCTION_RETRIES);
         let group = MessageGroup::Notice;
         let kind = MessageKind::Reply;
 
@@ -1421,7 +1421,7 @@ mod tests {
     /// A run that lands in `+Inf` says nothing about how full the batch was.
     #[test]
     fn the_batch_size_is_bucketed_around_its_limit() {
-        Lazy::force(&SELF_DESTRUCTION_BATCH_SIZE);
+        LazyLock::force(&SELF_DESTRUCTION_BATCH_SIZE);
         let rendered = render_metrics();
 
         for le in ["0", "1", "5", "10", "25", "50", "100", "250", "500", "+Inf"] {
@@ -1434,7 +1434,7 @@ mod tests {
     /// same as one that is zero — which is exactly the answer worth seeing for the tally.
     #[test]
     fn every_source_of_a_broadcast_language_is_exported() {
-        Lazy::force(&BROADCAST_LANGUAGE);
+        LazyLock::force(&BROADCAST_LANGUAGE);
         let rendered = render_metrics();
 
         for source in ["chat", "tally", "default"] {
@@ -1449,7 +1449,7 @@ mod tests {
     /// before it, and an alert can't tell that from a healthy day.
     #[test]
     fn every_regular_shrink_series_is_exported() {
-        Lazy::force(&REGULAR_SHRINK);
+        LazyLock::force(&REGULAR_SHRINK);
         let rendered = render_metrics();
 
         let expected = [
@@ -1470,10 +1470,10 @@ mod tests {
     /// other metric in this file.
     #[test]
     fn sqlx_and_tokio_task_metrics_are_exported() {
-        Lazy::force(&DB_POOL_CONNECTIONS_OPENED);
-        Lazy::force(&DB_POOL_IDLE_SECONDS);
-        Lazy::force(&DB_POOL_CONNECTION_AGE_SECONDS);
-        Lazy::force(&TASK_REGULAR_SHRINK);
+        LazyLock::force(&DB_POOL_CONNECTIONS_OPENED);
+        LazyLock::force(&DB_POOL_IDLE_SECONDS);
+        LazyLock::force(&DB_POOL_CONNECTION_AGE_SECONDS);
+        LazyLock::force(&TASK_REGULAR_SHRINK);
         let rendered = render_metrics();
 
         for series in [
@@ -1491,7 +1491,7 @@ mod tests {
     /// dispatcher under a webhook, or the webhook server while polling.
     #[test]
     fn a_task_that_was_never_spawned_is_not_exported() {
-        Lazy::force(&TASK_REGULAR_SHRINK);
+        LazyLock::force(&TASK_REGULAR_SHRINK);
         let rendered = render_metrics();
 
         assert!(rendered.contains("task=\"regular_shrink\""), "the collector is not registered at all:\n{rendered}");
@@ -1543,9 +1543,9 @@ mod tests {
         }
     }
 
-    fn assert_exported(counter: &Lazy<RejectionCounter>) {
+    fn assert_exported(counter: &LazyLock<RejectionCounter>) {
         let rendered = {
-            Lazy::force(counter);
+            LazyLock::force(counter);
             render_metrics()
         };
         for reason in counter.reasons {

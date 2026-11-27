@@ -816,7 +816,6 @@ dependencies = [
  "linkify",
  "log",
  "num-traits",
- "once_cell",
  "opentelemetry 0.33.1",
  "opentelemetry-appender-tracing",
  "opentelemetry-otlp",

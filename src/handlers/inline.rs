@@ -2,9 +2,9 @@ use autometrics::autometrics;
 use rustc_hash::FxHashSet;
 use std::fmt::Debug;
 use std::str::FromStr;
+use std::sync::LazyLock;
 use anyhow::{anyhow, Context};
 use futures::TryFutureExt;
-use once_cell::sync::Lazy;
 use rust_i18n::t;
 use strum::IntoEnumIterator;
 use strum_macros::{EnumIter, EnumString};
@@ -171,7 +171,7 @@ impl ExternalVariants {
     }
 }
 
-static EXTERNAL_VARIANTS: Lazy<ExternalVariants> = Lazy::new(|| ExternalVariants::new(&[
+static EXTERNAL_VARIANTS: LazyLock<ExternalVariants> = LazyLock::new(|| ExternalVariants::new(&[
     ExternalVariant {
         result_id: "pvp",
         builder: |query, lang_code, app_config, name| {

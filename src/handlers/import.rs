@@ -1,9 +1,9 @@
+use std::sync::LazyLock;
 use autometrics::autometrics;
 use ahash::AHashSet;
 use rustc_hash::FxHashSet;
 use anyhow::{anyhow, bail};
 use itertools::Itertools;
-use once_cell::sync::Lazy;
 use regex::{Captures, Regex};
 use strum::IntoEnumIterator;
 use rust_i18n::t;
@@ -19,12 +19,12 @@ use crate::domain::primitives::{DisplayName, LanguageCode, Length, UserId as Dom
 
 const MAX_MEMBERS_FOR_IMPORT: usize = 10;
 
-static TOP_LINE_REGEXP: Lazy<Regex> = Lazy::new(|| {
+static TOP_LINE_REGEXP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\d{1,3}((\. )|\|)(?<name>.+?) — (?<length>\d+) см\.?")
         .expect("TOP_LINE_REGEXP is invalid")
 });
 
-static COMPETITOR_BOTS: Lazy<String> = Lazy::new(|| {
+static COMPETITOR_BOTS: LazyLock<String> = LazyLock::new(|| {
     CompetitorBotKind::iter()
         .map(Username::from)
         .join(", ")

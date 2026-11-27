@@ -1,6 +1,6 @@
+use std::sync::LazyLock;
 use rustc_hash::FxHashSet;
 use futures::future::join_all;
-use once_cell::sync::Lazy;
 use rust_i18n::t;
 use teloxide::RequestError;
 use teloxide::requests::Requester;
@@ -17,7 +17,7 @@ use crate::handlers::stats::StatsCommands;
 /// Built from the same `bot_commands()` the menu is built from, so a command added there is
 /// covered here as well. In a group with several bots most `/…` messages are addressed to someone
 /// else, and this is how the bot tells its own apart.
-pub static COMMAND_NAMES: Lazy<FxHashSet<String>> = Lazy::new(|| {
+pub static COMMAND_NAMES: LazyLock<FxHashSet<String>> = LazyLock::new(|| {
     [
         StartCommands::bot_commands(),
         HelpCommands::bot_commands(),

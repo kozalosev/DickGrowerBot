@@ -1,9 +1,9 @@
 use std::borrow::ToOwned;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use teloxide::types::User;
 use domain_types_macro::domain_type;
 
-static DEFAULT: Lazy<LanguageCode> = Lazy::new(|| LanguageCode("en".to_string()));
+static DEFAULT: LazyLock<LanguageCode> = LazyLock::new(|| LanguageCode("en".to_string()));
 static LOCALE_TO_LANGUAGE: [(&str, SupportedLanguage); 11] = [
     ("en", SupportedLanguage::EN),
     ("ru", SupportedLanguage::RU),

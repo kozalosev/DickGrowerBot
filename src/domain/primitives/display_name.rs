@@ -1,6 +1,6 @@
 use std::str::FromStr;
+use std::sync::LazyLock;
 use linkify::{LinkFinder, LinkKind};
-use once_cell::sync::Lazy;
 use regex::{NoExpand, Regex};
 use unicode_general_category::GeneralCategory::Format;
 use unicode_general_category::get_general_category;
@@ -21,13 +21,13 @@ const KNOWN_TLDS: [&str; 42] = [
 /// The non-ASCII TLDs, which `linkify` never takes for a domain without a scheme.
 const KNOWN_IDN_TLDS: [&str; 7] = ["рф", "рус", "укр", "бел", "срб", "қаз", "мкд"];
 
-static IDN_LINK_REGEX: Lazy<Regex> = Lazy::new(|| {
+static IDN_LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     let tlds = KNOWN_IDN_TLDS.join("|");
     Regex::new(&format!(r"(?i)(?:[\p{{L}}\p{{N}}-]+\.)+(?:{tlds})\b(?:[/?#]\S*)?"))
         .expect("invalid regex for links with a non-ASCII TLD")
 });
 
-static LINK_FINDER: Lazy<LinkFinder> = Lazy::new(|| {
+static LINK_FINDER: LazyLock<LinkFinder> = LazyLock::new(|| {
     let mut finder = LinkFinder::new();
     finder.kinds(&[LinkKind::Url]);
     finder.url_must_have_scheme(false);

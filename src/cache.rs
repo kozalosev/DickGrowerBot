@@ -24,9 +24,8 @@ use rustc_hash::FxHashMap;
 use std::fmt::Display;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
-use once_cell::sync::Lazy;
 use redis::AsyncCommands;
 use redis::aio::ConnectionManager;
 use serde::Serialize;
@@ -80,12 +79,12 @@ const FALSE: &[u8] = b"0";
 /// delete therefore have to happen together, and two commands can't: `MULTI`/`EXEC` is unsafe on a
 /// multiplexed connection. A script is one command to the server, so it is as safe here as
 /// `SET NX EX` is, and it is what the two steps are sent as.
-static UNLOCK: Lazy<redis::Script> = Lazy::new(|| redis::Script::new(
+static UNLOCK: LazyLock<redis::Script> = LazyLock::new(|| redis::Script::new(
     "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"));
 
 /// Counts one more hit, starting the lifetime only with the first: a window that moved with every
 /// hit would never close under a steady stream of them. A script for the same reason as [`UNLOCK`].
-static INCREMENT: Lazy<redis::Script> = Lazy::new(|| redis::Script::new(
+static INCREMENT: LazyLock<redis::Script> = LazyLock::new(|| redis::Script::new(
     "local n = redis.call('incr', KEYS[1]) if n == 1 then redis.call('expire', KEYS[1], ARGV[1]) end return n"));
 
 /// A handle on the kept values. Cheap to clone — the clones share one multiplexed connection, or
