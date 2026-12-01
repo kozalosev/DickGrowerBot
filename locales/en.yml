@@ -127,6 +127,34 @@ commands:
     position: "His position in the top is <b>%{pos}</b>."
     already_chosen: "The Dick of the Day has been already chosen for today! It's <b>%{name}</b>."
     no_candidates: "There is no candidates for election. In this chat nobody is in the game yet 😢"
+  ochko:
+    description: "Play 21 for centimeters"
+    lobby: "♠️ <b>21 · %{bet} cm per player</b>\nJoin within a minute. The host can start early.\n\n<b>At the table (%{count}/%{capacity})</b>"
+    turn: "♠️ <b>21 · %{bet} cm per player</b>\n▶ Your turn if you’re marked. You stand after a minute."
+    buttons:
+      join: "🙋 Join"
+      start: "▶ Start now"
+      hit: "＋ Hit"
+      stand: "✋ Stand"
+    errors:
+      usage: "Set a positive stake in centimeters, for example <code>/ochko 10</code>."
+      not_enough: "You don’t have enough centimeters in this chat for the stake."
+      existing: "There’s already a 21 table here."
+      closed: "This table is closed."
+      busy: "The table is busy. Try again in a moment."
+      host_only: "Only the host can start early."
+      need_players: "Wait for at least one more player."
+      already_joined: "You’re already at the table."
+      full: "All seats are taken."
+      lobby_closed: "The round has already started."
+      stale_move: "The cards have changed. Use the latest buttons."
+      not_your_turn: "It’s another player’s turn."
+    results:
+      finish: "♠️ <b>21 · game over</b>\nThe stake was %{bet} cm per player. The last column shows centimeters won or lost."
+      draw: "♠️ <b>21 · draw</b>\nEveryone keeps their centimeters."
+      unfunded: "♠️ <b>21 · round canceled</b>\nA player could no longer cover the stake. Everyone keeps their centimeters."
+      no_players: "♠️ <b>21 · table closed</b>\nNobody else joined within a minute."
+      interrupted: "♠️ <b>21 · interrupted</b>\nI couldn’t finish updating the table."
   pvp:
     description: "Fight with your friend's dick!"
     results:

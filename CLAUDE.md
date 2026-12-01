@@ -117,6 +117,7 @@ since "below" means nothing across files.
 | What the help mentions | `help.md` |
 | Commands that only inform (`/voucher`, `/buy`, …), aliases, menus | `info-commands.md` |
 | Checking an inline PvP offer | `pvp.md` |
+| Playing 21 for centimeters | `ochko.md` |
 | `/support`, its replies, user bans | `support-and-bans.md` |
 | Rate limiting, `/start` spam, commands that arrive too late | `rate-limiting.md` |
 | How many guesses a promo code takes | `promo.md` |

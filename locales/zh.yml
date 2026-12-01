@@ -127,6 +127,34 @@ commands:
     position: "他在排行榜上的位置是<b>%{pos}</b>。"
     already_chosen: "今日丁丁已经被选出来了！是<b>%{name}</b>。"
     no_candidates: "没有候选人可以选举。在这个聊天中还没有人加入游戏 😢"
+  ochko:
+    description: "玩二十一点，赢厘米"
+    lobby: "♠️ <b>二十一点 · 每人 %{bet} 厘米</b>\n一分钟内可以加入，发起者可以提前开局。\n\n<b>牌桌人数 (%{count}/%{capacity})</b>"
+    turn: "♠️ <b>二十一点 · 每人 %{bet} 厘米</b>\n▶ 标记当前玩家。一分钟内未操作就自动停牌。"
+    buttons:
+      join: "🙋 加入"
+      start: "▶ 立即开始"
+      hit: "＋ 要牌"
+      stand: "✋ 停牌"
+    errors:
+      usage: "请输入大于零的整数厘米作为赌注，例如 <code>/ochko 10</code>。"
+      not_enough: "你在本群的厘米数不够下注。"
+      existing: "这里已经有一桌二十一点了。"
+      closed: "牌桌已关闭。"
+      busy: "牌桌正忙，稍后再试。"
+      host_only: "只有发起者可以提前开局。"
+      need_players: "请再等至少一名玩家。"
+      already_joined: "你已经加入了。"
+      full: "座位已满。"
+      lobby_closed: "牌局已经开始。"
+      stale_move: "牌面已经更新，请使用最新的按钮。"
+      not_your_turn: "现在轮到其他玩家。"
+    results:
+      finish: "♠️ <b>二十一点 · 结果</b>\n每人的赌注为 %{bet} 厘米。最后一列是赢得或输掉的厘米数。"
+      draw: "♠️ <b>二十一点 · 平局</b>\n所有人保留自己的厘米数。"
+      unfunded: "♠️ <b>二十一点 · 本局取消</b>\n有玩家的厘米数已不够下注。所有人保留自己的厘米数。"
+      no_players: "♠️ <b>二十一点 · 牌桌关闭</b>\n一分钟内没有其他玩家加入。"
+      interrupted: "♠️ <b>二十一点 · 中断</b>\n我没能更新牌桌。"
   pvp:
     description: "斗鸡！"
     results:

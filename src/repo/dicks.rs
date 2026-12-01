@@ -267,6 +267,41 @@ impl Dicks {
         Ok((gr_from, gr_to))
     }
 
+    /// Applies a table's net payouts in one transaction. Returns false if any seat can no
+    /// longer cover the stake, leaving every length as it was.
+    #[autometrics]
+    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, bet = %bet))]
+    pub async fn settle_ochko(
+        &self,
+        chat_id: &ChatIdKind,
+        bet: Bet,
+        mut payouts: Vec<(UserId, LengthChange)>,
+    ) -> anyhow::Result<bool> {
+        if payouts.iter().all(|(_, change)| change.is_zero()) {
+            return Ok(true);
+        }
+
+        payouts.sort_unstable_by_key(|(uid, _)| uid.value());
+        let chat_id = self.chats.get_internal_id(chat_id).await?;
+        let mut tx = self.pool.begin().await?;
+        let stake = Length::new(i64::from(bet.value()));
+        for &(uid, _) in &payouts {
+            Self::lock_dick(&mut tx, chat_id, uid).await?;
+            if Self::fetch_length_internal(&mut tx, uid, chat_id).await? < stake {
+                tx.rollback().await?;
+                return Ok(false);
+            }
+        }
+
+        for (uid, change) in payouts {
+            if !change.is_zero() {
+                Self::move_length_for_one_user(&mut tx, chat_id, uid, change).await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
     #[autometrics]
     #[tracing::instrument(skip_all, fields(internal_chat_id = %chat_id_internal, uid = user_id.value(), change = %change))]
     async fn move_length_for_one_user(
