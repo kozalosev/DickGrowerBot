@@ -68,6 +68,8 @@ serde-saphyr = "2.1.1"
 serde_with = "3.21.0"
 # HTML and templates
 tinytemplate = "1.2.1"
+# Playing-card images
+png = "0.18.1"
 # Derive macros
 strum = "0.28.0"
 strum_macros = "0.28.0"

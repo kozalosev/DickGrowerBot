@@ -11,6 +11,7 @@ pub mod shrink;
 pub mod language;
 pub mod utils;
 pub mod pvp;
+pub mod ochko;
 pub mod perks;
 pub mod loan;
 pub mod stats;

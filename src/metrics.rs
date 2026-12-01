@@ -60,6 +60,9 @@ pub static CMD_DOD_COUNTER: Lazy<BothModesCounters> = Lazy::new(||
     BothModesCounters::new("command_dick_of_day_usage_total", "count of /dick_of_day invocations"));
 pub static CMD_PVP_COUNTER: Lazy<BothModesCounters> = Lazy::new(||
     BothModesCounters::new("command_pvp_usage_total", "count of /pvp invocations"));
+pub static CMD_OCHKO_COUNTER: Lazy<ComplexCommandCounters> = Lazy::new(||
+    ComplexCommandCounters::new("command_ochko_usage_total", "count of /ochko lobbies and finished rounds",
+        ["invoked", "finished"]));
 pub static PVP_DOUBLE_ATTACKS_BLOCKED: Lazy<Counter> = Lazy::new(||
     Counter::new("pvp_double_attacks_blocked_total", "count of answers to a battle offer that were refused because another answer to the same offer was still being resolved. A user tapping twice is the ordinary cause; read it against command_pvp_usage_total{mode=\"inline\"}, which counts the answers that went through"));
 pub static CMD_STATS: Lazy<BothModesCounters> = Lazy::new(||
@@ -90,6 +93,11 @@ pub static CMD_PVP_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
     RejectionCounter::new("pvp", &[
         RejectionReason::MissingArgument, RejectionReason::SamePerson, RejectionReason::NotEnoughInitiator,
         RejectionReason::NotEnoughAcceptor, RejectionReason::AlreadyInProgress,
+    ]));
+pub static CMD_OCHKO_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
+    RejectionCounter::new("ochko", &[
+        RejectionReason::MissingArgument, RejectionReason::InvalidArgument, RejectionReason::NotEnoughInitiator,
+        RejectionReason::NotEnoughAcceptor, RejectionReason::AlreadyInProgress, RejectionReason::NoCandidates,
     ]));
 pub static CMD_PROMO_REJECTED: Lazy<RejectionCounter> = Lazy::new(||
     RejectionCounter::new("promo", &[
@@ -293,6 +301,7 @@ fn force_registration() {
     Lazy::force(&CMD_LOAN_COUNTER);
     Lazy::force(&CMD_DOD_COUNTER);
     Lazy::force(&CMD_PVP_COUNTER);
+    Lazy::force(&CMD_OCHKO_COUNTER);
     Lazy::force(&PVP_DOUBLE_ATTACKS_BLOCKED);
     Lazy::force(&CMD_STATS);
     Lazy::force(&CMD_SHRINKS);
@@ -302,6 +311,7 @@ fn force_registration() {
     Lazy::force(&CMD_LOAN_REJECTED);
     Lazy::force(&CMD_DOD_REJECTED);
     Lazy::force(&CMD_PVP_REJECTED);
+    Lazy::force(&CMD_OCHKO_REJECTED);
     Lazy::force(&CMD_PROMO_REJECTED);
     Lazy::force(&CMD_LANGUAGE_REJECTED);
     Lazy::force(&CMD_TOPICS_REJECTED);
@@ -1309,7 +1319,7 @@ mod tests {
                 BROADCAST_LANGUAGE, CMD_IMPORT, import_source_label, DB_POOL_CONNECTION_AGE_SECONDS, SELF_DESTRUCTION, SELF_DESTRUCTION_BATCH_SIZE,
                 SELF_DESTRUCTION_RETRIES, TASK_DAILY_SHRINK, language_label, render_metrics,
                 PROMO_ATTEMPT_USERS, RATE_LIMIT_CHAT_WINDOWS, RATE_LIMIT_USER_WINDOWS, ThresholdCurve, RejectionCounter, RejectionReason, CMD_GROW_REJECTED, CMD_TOP_REJECTED, CMD_LOAN_REJECTED,
-                CMD_DOD_REJECTED, CMD_PVP_REJECTED, CMD_PROMO_REJECTED, CMD_LANGUAGE_REJECTED,
+                CMD_DOD_REJECTED, CMD_PVP_REJECTED, CMD_OCHKO_REJECTED, CMD_PROMO_REJECTED, CMD_LANGUAGE_REJECTED,
                 CMD_TOPICS_REJECTED, CMD_CLEANUP_REJECTED, CMD_MENTIONS_REJECTED, CMD_SUPPORT_REJECTED};
 
     /// The outcomes worth alerting on are the ones that should never be incremented, so they have
@@ -1358,6 +1368,7 @@ mod tests {
         assert_exported(&CMD_LOAN_REJECTED);
         assert_exported(&CMD_DOD_REJECTED);
         assert_exported(&CMD_PVP_REJECTED);
+        assert_exported(&CMD_OCHKO_REJECTED);
         assert_exported(&CMD_PROMO_REJECTED);
         assert_exported(&CMD_LANGUAGE_REJECTED);
         assert_exported(&CMD_TOPICS_REJECTED);

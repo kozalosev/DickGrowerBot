@@ -1,5 +1,7 @@
 use crate::pub_use_modules;
 
+pub mod ochko;
+
 pub_use_modules!(
     announcement,
     user,

@@ -65,6 +65,35 @@ commands:
     position: "他在排行榜上的位置是<b>%{pos}</b>。"
     already_chosen: "今日老二已經被選出來了！是<b>%{name}</b>。"
     no_candidates: "沒有候選人可以選舉。在這個聊天中還沒有人加入遊戲 😢"
+  ochko:
+    description: "玩二十一點，贏公分"
+    lobby: "♠️ <b>二十一點 · 每人 %{bet} 公分</b>\n一分鐘內可以加入，發起人可以提早開局。\n\n<b>牌桌人數 (%{count}/%{capacity})</b>"
+    turn: "♠️ <b>二十一點 · 每人 %{bet} 公分</b>\n▶ 標記當前玩家。一分鐘內未操作就自動停牌。"
+    dealer: "<b>D</b> 莊家 · %{score}"
+    buttons:
+      join: "🙋 加入"
+      start: "▶ 立即開始"
+      hit: "＋ 要牌"
+      stand: "✋ 停牌"
+    errors:
+      usage: "請輸入大於零的整數公分作為賭注，例如 <code>/blackjack 10</code>。"
+      not_enough: "你在本群的公分數不夠下注。"
+      existing: "這裡已經有一桌二十一點了。"
+      closed: "牌桌已關閉。"
+      busy: "牌桌正忙，稍後再試。"
+      host_only: "只有發起人可以提早開局。"
+      need_players: "請再等至少一位玩家。"
+      already_joined: "你已經加入了。"
+      full: "座位已滿。"
+      lobby_closed: "牌局已經開始。"
+      stale_move: "牌面已更新，請使用最新的按鈕。"
+      not_your_turn: "現在輪到其他玩家。"
+    results:
+      finish: "♠️ <b>二十一點 · 結果</b>\n每人的賭注為 %{bet} 公分。最後一欄是贏得或輸掉的公分數。"
+      draw: "♠️ <b>二十一點 · 平手</b>\n所有人保留自己的公分數。"
+      unfunded: "♠️ <b>二十一點 · 本局取消</b>\n有玩家的公分數已不夠下注。所有人保留自己的公分數。"
+      no_players: "♠️ <b>二十一點 · 牌桌關閉</b>\n一分鐘內沒有其他玩家加入。"
+      interrupted: "♠️ <b>二十一點 · 中斷</b>\n我沒能更新牌桌。"
   pvp:
     results:
       start: "<b>%{name}</b> 向聊天發起了一個<b>%{bet} 公分</b>的挑戰！"

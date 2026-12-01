@@ -427,3 +427,34 @@ async fn a_write_that_is_not_a_growth_does_not_reopen_the_day() {
         .await.expect("the growth must be refused, not fail");
     assert!(refused.is_none(), "the day must still be closed");
 }
+
+#[tokio::test]
+async fn ochko_payouts_are_atomic_and_recheck_stakes_under_lock() {
+    let db = fresh_db().await;
+    let repo::Repositories { users, dicks, .. } = repos(&db);
+    let mut players = Vec::new();
+    for (id, length) in [(UID, 10), (UID + 1, 10), (UID + 2, 9)] {
+        let uid = user_id(id);
+        users.create_or_update(uid, NAME).await.unwrap();
+        dicks.create_or_grow(uid, &CHAT_ID_KIND.clone().into(), increment_of(length)).await.unwrap();
+        players.push(uid);
+    }
+    let [blackjack, winner, short] = players.try_into().unwrap();
+    let payouts = vec![(blackjack, increment_of(15)), (winner, increment_of(10)), (short, increment_of(-10))];
+    let bet = Bet::new(10);
+
+    assert!(!dicks.settle_ochko(&CHAT_ID_KIND, bet, payouts.clone()).await.unwrap());
+    assert_eq!(dicks.fetch_length(winner, &CHAT_ID_KIND).await.unwrap(), Length::new(10));
+    assert_eq!(dicks.fetch_length(blackjack, &CHAT_ID_KIND).await.unwrap(), Length::new(10));
+    assert_eq!(dicks.fetch_length(short, &CHAT_ID_KIND).await.unwrap(), Length::new(9));
+
+    dicks.grow_no_attempts_check(&CHAT_ID_KIND, short, increment_of(1)).await.unwrap();
+    let (first, second) = tokio::join!(
+        dicks.settle_ochko(&CHAT_ID_KIND, bet, payouts.clone()),
+        dicks.settle_ochko(&CHAT_ID_KIND, bet, payouts),
+    );
+    assert_ne!(first.unwrap(), second.unwrap());
+    assert_eq!(dicks.fetch_length(winner, &CHAT_ID_KIND).await.unwrap(), Length::new(20));
+    assert_eq!(dicks.fetch_length(blackjack, &CHAT_ID_KIND).await.unwrap(), Length::new(25));
+    assert_eq!(dicks.fetch_length(short, &CHAT_ID_KIND).await.unwrap(), Length::new(0));
+}

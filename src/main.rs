@@ -47,6 +47,7 @@ use crate::errors::handler::ContextLoggingErrorHandler;
 use crate::handlers::{checks, HandlerDeps, HelpCommands, InfoCommands, LanguageCommands, LoanCommands, PrivacyCommands, PromoCommandState, StartCommands, SupportCommandState, SupportCommands};
 use crate::handlers::{CleanupCommands, DickCommands, DickOfDayCommands, ImportCommands, MentionsCommands, PromoCommands, TopicsCommands};
 use crate::handlers::pvp::{BattleCommands, BattleCommandsNoArgs};
+use crate::handlers::ochko::{OchkoCommands, OchkoTables};
 use crate::handlers::stats::StatsCommands;
 use crate::handlers::utils::locks::BattleLocks;
 use crate::repo::Repositories;
@@ -131,6 +132,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .branch(checks::group_command::<DickOfDayCommands>().endpoint(handlers::dod_cmd_handler))
         .branch(checks::group_command::<BattleCommands>().endpoint(handlers::pvp::pvp_cmd_handler))
         .branch(checks::group_command::<BattleCommandsNoArgs>().endpoint(handlers::pvp::pvp_cmd_handler_no_args))
+        .branch(checks::group_command::<OchkoCommands>().endpoint(handlers::ochko::ochko_cmd_handler))
         .branch(checks::group_command::<LoanCommands>().endpoint(handlers::loan::loan_cmd_handler))
         .branch(checks::group_command::<ImportCommands>().endpoint(handlers::import_cmd_handler))
         .branch(checks::group_command::<CleanupCommands>().endpoint(handlers::cleanup::cleanup_cmd_handler))
@@ -160,6 +162,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .branch(Update::filter_callback_query().filter(handlers::page_callback_filter).endpoint(handlers::page_callback_handler))
         .branch(Update::filter_callback_query().filter(handlers::shrink::callback_filter).endpoint(handlers::shrink::shrink_callback_handler))
         .branch(Update::filter_callback_query().filter(handlers::pvp::callback_filter).endpoint(handlers::pvp::pvp_callback_handler))
+        .branch(Update::filter_callback_query().filter(handlers::ochko::callback_filter).endpoint(handlers::ochko::ochko_callback_handler))
         .branch(Update::filter_callback_query().filter(handlers::loan::callback_filter).endpoint(handlers::loan::loan_callback_handler))
         .branch(Update::filter_callback_query().filter(handlers::language::callback_filter).endpoint(handlers::language::language_callback_handler))
         .branch(Update::filter_callback_query().filter(handlers::topics::callback_filter).endpoint(handlers::topics::topics_callback_handler))
@@ -207,6 +210,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                                                &command_toggles, &app_config.auction_bot)?;
     let help_container = help::render_help_messages(help_context)?;
     let battle_locker = BattleLocks::new(&cache, app_config.caches.pvp_lock);
+    let ochko_tables = OchkoTables::default();
     let self_destruction = SelfDestructionService::new(app_config.self_destruction.clone(),
                                                        repos.deletions.clone(), cleanup_policy.clone(),
                                                        cache.clone(), me.user.id, app_config.caches.bot_admin);
@@ -241,6 +245,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         app_config,
         help_container,
         battle_locker,
+        ochko_tables,
         language_service,
         self_destruction,
         support_service,
