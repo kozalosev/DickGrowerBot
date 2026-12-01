@@ -11,8 +11,8 @@ use teloxide::macros::BotCommands;
 use teloxide::payloads::{AnswerCallbackQuerySetters, EditMessageCaptionSetters, SendPhotoSetters};
 use teloxide::requests::Requester;
 use teloxide::types::{
-    CallbackQuery, CallbackQueryId, ChatId, InlineKeyboardButton, InlineKeyboardMarkup, InputFile,
-    InputMedia, InputMediaPhoto, Message, MessageId, ParseMode, ReplyParameters, User,
+    BotCommand, CallbackQuery, CallbackQueryId, ChatId, InlineKeyboardButton, InlineKeyboardMarkup,
+    InputFile, InputMedia, InputMediaPhoto, Message, MessageId, ParseMode, ReplyParameters, User,
 };
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
@@ -40,6 +40,30 @@ const WAIT: Duration = Duration::from_mins(1);
 pub enum OchkoCommands {
     #[command(description = "ochko")]
     Ochko(String),
+    #[command(description = "ochko")]
+    Blackjack(String),
+}
+
+impl OchkoCommands {
+    pub fn published(lang_code: &str) -> Vec<BotCommand> {
+        use teloxide::utils::command::BotCommands as _;
+
+        let name = if lang_code == "ru" {
+            "/ochko"
+        } else {
+            "/blackjack"
+        };
+        Self::bot_commands()
+            .into_iter()
+            .filter(|cmd| cmd.command == name)
+            .collect()
+    }
+
+    fn stake(&self) -> &str {
+        match self {
+            Self::Ochko(stake) | Self::Blackjack(stake) => stake.trim(),
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -108,8 +132,7 @@ pub async fn ochko_cmd_handler(
         .as_ref()
         .context("no sender for the ochko command")?;
     let host = table_player(user);
-    let OchkoCommands::Ochko(stake) = cmd;
-    let stake = stake.trim();
+    let stake = cmd.stake();
     let bet = stake
         .parse::<u32>()
         .ok()
@@ -556,7 +579,6 @@ fn round_caption(
     use std::fmt::Write as _;
     let current = round.current();
     let draw = changes.is_some_and(|changes| changes.iter().all(|change| change.is_zero()));
-    let best = changes.filter(|_| !draw).and_then(|_| round.best_score());
     let mut text = match (current, changes) {
         (Some(_), _) => t!("commands.ochko.turn", locale = lang, bet = bet),
         (None, None) => t!("commands.ochko.results.unfunded", locale = lang),
@@ -567,11 +589,18 @@ fn round_caption(
     }
     .into_owned();
 
+    let dealer = t!(
+        "commands.ochko.dealer",
+        locale = lang,
+        score = round.visible_dealer_score()
+    );
+    let _ = write!(text, "\n{dealer}");
     for (index, player) in round.players().iter().enumerate() {
         let score = player.score();
+        let change = changes.map(|changes| changes[index].value());
         let marker = if current == Some(index) {
             "▶"
-        } else if best == Some(score) {
+        } else if change.is_some_and(|change| change > 0) {
             "🏆"
         } else if score > TARGET {
             "✗"
@@ -584,8 +613,7 @@ fn round_caption(
             index + 1,
             player.name.escaped()
         );
-        if let Some(changes) = changes {
-            let change = changes[index].value();
+        if let Some(change) = change {
             let _ = write!(text, " · {change:+}");
         }
     }

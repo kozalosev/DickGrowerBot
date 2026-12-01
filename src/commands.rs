@@ -118,7 +118,7 @@ pub async fn set_my_commands(
         DickCommands::bot_commands(),
         DickOfDayCommands::bot_commands(),
         BattleCommands::bot_commands(),
-        OchkoCommands::bot_commands(),
+        OchkoCommands::published(lang_code),
         LoanCommands::bot_commands(),
         StatsCommands::bot_commands(),
         InfoCommands::published_commands(MenuScope::Group, toggles),

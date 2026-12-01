@@ -439,13 +439,13 @@ async fn ochko_payouts_are_atomic_and_recheck_stakes_under_lock() {
         dicks.create_or_grow(uid, &CHAT_ID_KIND.clone().into(), increment_of(length)).await.unwrap();
         players.push(uid);
     }
-    let [winner, loser, short] = players.try_into().unwrap();
-    let payouts = vec![(winner, increment_of(20)), (loser, increment_of(-10)), (short, increment_of(-10))];
+    let [blackjack, winner, short] = players.try_into().unwrap();
+    let payouts = vec![(blackjack, increment_of(15)), (winner, increment_of(10)), (short, increment_of(-10))];
     let bet = Bet::new(10);
 
     assert!(!dicks.settle_ochko(&CHAT_ID_KIND, bet, payouts.clone()).await.unwrap());
     assert_eq!(dicks.fetch_length(winner, &CHAT_ID_KIND).await.unwrap(), Length::new(10));
-    assert_eq!(dicks.fetch_length(loser, &CHAT_ID_KIND).await.unwrap(), Length::new(10));
+    assert_eq!(dicks.fetch_length(blackjack, &CHAT_ID_KIND).await.unwrap(), Length::new(10));
     assert_eq!(dicks.fetch_length(short, &CHAT_ID_KIND).await.unwrap(), Length::new(9));
 
     dicks.grow_no_attempts_check(&CHAT_ID_KIND, short, increment_of(1)).await.unwrap();
@@ -454,7 +454,7 @@ async fn ochko_payouts_are_atomic_and_recheck_stakes_under_lock() {
         dicks.settle_ochko(&CHAT_ID_KIND, bet, payouts),
     );
     assert_ne!(first.unwrap(), second.unwrap());
-    assert_eq!(dicks.fetch_length(winner, &CHAT_ID_KIND).await.unwrap(), Length::new(30));
-    assert_eq!(dicks.fetch_length(loser, &CHAT_ID_KIND).await.unwrap(), Length::new(0));
+    assert_eq!(dicks.fetch_length(winner, &CHAT_ID_KIND).await.unwrap(), Length::new(20));
+    assert_eq!(dicks.fetch_length(blackjack, &CHAT_ID_KIND).await.unwrap(), Length::new(25));
     assert_eq!(dicks.fetch_length(short, &CHAT_ID_KIND).await.unwrap(), Length::new(0));
 }

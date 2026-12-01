@@ -15,9 +15,29 @@ fn the_command_accepts_missing_and_invalid_stakes_for_a_usage_reply() {
         ("/ochko 0", "0"),
         ("/ochko ten", "ten"),
         ("/ochko 10", "10"),
+        ("/blackjack", ""),
+        ("/blackjack 10", "10"),
     ] {
-        let OchkoCommands::Ochko(bet) = OchkoCommands::parse(message, "DickGrowerBot").unwrap();
-        assert_eq!(bet, expected);
+        let command = OchkoCommands::parse(message, "DickGrowerBot").unwrap();
+        assert_eq!(command.stake(), expected);
+    }
+}
+
+#[test]
+fn only_the_name_in_the_command_menu_depends_on_language() {
+    for (lang, name) in [
+        ("ru", "/ochko"),
+        ("en", "/blackjack"),
+        ("it", "/blackjack"),
+        ("zh", "/blackjack"),
+    ] {
+        assert_eq!(
+            OchkoCommands::published(lang)
+                .into_iter()
+                .map(|cmd| cmd.command)
+                .collect::<Vec<_>>(),
+            [name]
+        );
     }
 }
 
@@ -26,7 +46,10 @@ fn the_photo_fits_the_full_table_and_the_result_caption_is_short() {
     let players = (1..=u64::try_from(TABLE_CAPACITY).unwrap())
         .map(|id| Player::new(UserId::new(id), Username::from("🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱")))
         .collect();
-    let round = Round::new(players);
+    let mut round = Round::new(players);
+    while round.current().is_some() {
+        round.play(Play::Stand);
+    }
     let png = cards::round(&round).unwrap();
     let reader = png::Decoder::new(Cursor::new(png)).read_info().unwrap();
     assert!(reader.info().width + reader.info().height <= 10_000);

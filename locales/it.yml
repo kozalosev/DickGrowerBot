@@ -128,18 +128,19 @@ commands:
     already_chosen: "Il Pisello del Giorno è già stato scelto oggi! Si tratta di <b>%{name}</b>."
     no_candidates: "Non ci sono candidati per l'elezione, in questo gruppo non gioca nessuno 😢"
   ochko:
-    description: "Gioca a 21 per centimetri"
-    lobby: "♠️ <b>21 · %{bet} cm a testa</b>\nHai un minuto per unirti. Chi apre il tavolo può iniziare prima.\n\n<b>Al tavolo (%{count}/%{capacity})</b>"
-    turn: "♠️ <b>21 · %{bet} cm a testa</b>\n▶ Indica a chi tocca. Dopo un minuto si passa."
+    description: "Gioca a Blackjack per centimetri"
+    lobby: "♠️ <b>Blackjack · %{bet} cm a testa</b>\nHai un minuto per unirti. Chi apre il tavolo può iniziare prima.\n\n<b>Al tavolo (%{count}/%{capacity})</b>"
+    turn: "♠️ <b>Blackjack · %{bet} cm a testa</b>\n▶ Indica a chi tocca. Dopo un minuto si passa."
+    dealer: "<b>D</b> Banco · %{score}"
     buttons:
       join: "🙋 Partecipa"
       start: "▶ Inizia subito"
       hit: "＋ Carta"
       stand: "✋ Sto"
     errors:
-      usage: "Indica una puntata positiva in centimetri, per esempio <code>/ochko 10</code>."
+      usage: "Indica una puntata positiva in centimetri, per esempio <code>/blackjack 10</code>."
       not_enough: "In questa chat non hai abbastanza centimetri per la puntata."
-      existing: "Qui c’è già un tavolo di 21."
+      existing: "Qui c’è già un tavolo di Blackjack."
       closed: "Il tavolo è chiuso."
       busy: "Il tavolo è occupato. Riprova tra un attimo."
       host_only: "Solo chi ha aperto il tavolo può iniziare prima."
@@ -150,11 +151,11 @@ commands:
       stale_move: "Le carte sono cambiate. Usa i pulsanti aggiornati."
       not_your_turn: "È il turno di un altro giocatore."
     results:
-      finish: "♠️ <b>21 · risultati</b>\nPuntata di %{bet} cm a testa. L’ultima colonna mostra i centimetri vinti o persi."
-      draw: "♠️ <b>21 · pareggio</b>\nTutti conservano i loro centimetri."
-      unfunded: "♠️ <b>21 · mano annullata</b>\nUn giocatore non può più coprire la puntata. Tutti conservano i loro centimetri."
-      no_players: "♠️ <b>21 · tavolo chiuso</b>\nNessun altro si è unito entro un minuto."
-      interrupted: "♠️ <b>21 · partita interrotta</b>\nNon sono riuscito ad aggiornare il tavolo."
+      finish: "♠️ <b>Blackjack · risultati</b>\nPuntata di %{bet} cm a testa. L’ultima colonna mostra i centimetri vinti o persi."
+      draw: "♠️ <b>Blackjack · pareggio</b>\nTutti conservano i loro centimetri."
+      unfunded: "♠️ <b>Blackjack · mano annullata</b>\nUn giocatore non può più coprire la puntata. Tutti conservano i loro centimetri."
+      no_players: "♠️ <b>Blackjack · tavolo chiuso</b>\nNessun altro si è unito entro un minuto."
+      interrupted: "♠️ <b>Blackjack · partita interrotta</b>\nNon sono riuscito ad aggiornare il tavolo."
   pvp:
     description: "Combatti con il pisello del tuo amico!"
     results:

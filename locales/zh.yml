@@ -131,13 +131,14 @@ commands:
     description: "玩二十一点，赢厘米"
     lobby: "♠️ <b>二十一点 · 每人 %{bet} 厘米</b>\n一分钟内可以加入，发起者可以提前开局。\n\n<b>牌桌人数 (%{count}/%{capacity})</b>"
     turn: "♠️ <b>二十一点 · 每人 %{bet} 厘米</b>\n▶ 标记当前玩家。一分钟内未操作就自动停牌。"
+    dealer: "<b>D</b> 庄家 · %{score}"
     buttons:
       join: "🙋 加入"
       start: "▶ 立即开始"
       hit: "＋ 要牌"
       stand: "✋ 停牌"
     errors:
-      usage: "请输入大于零的整数厘米作为赌注，例如 <code>/ochko 10</code>。"
+      usage: "请输入大于零的整数厘米作为赌注，例如 <code>/blackjack 10</code>。"
       not_enough: "你在本群的厘米数不够下注。"
       existing: "这里已经有一桌二十一点了。"
       closed: "牌桌已关闭。"

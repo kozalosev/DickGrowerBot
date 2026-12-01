@@ -1,9 +1,11 @@
 use crate::domain::objects::ochko::{Card, Rank, Round, Suit, TARGET};
 
-const WIDTH: usize = 256;
+const WIDTH: usize = 288;
 const SCALE: usize = 3;
 const CARD_WIDTH: usize = 22;
 const CARD_HEIGHT: usize = 34;
+const CARD_STEP: usize = CARD_WIDTH - 3;
+const FIRST_CARD_X: usize = 43;
 const ROW_HEIGHT: usize = 42;
 
 type Color = [u8; 3];
@@ -19,7 +21,11 @@ const CORAL: Color = [249, 145, 127];
 
 pub(super) fn lobby() -> Result<Vec<u8>, png::EncodingError> {
     let mut table = Canvas::table(128);
-    for (x, y) in [(78, 37), (115, 35), (97, 45)] {
+    for (x, y) in [
+        (WIDTH / 2 - 50, 37),
+        (WIDTH / 2 - 13, 35),
+        (WIDTH / 2 - 31, 45),
+    ] {
         table.card_frame(x, y, 53, 77);
         table.rect(x + 4, y + 4, 45, 69, INK);
         table.rect(x + 6, y + 6, 41, 65, FELT);
@@ -36,25 +42,28 @@ pub(super) fn lobby() -> Result<Vec<u8>, png::EncodingError> {
 }
 
 pub(super) fn round(round: &Round) -> Result<Vec<u8>, png::EncodingError> {
-    let mut table = Canvas::table(42 + ROW_HEIGHT * round.players().len());
+    let mut table = Canvas::table(42 + ROW_HEIGHT * (round.players().len() + 1));
+    table.hand(
+        34,
+        "D",
+        round.visible_dealer_cards(),
+        round.visible_dealer_score(),
+        GOLD,
+    );
+    if round.current().is_some() {
+        table.card_back(FIRST_CARD_X + CARD_STEP, 34);
+    }
     for (index, player) in round.players().iter().enumerate() {
-        let y = 34 + index * ROW_HEIGHT;
+        let y = 34 + (index + 1) * ROW_HEIGHT;
         let active = round.current() == Some(index);
         let accent = if active { GOLD } else { BRASS };
-
-        table.rect(9, y - 2, WIDTH - 18, ROW_HEIGHT - 3, FELT_INSET);
-        table.rect(9, y - 2, 2, ROW_HEIGHT - 3, accent);
-        table.rect(15, y + 9, 23, 17, INK);
-        let label = (index + 1).to_string();
-        table.label(27 - label.len() * 4, y + 12, &label, 2, accent);
-
-        for (index, &card) in player.cards().iter().enumerate() {
-            table.card(43 + index * (CARD_WIDTH - 2), y, card);
-        }
-        let score = player.score();
-        let score_color = if score > TARGET { CORAL } else { IVORY };
-        table.rect(WIDTH - 28, y + 9, 19, 17, INK);
-        table.label(WIDTH - 25, y + 12, &format!("{score:02}"), 2, score_color);
+        table.hand(
+            y,
+            &(index + 1).to_string(),
+            player.cards(),
+            player.score(),
+            accent,
+        );
     }
     table.encode()
 }
@@ -74,14 +83,31 @@ impl Canvas {
         table.rect(4, 4, WIDTH - 8, height - 8, FELT);
         table.rect(4, 4, WIDTH - 8, 24, FELT_INSET);
         table.rect(4, 27, WIDTH - 8, 1, BRASS);
-        table.rect(112, 8, 32, 15, INK);
-        table.label(121, 10, "21", 2, GOLD);
+        table.rect(WIDTH / 2 - 16, 8, 32, 15, INK);
+        table.label(WIDTH / 2 - 7, 10, "21", 2, GOLD);
 
-        for x in (10..104).chain(152..247).step_by(4) {
+        for x in (10..WIDTH / 2 - 24)
+            .chain(WIDTH / 2 + 24..WIDTH - 9)
+            .step_by(4)
+        {
             let height = if x % 5 == 0 { 8 } else { 4 };
             table.rect(x, 23 - height, 1, height, BRASS);
         }
         table
+    }
+
+    fn hand(&mut self, y: usize, label: &str, cards: &[Card], score: u16, accent: Color) {
+        self.rect(9, y - 2, WIDTH - 18, ROW_HEIGHT - 3, FELT_INSET);
+        self.rect(9, y - 2, 2, ROW_HEIGHT - 3, accent);
+        self.rect(15, y + 9, 23, 17, INK);
+        self.label(27 - label.len() * 4, y + 12, label, 2, accent);
+
+        for (index, &card) in cards.iter().enumerate() {
+            self.card(FIRST_CARD_X + index * CARD_STEP, y, card);
+        }
+        let score_color = if score > TARGET { CORAL } else { IVORY };
+        self.rect(WIDTH - 28, y + 9, 19, 17, INK);
+        self.label(WIDTH - 25, y + 12, &format!("{score:02}"), 2, score_color);
     }
 
     fn card(&mut self, x: usize, y: usize, card: Card) {
@@ -91,6 +117,10 @@ impl Canvas {
             Suit::Clubs | Suit::Spades => INK,
         };
         let rank = match card.rank {
+            Rank::Two => "2",
+            Rank::Three => "3",
+            Rank::Four => "4",
+            Rank::Five => "5",
             Rank::Six => "6",
             Rank::Seven => "7",
             Rank::Eight => "8",
@@ -110,6 +140,13 @@ impl Canvas {
             1,
             color,
         );
+    }
+
+    fn card_back(&mut self, x: usize, y: usize) {
+        self.card_frame(x, y, CARD_WIDTH, CARD_HEIGHT);
+        self.rect(x + 3, y + 3, CARD_WIDTH - 6, CARD_HEIGHT - 6, INK);
+        self.rect(x + 4, y + 4, CARD_WIDTH - 8, CARD_HEIGHT - 8, FELT);
+        self.pattern(x + 4, y + 10, suit_pixels(Suit::Spades), 2, GOLD);
     }
 
     fn card_frame(&mut self, x: usize, y: usize, width: usize, height: usize) {
@@ -188,6 +225,7 @@ fn glyph_pixels(glyph: char) -> &'static [&'static str; 5] {
         '8' => &["###", "#.#", "###", "#.#", "###"],
         '9' => &["###", "#.#", "###", "..#", "###"],
         'A' => &[".#.", "#.#", "###", "#.#", "#.#"],
+        'D' => &["##.", "#.#", "#.#", "#.#", "##."],
         'J' => &["..#", "..#", "..#", "#.#", ".#."],
         'Q' => &[".#.", "#.#", "#.#", ".#.", "..#"],
         'K' => &["#.#", "#.#", "##.", "#.#", "#.#"],

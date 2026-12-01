@@ -3,7 +3,11 @@ use rand::seq::SliceRandom;
 use crate::domain::primitives::{Bet, LengthChange, UserId, Username};
 
 const SUITS: [Suit; 4] = [Suit::Clubs, Suit::Diamonds, Suit::Hearts, Suit::Spades];
-const RANKS: [Rank; 9] = [
+const RANKS: [Rank; 13] = [
+    Rank::Two,
+    Rank::Three,
+    Rank::Four,
+    Rank::Five,
     Rank::Six,
     Rank::Seven,
     Rank::Eight,
@@ -14,8 +18,9 @@ const RANKS: [Rank; 9] = [
     Rank::King,
     Rank::Ace,
 ];
-pub const TABLE_CAPACITY: usize = SUITS.len() * RANKS.len() / 2;
+pub const TABLE_CAPACITY: usize = 10;
 pub const TARGET: u16 = 21;
+const DEALER_MINIMUM: u16 = 17;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Suit {
@@ -27,6 +32,10 @@ pub enum Suit {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rank {
+    Two,
+    Three,
+    Four,
+    Five,
     Six,
     Seven,
     Eight,
@@ -58,6 +67,7 @@ pub enum Play {
 
 pub struct Round {
     players: Vec<Player>,
+    dealer: Vec<Card>,
     deck: Vec<Card>,
     current: usize,
     revision: u32,
@@ -77,22 +87,7 @@ impl Player {
     }
 
     pub fn score(&self) -> u16 {
-        if matches!(
-            self.cards.as_slice(),
-            [
-                Card {
-                    rank: Rank::Ace,
-                    ..
-                },
-                Card {
-                    rank: Rank::Ace,
-                    ..
-                }
-            ]
-        ) {
-            return TARGET;
-        }
-        self.cards.iter().map(|card| card.rank.points()).sum()
+        score(&self.cards)
     }
 }
 
@@ -106,21 +101,7 @@ impl Round {
             .collect();
         deck.shuffle(&mut rng);
         players.shuffle(&mut rng);
-
-        for _ in 0..2 {
-            for player in &mut players {
-                player.cards.push(deck.pop().expect("two cards per seat"));
-            }
-        }
-
-        let mut round = Self {
-            players,
-            deck,
-            current: 0,
-            revision: 0,
-        };
-        round.advance();
-        round
+        Self::deal(players, deck)
     }
 
     pub fn players(&self) -> &[Player] {
@@ -135,12 +116,16 @@ impl Round {
         self.revision
     }
 
-    pub fn best_score(&self) -> Option<u16> {
-        self.players
-            .iter()
-            .map(Player::score)
-            .filter(|&score| score <= TARGET)
-            .max()
+    pub fn visible_dealer_cards(&self) -> &[Card] {
+        if self.current().is_some() {
+            &self.dealer[..1]
+        } else {
+            &self.dealer
+        }
+    }
+
+    pub fn visible_dealer_score(&self) -> u16 {
+        score(self.visible_dealer_cards())
     }
 
     pub fn play(&mut self, play: Play) {
@@ -148,51 +133,64 @@ impl Round {
         self.revision += 1;
 
         match play {
-            Play::Hit => {
-                if let Some(card) = self.deck.pop() {
-                    self.players[index].cards.push(card);
-                }
-            }
+            Play::Hit => self.players[index]
+                .cards
+                .push(self.deck.pop().expect("a card for the player")),
             Play::Stand => self.current += 1,
         }
         self.advance();
     }
 
-    /// The net change for each seat. Tied winners divide the losses, with any spare whole
-    /// centimeters going to the first winners in the shuffled seat order.
+    /// The net change for each seat, against the dealer. A natural pays three for two, rounded
+    /// down to whole centimeters. A push leaves the stake with the player.
     pub fn payouts(&self, bet: Bet) -> Vec<LengthChange> {
-        let Some(best) = self.best_score() else {
-            return vec![LengthChange::signed(0); self.players.len()];
-        };
-        let winners = i64::try_from(
-            self.players
-                .iter()
-                .filter(|player| player.score() == best)
-                .count(),
-        )
-        .expect("the number of seats fits in i64");
-        let losers =
-            i64::try_from(self.players.len()).expect("the number of seats fits in i64") - winners;
+        let dealer_score = score(&self.dealer);
+        let dealer_blackjack = is_blackjack(&self.dealer);
         let bet = i64::from(bet.value());
-        let (share, mut remainder) = (bet * losers / winners, bet * losers % winners);
 
         self.players
             .iter()
             .map(|player| {
-                if player.score() != best {
-                    return LengthChange::signed(-bet);
-                }
-                let extra = i64::from(remainder > 0);
-                remainder -= extra;
-                LengthChange::signed(share + extra)
+                let score = player.score();
+                let change = match (is_blackjack(player.cards()), dealer_blackjack) {
+                    (true, true) => 0,
+                    (true, false) => bet * 3 / 2,
+                    (false, true) => -bet,
+                    (false, false) if score > TARGET => -bet,
+                    (false, false) if dealer_score > TARGET || score > dealer_score => bet,
+                    (false, false) if score == dealer_score => 0,
+                    (false, false) => -bet,
+                };
+                LengthChange::signed(change)
             })
             .collect()
     }
 
-    fn advance(&mut self) {
-        if self.deck.is_empty() {
-            self.current = self.players.len();
+    fn deal(mut players: Vec<Player>, mut deck: Vec<Card>) -> Self {
+        let mut dealer = Vec::with_capacity(2);
+        for _ in 0..2 {
+            for player in &mut players {
+                player.cards.push(deck.pop().expect("two cards per seat"));
+            }
+            dealer.push(deck.pop().expect("two cards for the dealer"));
         }
+        let current = if is_blackjack(&dealer) {
+            players.len()
+        } else {
+            0
+        };
+        let mut round = Self {
+            players,
+            dealer,
+            deck,
+            current,
+            revision: 0,
+        };
+        round.advance();
+        round
+    }
+
+    fn advance(&mut self) {
         while self
             .players
             .get(self.current)
@@ -200,23 +198,43 @@ impl Round {
         {
             self.current += 1;
         }
+        if self.current().is_none() && self.players.iter().any(|player| player.score() <= TARGET) {
+            while score(&self.dealer) < DEALER_MINIMUM {
+                self.dealer
+                    .push(self.deck.pop().expect("a card for the dealer"));
+            }
+        }
     }
 }
 
 impl Rank {
     fn points(self) -> u16 {
         match self {
-            Self::Jack => 2,
-            Self::Queen => 3,
-            Self::King => 4,
+            Self::Ace => 1,
+            Self::Two => 2,
+            Self::Three => 3,
+            Self::Four => 4,
+            Self::Five => 5,
             Self::Six => 6,
             Self::Seven => 7,
             Self::Eight => 8,
             Self::Nine => 9,
-            Self::Ten => 10,
-            Self::Ace => 11,
+            Self::Ten | Self::Jack | Self::Queen | Self::King => 10,
         }
     }
+}
+
+fn score(cards: &[Card]) -> u16 {
+    let total: u16 = cards.iter().map(|card| card.rank.points()).sum();
+    if total + 10 <= TARGET && cards.iter().any(|card| card.rank == Rank::Ace) {
+        total + 10
+    } else {
+        total
+    }
+}
+
+fn is_blackjack(cards: &[Card]) -> bool {
+    cards.len() == 2 && score(cards) == TARGET
 }
 
 #[cfg(test)]
@@ -225,94 +243,112 @@ mod test {
     use Rank::*;
 
     #[test]
-    fn scores_court_cards_and_a_starting_pair_of_aces() {
-        assert_eq!(player(1, &[Jack, Queen, King, Ace]).score(), 20);
-        assert_eq!(player(1, &[Ace, Ace]).score(), TARGET);
-        assert_eq!(player(1, &[Jack, Ace, Ace]).score(), 24);
-    }
-
-    #[test]
-    fn a_hit_to_21_advances_and_a_stand_keeps_the_hand() {
-        let mut round = round(&[&[Six, Ten], &[Seven, King], &[Eight, King]]);
-        round.deck.push(Card {
-            suit: Suit::Hearts,
-            rank: Ten,
-        });
-        round.play(Play::Hit);
-        assert_eq!(round.players()[0].score(), 26);
-        assert_eq!(round.current(), Some(1));
-
-        round.deck.push(Card {
-            suit: Suit::Diamonds,
-            rank: Ten,
-        });
-        round.play(Play::Hit);
-        assert_eq!(round.players()[1].score(), TARGET);
-        assert_eq!(round.current(), Some(2));
-        round.play(Play::Stand);
-        assert_eq!(round.players()[2].cards().len(), 2);
-        assert_eq!(round.current(), None);
-        assert_eq!(round.revision(), 3);
-    }
-
-    #[test]
-    fn the_last_card_finishes_the_table() {
-        let mut round = round(&[&[Six, Seven], &[Eight, Nine]]);
-        round.play(Play::Hit);
-        assert_eq!(round.current(), None);
-        assert_eq!(round.players()[0].score(), 15);
-    }
-
-    #[test]
-    fn tied_winners_split_the_pot_in_whole_centimeters() {
-        let round = round(&[&[Ace, Ten], &[Six, Seven, Eight], &[Nine, Ten]]);
-        let changes: Vec<_> = round
-            .payouts(Bet::new(5))
-            .into_iter()
-            .map(LengthChange::value)
+    fn a_full_deck_has_every_rank_and_suit_once() {
+        let round = Round::new(players(TABLE_CAPACITY));
+        let all: Vec<_> = round
+            .deck
+            .iter()
+            .chain(&round.dealer)
+            .chain(round.players().iter().flat_map(Player::cards))
+            .copied()
             .collect();
-        assert_eq!(changes, [3, 2, -5]);
-    }
-
-    #[test]
-    fn all_bust_or_all_tie_returns_all_stakes() {
-        for ranks in [[Ace, Ten, King], [Jack, Ten, King]] {
-            let round = round(&[&ranks, &ranks]);
-            assert!(
-                round
-                    .payouts(Bet::new(5))
-                    .iter()
-                    .all(|change| change.is_zero())
-            );
+        assert_eq!(all.len(), 52);
+        for suit in SUITS {
+            for rank in RANKS {
+                assert_eq!(
+                    all.iter()
+                        .filter(|card| **card == Card { suit, rank })
+                        .count(),
+                    1
+                );
+            }
         }
     }
 
-    fn player(uid: u64, ranks: &[Rank]) -> Player {
-        let mut player = Player::new(UserId::new(uid), Username::from("player"));
-        player.cards = ranks
+    #[test]
+    fn face_cards_are_tens_and_aces_keep_the_best_non_bust_total() {
+        for rank in [Ten, Jack, Queen, King] {
+            assert_eq!(score(&cards(&[Ace, rank])), 21);
+        }
+        assert_eq!(score(&cards(&[Ace, Ace])), 12);
+        assert_eq!(score(&cards(&[Ace, Six, Nine])), 16);
+        assert_eq!(score(&cards(&[Ace, Ace, Nine, King])), 21);
+        assert_eq!(score(&cards(&[Ace, Ten, King, Two])), 23);
+    }
+
+    #[test]
+    fn the_dealer_hides_a_card_until_the_players_finish_and_stands_on_soft_17() {
+        let mut round = deal(&[Ten, Nine, Six, Eight, King, Four, Ace, Two]);
+        assert_eq!(round.visible_dealer_cards(), cards(&[Six]));
+        assert_eq!(round.visible_dealer_score(), 6);
+        round.play(Play::Stand);
+        round.play(Play::Stand);
+        assert_eq!(round.current(), None);
+        assert_eq!(round.visible_dealer_cards(), cards(&[Six, Four, Ace]));
+        assert_eq!(round.visible_dealer_score(), 21);
+        assert_eq!(round.deck, cards(&[Two]));
+
+        let mut soft_17 = deal(&[Ten, Nine, Ace, Eight, King, Six, King]);
+        soft_17.play(Play::Stand);
+        soft_17.play(Play::Stand);
+        assert_eq!(soft_17.visible_dealer_score(), 17);
+        assert_eq!(soft_17.deck, cards(&[King]));
+    }
+
+    #[test]
+    fn a_dealer_blackjack_ends_the_round_and_pushes_against_a_player_blackjack() {
+        let round = deal(&[Ace, Six, Ace, Jack, Ten, Queen]);
+        assert_eq!(round.current(), None);
+        assert_eq!(round.visible_dealer_cards(), cards(&[Ace, Queen]));
+        assert_eq!(payouts(&round), [0, -5]);
+    }
+
+    #[test]
+    fn a_player_blackjack_pays_three_for_two_and_beats_the_dealers_drawn_21() {
+        let mut round = deal(&[Ace, Six, Six, Jack, Ten, Four, Five, Ace]);
+        assert_eq!(round.current(), Some(1));
+        round.play(Play::Hit);
+        assert_eq!(round.players()[1].score(), 21);
+        assert_eq!(round.visible_dealer_score(), 21);
+        assert_eq!(payouts(&round), [7, 0]);
+    }
+
+    #[test]
+    fn a_dealer_bust_pays_the_survivors_and_collects_from_busted_players() {
+        let mut round = deal(&[Ten, Nine, Ten, Six, King, Six, King, Jack]);
+        round.play(Play::Hit);
+        assert_eq!(round.players()[0].score(), 26);
+        round.play(Play::Stand);
+        assert_eq!(round.visible_dealer_score(), 26);
+        assert_eq!(payouts(&round), [-5, 5]);
+    }
+
+    fn players(count: usize) -> Vec<Player> {
+        (1..)
+            .take(count)
+            .map(|id| Player::new(UserId::new(id), Username::from("player")))
+            .collect()
+    }
+
+    fn cards(ranks: &[Rank]) -> Vec<Card> {
+        ranks
             .iter()
             .map(|&rank| Card {
                 suit: Suit::Spades,
                 rank,
             })
-            .collect();
-        player
+            .collect()
     }
 
-    fn round(hands: &[&[Rank]]) -> Round {
-        let players = (1..)
-            .zip(hands)
-            .map(|(id, ranks)| player(id, ranks))
-            .collect();
-        let deck = vec![Card {
-            suit: Suit::Clubs,
-            rank: Jack,
-        }];
-        Round {
-            players,
-            deck,
-            current: 0,
-            revision: 0,
-        }
+    fn deal(in_order: &[Rank]) -> Round {
+        Round::deal(players(2), cards(in_order).into_iter().rev().collect())
+    }
+
+    fn payouts(round: &Round) -> Vec<i64> {
+        round
+            .payouts(Bet::new(5))
+            .into_iter()
+            .map(LengthChange::value)
+            .collect()
     }
 }
