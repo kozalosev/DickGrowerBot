@@ -75,7 +75,8 @@ pub(crate) async fn grow_impl(
     let (from, chat_id) = (from_refs.0, from_refs.1);
     let uid = UserId::from(from);
     let name = utils::get_full_name(from);
-    let user = match repos.users.create_or_update(uid, &name).await {
+    let username = utils::get_username(from);
+    let user = match repos.users.create_or_update(uid, &name, username.as_ref()).await {
         Ok(user) => user,
         Err(e) if let Some(date) = banned_until_of(&e) => {
             metrics::CMD_GROW_REJECTED.rejected(RejectionReason::Banned);

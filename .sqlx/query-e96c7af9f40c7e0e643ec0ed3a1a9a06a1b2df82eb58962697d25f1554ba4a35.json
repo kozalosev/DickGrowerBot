@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO Users (uid, name) VALUES ($1, $2)",
+  "query": "INSERT INTO Users (uid, name, username) VALUES ($1, $2, 'kozalo_blog')",
   "describe": {
     "columns": [],
     "parameters": {
@@ -11,5 +11,5 @@
     },
     "nullable": []
   },
-  "hash": "e5ee408510674f3bdf047117b4cb9322c5d06595ca1f41d8daef4d5dc0b4cc74"
+  "hash": "e96c7af9f40c7e0e643ec0ed3a1a9a06a1b2df82eb58962697d25f1554ba4a35"
 }

@@ -14,7 +14,7 @@ use crate::config::MessageGroup::Notice;
 use crate::domain::primitives::{LanguageCode, UserId};
 use crate::domain::primitives::chat::ChatIdKind;
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
-use crate::handlers::utils::{callbacks, get_full_name};
+use crate::handlers::utils::{callbacks, get_full_name, get_username};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::{metrics, reply_html, reply_html_ephemeral};
 
@@ -51,7 +51,7 @@ pub async fn mentions_cmd_handler(bot: ThrottledBot, msg: Message, deps: Handler
         .ok_or(anyhow!("unexpected absence of a FROM field"))?;
     let uid = UserId::from(from);
 
-    repos.users.create_or_update(uid, &get_full_name(from)).await?;
+    repos.users.create_or_update(uid, &get_full_name(from), get_username(from).as_ref()).await?;
     let enabled = repos.users.get_shrink_mentions_enabled(uid).await?;
 
     reply_html!(bot, msg, render_state(enabled, &lang_code),

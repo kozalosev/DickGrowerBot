@@ -13,7 +13,8 @@ pub use self_destruction::*;
 use teloxide::prelude::{Requester, UserId};
 use teloxide::types::{Chat, ChatKind, LinkPreviewOptions, Message, PublicChatKind, User};
 use crate::config::ThrottledBot;
-use crate::domain::primitives::{DaysCount, DisplayName};
+use crate::domain::primitives::{DaysCount, DisplayName, Username};
+use crate::errors::flat::flat;
 
 pub fn disabled_link_preview() -> LinkPreviewOptions {
     LinkPreviewOptions {
@@ -54,6 +55,14 @@ pub fn get_full_name(user: &User) -> DisplayName {
         .map(|last_name| format!("{} {}", user.first_name, last_name))
         .unwrap_or(user.first_name.clone());
     DisplayName::new(name)
+}
+
+/// The user's username; `None` without one, or if Telegram sent an invalid one.
+pub fn get_username(user: &User) -> Option<Username> {
+    user.username.clone()
+        .and_then(|username| Username::new(username)
+            .inspect_err(|e| tracing::warn!(error = flat!(e), "ignoring an invalid username of a user"))
+            .ok())
 }
 
 /// The Russian declension of "day" a count governs: день for 1, дня for 2-4, дней for everything

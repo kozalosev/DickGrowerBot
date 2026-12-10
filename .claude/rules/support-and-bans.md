@@ -59,7 +59,7 @@ reply and `/support` itself.
 only from outside the bot, with the SQL functions of migration 35 (`erase_user`, `ban_user`,
 `unban_user`) — there is no self-service delete command, and there must not be one: a deletion
 request is answered by hand. `erase_user` deletes every row the user owns but **keeps** the `Users`
-row (empty name, reset `created_at`, future `banned_until`), which is why none of the missing
+row (empty name, no username, reset `created_at`, future `banned_until`), which is why none of the missing
 `ON DELETE CASCADE` foreign keys matter.
 
 `bans::BanList` keeps the whole (tiny) list in memory, because `banned_until` is a **sync** function
@@ -82,10 +82,15 @@ to.
 
 It sits on `Users` rather than `Dicks` for three reasons: the check is free there (`banned_until` is
 on the row being updated, so there is nothing to look up), `Users` has exactly one production write
-(`create_or_update`, `src/repo/users.rs:13`) and nothing bulk, and a trigger on `Dicks` would fire
+(`Users::create_or_update`) and nothing bulk, and a trigger on `Dicks` would fire
 during the chat merge's bulk insert (`src/repo/chats.rs:609`) and abort the whole merge. The error
 carries SQLSTATE `GD3E1` (`handlers::BANNED_SQL_CODE`) with the ban's end date as its message, which
 both call sites turn back into the `errors.banned` notice.
+
+**One update of a banned row is let through**: the one that only takes its username away (migration
+54). `create_or_update` does that to whoever held a username before the user it is called for, and a
+banned holder would otherwise make the innocent new one fail. The trigger compares the rows as jsonb
+without `username`, so a column added later is guarded without touching it.
 
 `checks::reject_banned_users()` sits in the middle of the dispatcher tree in `main.rs`. The order
 there is load-bearing: **nothing above the gate may write a row for its sender.** Only `/help`,

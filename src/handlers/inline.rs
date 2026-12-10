@@ -192,7 +192,8 @@ pub async fn inline_handler(
     metrics::INLINE_COUNTER.invoked();
 
     let name = utils::get_full_name(&query.from);
-    match repos.users.create_or_update(DomainUserId::from(&query.from), &name).await {
+    let username = utils::get_username(&query.from);
+    match repos.users.create_or_update(DomainUserId::from(&query.from), &name, username.as_ref()).await {
         Ok(_) => {},
         Err(e) if banned_until_of(&e).is_some() => {
             bot.answer_inline_query(query.id, [])

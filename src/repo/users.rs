@@ -1,24 +1,45 @@
 use autometrics::autometrics;
 use anyhow::Context;
 use crate::domain::objects::{BannedUser, User};
-use crate::domain::primitives::{BonusPercent, DaysCount, Ratio, UserId, DisplayName};
+use crate::domain::primitives::{BonusPercent, DaysCount, Ratio, UserId, DisplayName, Username};
 use crate::errors::details::DetailedContext;
 use crate::repo::ChatIdKind;
 use crate::repository;
 use domain_types::literal;
 
 repository!(Users,
+    /// A username is taken off whoever held it before, since it now belongs to this user.
     #[autometrics]
     #[tracing::instrument(skip_all, fields(uid = user_id.value(), name = %name))]
-    pub async fn create_or_update(&self, user_id: UserId, name: &str) -> anyhow::Result<User> {
-        sqlx::query_as!(User,
-            r#"INSERT INTO Users(uid, name) VALUES ($1, $2)
-                ON CONFLICT (uid) DO UPDATE SET name = $2
-                RETURNING uid AS "uid: UserId", name AS "name: DisplayName", created_at"#,
-                user_id as UserId, name)
-            .fetch_one(&self.pool)
+    pub async fn create_or_update(
+        &self,
+        user_id: UserId,
+        name: &str,
+        username: Option<&Username>,
+    ) -> anyhow::Result<User> {
+        let mut tx = self.pool.begin()
             .await
-            .user_context(user_id, "couldn't upsert the user")
+            .user_context(user_id, "couldn't begin upserting the user")?;
+        if let Some(username) = username {
+            sqlx::query!(
+                "UPDATE Users SET username = NULL WHERE lower(username) = lower($1) AND uid <> $2",
+                    username as &Username, user_id as UserId)
+                .execute(&mut *tx)
+                .await
+                .user_context(user_id, "couldn't take the username off its previous holder")?;
+        }
+        let user = sqlx::query_as!(User,
+            r#"INSERT INTO Users(uid, name, username) VALUES ($1, $2, $3)
+                ON CONFLICT (uid) DO UPDATE SET name = $2, username = $3
+                RETURNING uid AS "uid: UserId", name AS "name: DisplayName", created_at"#,
+                user_id as UserId, name, username as Option<&Username>)
+            .fetch_one(&mut *tx)
+            .await
+            .user_context(user_id, "couldn't upsert the user")?;
+        tx.commit()
+            .await
+            .user_context(user_id, "couldn't commit the upsert of the user")?;
+        Ok(user)
     }
 ,
     #[autometrics]

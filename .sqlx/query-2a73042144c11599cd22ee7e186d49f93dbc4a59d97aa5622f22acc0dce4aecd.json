@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE Users SET username = NULL WHERE lower(username) = lower($1) AND uid <> $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2a73042144c11599cd22ee7e186d49f93dbc4a59d97aa5622f22acc0dce4aecd"
+}

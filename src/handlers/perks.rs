@@ -267,7 +267,7 @@ mod test {
         };
 
         let users = repo::Users::new(db.clone());
-        users.create_or_update(USER_ID, "")
+        users.create_or_update(USER_ID, "", None)
             .await.expect("couldn't create a user");
         let dicks = repo::Dicks::new(db, Default::default());
         // the length must be negative to be eligible for a loan

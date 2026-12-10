@@ -1,7 +1,8 @@
 use sqlx::{Pool, Postgres};
+use domain_types::literal;
 use domain_types::traits::ApproxInto;
 use crate::domain::objects::User;
-use crate::domain::primitives::{BonusPercent, DaysCount, LengthChange, Ratio, UserId};
+use crate::domain::primitives::{BonusPercent, DaysCount, LengthChange, Ratio, UserId, Username};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TelegramChatId};
 use crate::repo;
 use crate::repo::test::{fresh_db, repos, user_id, CHAT_ID, NAME, UID, USER_ID};
@@ -22,9 +23,11 @@ async fn create_or_update() {
         .expect("couldn't fetch the empty list of members");
     assert_eq!(members.len(), 0);
 
-    let u = users.create_or_update(USER_ID, NAME).await
+    let u = users.create_or_update(USER_ID, NAME, Some(&literal!(Username = "Kozalo_Blog"))).await
         .expect("creation failed");
     check_user_with_name(&u, NAME);
+    let username = username_of(&db, USER_ID).await;
+    assert_eq!(username.as_deref(), Some("Kozalo_Blog"));
 
     let members = users.get_all_users().await
         .expect("couldn't fetch the list of members after creation");
@@ -32,13 +35,25 @@ async fn create_or_update() {
 
     const NEW_NAME: &str = "foo_bar";
 
-    let u = users.create_or_update(USER_ID, NEW_NAME).await
+    let u = users.create_or_update(USER_ID, NEW_NAME, None).await
         .expect("creation failed");
     check_user_with_name(&u, NEW_NAME);
+    let username = username_of(&db, USER_ID).await;
+    assert_eq!(username, None, "a user who dropped the username");
 
     let members = users.get_all_users().await
         .expect("couldn't fetch the list of members after update");
     check_member_with_name(&members, NEW_NAME);
+
+    let new_holder = user_id(UID + 1);
+    users.create_or_update(USER_ID, NEW_NAME, Some(&literal!(Username = "Kozalo_Blog"))).await
+        .expect("couldn't give the username back");
+    users.create_or_update(new_holder, NAME, Some(&literal!(Username = "kozalo_blog"))).await
+        .expect("a username seen on another account must move to it");
+    let old = username_of(&db, USER_ID).await;
+    let new = username_of(&db, new_holder).await;
+    assert_eq!(old, None, "the username must be taken off its previous holder, whatever the case");
+    assert_eq!(new.as_deref(), Some("kozalo_blog"));
 }
 
 #[tokio::test]
@@ -224,6 +239,12 @@ fn count(v: &[UserId], uid: i64) -> usize {
         .count()
 }
 
+async fn username_of(db: &Pool<Postgres>, uid: UserId) -> Option<String> {
+    sqlx::query_scalar!("SELECT username FROM Users WHERE uid = $1", uid as UserId)
+        .fetch_one(db)
+        .await.expect("couldn't read the username")
+}
+
 fn check_user_with_name(user: &User, name: &str) {
     assert_eq!(user.uid, USER_ID);
     assert_eq!(user.name.value(), name);
@@ -241,7 +262,7 @@ async fn create_member(db: &Pool<Postgres>) {
     let chat_id = ChatIdKind::ID(TelegramChatId::new(CHAT_ID));
     let uid = USER_ID;
 
-    users.create_or_update(uid, NAME)
+    users.create_or_update(uid, NAME, None)
         .await.expect("couldn't create a user");
     dicks.create_or_grow(uid, &chat_id.into(), LengthChange::signed(0))
         .await.expect("couldn't create a dick");

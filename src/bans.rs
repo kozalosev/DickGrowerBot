@@ -145,7 +145,7 @@ mod test {
     async fn a_ban_written_in_the_database_is_heard_without_the_timer() {
         let db = fresh_db().await;
         let users = Users::new(db.clone());
-        users.create_or_update(USER_ID, NAME)
+        users.create_or_update(USER_ID, NAME, None)
             .await.expect("couldn't create the user");
 
         let list = BanList::load(users).await;

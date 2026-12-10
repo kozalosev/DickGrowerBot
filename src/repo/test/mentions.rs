@@ -79,13 +79,13 @@ async fn an_unknown_user_toggles_nothing() {
 
 /// A chat with one fresh player and one victim shrunk today. Returns the chat's internal id.
 async fn chat_with_a_victim(repos: &repo::Repositories, db: &sqlx::Pool<sqlx::Postgres>) -> InternalChatId {
-    repos.users.create_or_update(USER_ID, NAME)
+    repos.users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the player");
     repos.dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), LengthChange::signed(100))
         .await.expect("couldn't create the fresh dick");
     let chat_id = internal_chat_id(db).await;
 
-    repos.users.create_or_update(user_id(VICTIM_UID), "victim")
+    repos.users.create_or_update(user_id(VICTIM_UID), "victim", None)
         .await.expect("couldn't create the victim");
     seed_aged_dick(db, chat_id, VICTIM_UID, 100, 10).await;
 

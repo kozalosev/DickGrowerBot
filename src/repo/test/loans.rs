@@ -99,7 +99,7 @@ async fn test_borrow_without_dick() {
     let chat_id = CHAT_ID_KIND;
     let user_id_without_dick = user_id(UID + 1);
     repo::Users::new(db.clone())
-        .create_or_update(user_id_without_dick, &format!("{NAME} 2"))
+        .create_or_update(user_id_without_dick, &format!("{NAME} 2"), None)
         .await.expect("couldn't create a user");
 
     let loans = repo::Loans::new(db.clone(), &config::AppConfig {

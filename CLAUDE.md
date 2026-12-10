@@ -122,7 +122,7 @@ since "below" means nothing across files.
 | What each signal means | `signals.md` |
 | How a span of time is written in a setting | `durations.md` |
 | The pool's acquire timeout, `statement_timeout` | `database-pool.md` |
-| The bot's usernames; how a player's name is shown | `bot-names-and-usernames.md` |
+| The bot's usernames; a player's username; how a player's name is shown | `bot-names-and-usernames.md` |
 | Restricting the bot to forum topics | `topics.md` |
 | Self-destruction of messages and its worker | `self-destruction.md` |
 | The regular shrink and its broadcast queue | `regular-shrink.md` |

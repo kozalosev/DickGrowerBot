@@ -149,13 +149,13 @@ async fn test_hide_inactive_zero_length_from_top() {
 
     // A stale, zero-length dick (settled there by the shrink job) — hidden by the toggle.
     let stale_uid = UID + 1;
-    users.create_or_update(user_id(stale_uid), "stale-zero")
+    users.create_or_update(user_id(stale_uid), "stale-zero", None)
         .await.expect("couldn't create the stale user");
     seed_aged_dick(&db, internal_chat_id, stale_uid, 0, 10).await;
 
     // A fresh, zero-length dick (just created today) — must stay visible despite length = 0.
     let fresh_uid = UID + 2;
-    users.create_or_update(user_id(fresh_uid), "fresh-zero")
+    users.create_or_update(user_id(fresh_uid), "fresh-zero", None)
         .await.expect("couldn't create the fresh user");
     dicks.create_or_grow(user_id(fresh_uid), &chat_id_partiality, increment_of(0))
         .await.expect("couldn't create the fresh zero-length dick");
@@ -190,7 +190,7 @@ async fn test_hide_inactive_zero_length_from_top_disabled() {
     let internal_chat_id = internal_chat_id(&db).await;
 
     let stale_uid = UID + 1;
-    users.create_or_update(user_id(stale_uid), "stale-zero")
+    users.create_or_update(user_id(stale_uid), "stale-zero", None)
         .await.expect("couldn't create the stale user");
     seed_aged_dick(&db, internal_chat_id, stale_uid, 0, 10).await;
 
@@ -242,7 +242,7 @@ async fn test_pvp() {
 
 pub async fn create_user(db: &Pool<Postgres>) {
     let users = repo::Users::new(db.clone());
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create a user");
 }
 
@@ -262,7 +262,7 @@ pub async fn create_another_user_and_dick(
 
     let repo::Repositories { users, dicks, .. } = repos(db);
     let uid2 = user_id(UID + n - 1);
-    users.create_or_update(uid2, name)
+    users.create_or_update(uid2, name, None)
         .await.unwrap_or_else(|_| panic!("couldn't create a user #{n}"));
     dicks.create_or_grow(uid2, chat_id, increment_of(increment))
         .await.unwrap_or_else(|_| panic!("couldn't create a dick #{n}"));
@@ -300,7 +300,7 @@ async fn a_second_election_on_the_same_day_is_refused() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
     let chat_id = ChatIdPartiality::from(CHAT_ID_KIND);
-    users.create_or_update(USER_ID, NAME).await.expect("couldn't create the user");
+    users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
     dicks.create_or_grow(USER_ID, &chat_id, increment_of(5))
         .await
         .expect("couldn't create the dick")
@@ -325,7 +325,7 @@ async fn a_second_election_on_the_same_day_is_refused() {
 async fn a_second_growth_on_the_same_day_is_refused() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
-    users.create_or_update(USER_ID, NAME).await.expect("couldn't create the user");
+    users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
 
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(5))
         .await
@@ -342,7 +342,7 @@ async fn a_second_growth_on_the_same_day_is_refused() {
 async fn a_bonus_attempt_pays_for_a_second_growth() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
-    users.create_or_update(USER_ID, NAME).await.expect("couldn't create the user");
+    users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(5))
         .await
         .expect("couldn't create the dick")
@@ -364,7 +364,7 @@ async fn a_bonus_attempt_pays_for_a_second_growth() {
 async fn the_first_growth_of_the_day_spends_no_bonus_attempt() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
-    users.create_or_update(USER_ID, NAME).await.expect("couldn't create the user");
+    users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(5))
         .await
         .expect("couldn't create the dick")
@@ -393,7 +393,7 @@ async fn the_first_growth_of_the_day_spends_no_bonus_attempt() {
 async fn a_write_that_is_not_a_growth_spends_no_bonus_attempt() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
-    users.create_or_update(USER_ID, NAME).await.expect("couldn't create the user");
+    users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(100))
         .await
         .expect("couldn't create the dick")
@@ -414,7 +414,7 @@ async fn a_write_that_is_not_a_growth_spends_no_bonus_attempt() {
 async fn a_write_that_is_not_a_growth_does_not_reopen_the_day() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
-    users.create_or_update(USER_ID, NAME).await.expect("couldn't create the user");
+    users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(100))
         .await
         .expect("couldn't create the dick")
