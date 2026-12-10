@@ -9,6 +9,7 @@ use crate::config::{AppConfig, DickOfDaySelectionMode, MessageGroup, ThrottledBo
 use crate::domain::objects::{DickOfDayResult, GrowthResult, User};
 use crate::repo::DickOfDayIntentStatus;
 use crate::domain::primitives::{LanguageCode, DisplayName};
+use crate::errors::flat::flat;
 use crate::handlers::{FromRefs, HandlerDeps, HandlerResult, TaggedReply, reply_html, utils};
 use crate::handlers::utils::{Increment, Incrementor};
 use crate::handlers::utils::disabled_link_preview;
@@ -87,7 +88,10 @@ pub(crate) async fn dick_of_day_impl(
         },
         None => no_candidates_answer(lang_code),
     };
-    let announcement = repos.announcements.get_new(&chat_id.kind(), lang_code).await?
+    let announcement = repos.announcements.get_new(&chat_id.kind(), lang_code)
+        .await
+        .inspect_err(|e| tracing::warn!(error = flat!(e), "couldn't get the announcement"))
+        .unwrap_or_default()
         .inspect(|_| metrics::ANNOUNCEMENT_SHOWN.record(lang_code.to_supported_language()))
         .map(|announcement| format!("\n\n<i>{announcement}</i>"))
         .unwrap_or_default();

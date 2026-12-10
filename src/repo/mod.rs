@@ -191,3 +191,13 @@ fn ensure_only_one_row_updated(res: PgQueryResult) -> Result<(), anyhow::Error> 
             .affected_rows(AffectedRows::new(x)).into())
     }.map(|_| ())
 }
+
+/// Whether the statement changed a row; more than one is an error.
+fn at_most_one_row_updated(res: PgQueryResult) -> Result<bool, anyhow::Error> {
+    match res.rows_affected() {
+        0 => Ok(false),
+        1 => Ok(true),
+        x => Err(Details::new("more than one row was updated")
+            .affected_rows(AffectedRows::new(x)).into())
+    }
+}

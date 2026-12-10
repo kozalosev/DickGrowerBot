@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO Announcements (chat_id, language, hash, times_shown) VALUES (\n                (SELECT id FROM Chats WHERE chat_id = $1::bigint OR chat_instance = $1::text),\n                $2, $3, 1)",
+  "query": "INSERT INTO Announcements (chat_id, language, hash, times_shown)\n                SELECT id, $2, $3, 1 FROM Chats WHERE chat_id = $1::bigint OR chat_instance = $1::text",
   "describe": {
     "columns": [],
     "parameters": {
@@ -25,5 +25,5 @@
     },
     "nullable": []
   },
-  "hash": "049c19d2deee6bdda36bd76e847e41ce5d6083a5ab1d2c19fc5936b547e8d6d2"
+  "hash": "83674f4da16cdf1ed7592bb49ed532c0cd0ca4adbd9c857fb67a79781558eb5d"
 }

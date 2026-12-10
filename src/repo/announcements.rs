@@ -1,7 +1,7 @@
 use autometrics::autometrics;
 use std::sync::{Arc, RwLock};
 use sqlx::{Pool, Postgres};
-use crate::repo::{ensure_only_one_row_updated, ChatIdKind};
+use crate::repo::{at_most_one_row_updated, ensure_only_one_row_updated, ChatIdKind};
 use crate::config;
 use crate::domain::objects::Announcement;
 use crate::domain::primitives::{Counter, LanguageCode, SupportedLanguage, TextHash};
@@ -77,10 +77,7 @@ impl Announcements {
                 self.increment_times_shown(entity.chat_id, lang_code).await?;
                 true
             }
-            None => {
-                self.create_announcement(chat_id_kind, lang_code, &announcement.hash).await?;
-                true
-            }
+            None => self.create_announcement(chat_id_kind, lang_code, &announcement.hash).await?,
         };
         Ok(res)
     }
@@ -101,16 +98,21 @@ impl Announcements {
 
     #[autometrics]
     #[tracing::instrument(skip_all, fields(chat_id = %chat_id_kind, lang_code = %lang_code))]
-    async fn create_announcement(&self, chat_id_kind: &ChatIdKind, lang_code: &LanguageCode, hash: &TextHash) -> anyhow::Result<()> {
+    /// Whether the announcement was created: a chat that isn't in `Chats` yet gets none.
+    async fn create_announcement(
+        &self,
+        chat_id_kind: &ChatIdKind,
+        lang_code: &LanguageCode,
+        hash: &TextHash,
+    ) -> anyhow::Result<bool> {
         sqlx::query!(
-            "INSERT INTO Announcements (chat_id, language, hash, times_shown) VALUES (
-                (SELECT id FROM Chats WHERE chat_id = $1::bigint OR chat_instance = $1::text),
-                $2, $3, 1)",
+            "INSERT INTO Announcements (chat_id, language, hash, times_shown)
+                SELECT id, $2, $3, 1 FROM Chats WHERE chat_id = $1::bigint OR chat_instance = $1::text",
                     chat_id_kind.value() as String, lang_code.to_supported_language() as SupportedLanguage, hash as &TextHash)
             .execute(&self.pool)
             .await
             .map_err(Into::into)
-            .and_then(ensure_only_one_row_updated)
+            .and_then(at_most_one_row_updated)
             .detailed_context(Details::new("couldn't create the announcement")
                 .lang_code(lang_code.to_supported_language())
                 .hash(hash))

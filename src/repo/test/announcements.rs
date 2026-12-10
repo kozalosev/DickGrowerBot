@@ -105,6 +105,28 @@ async fn test_unsupported_language_falls_back_to_english() {
     assert_eq!(announcement, None, "the announcement must stop after max_shows");
 }
 
+/// A chat that isn't in `Chats` yet gets no announcement, and the next call after it appears does.
+#[tokio::test]
+async fn test_unknown_chat() {
+    let db = fresh_db().await;
+    let [en, _] = get_languages();
+
+    let announcements_config = config::AnnouncementsConfig {
+        max_shows: Counter::new(1),
+        announcements: get_announcements_as_map(1)
+    };
+    let ann_repo = repo::Announcements::new(db.clone(), announcements_config);
+
+    let announcement = ann_repo.get_new(&CHAT_ID_KIND, &en)
+        .await.expect("an unknown chat must not fail");
+    assert_eq!(announcement, None);
+
+    seed_chat_with_player(&db).await;
+    let announcement = ann_repo.get_new(&CHAT_ID_KIND, &en)
+        .await.expect("couldn't get the announcement once the chat exists");
+    assert_eq!(announcement, Some("test 1".to_owned()));
+}
+
 #[tokio::test]
 async fn test_reload() {
     let db = fresh_db().await;
