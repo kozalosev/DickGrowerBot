@@ -46,7 +46,7 @@ use handlers::utils::{fetch_bot_names, BotCommandFilterExt, SelfDestructionServi
 use crate::errors::handler::ContextLoggingErrorHandler;
 use crate::handlers::{checks, HandlerDeps, HelpCommands, InfoCommands, LanguageCommands, LoanCommands, PrivacyCommands, PromoCommandState, StartCommands, SupportCommandState, SupportCommands};
 use crate::handlers::{CleanupCommands, DickCommands, DickOfDayCommands, ImportCommands, MentionsCommands, PromoCommands, TopicsCommands};
-use crate::handlers::pvp::{BattleCommands, BattleCommandsNoArgs};
+use crate::handlers::pvp::BattleCommands;
 use crate::handlers::stats::StatsCommands;
 use crate::handlers::utils::locks::BattleLocks;
 use crate::repo::Repositories;
@@ -130,7 +130,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .branch(checks::group_command::<DickCommands>().endpoint(handlers::dick_cmd_handler))
         .branch(checks::group_command::<DickOfDayCommands>().endpoint(handlers::dod_cmd_handler))
         .branch(checks::group_command::<BattleCommands>().endpoint(handlers::pvp::pvp_cmd_handler))
-        .branch(checks::group_command::<BattleCommandsNoArgs>().endpoint(handlers::pvp::pvp_cmd_handler_no_args))
         .branch(checks::group_command::<LoanCommands>().endpoint(handlers::loan::loan_cmd_handler))
         .branch(checks::group_command::<ImportCommands>().endpoint(handlers::import_cmd_handler))
         .branch(checks::group_command::<CleanupCommands>().endpoint(handlers::cleanup::cleanup_cmd_handler))

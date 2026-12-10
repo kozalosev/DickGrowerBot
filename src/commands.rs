@@ -8,7 +8,7 @@ use teloxide::types::{BotCommand, BotCommandScope};
 use teloxide::utils::command::BotCommands;
 use crate::config::{CachedEnvToggles, ThrottledBot};
 use crate::handlers::{CleanupCommands, DickCommands, DickOfDayCommands, HelpCommands, ImportCommands, InfoCommands, LanguageCommands, LoanCommands, MentionsCommands, PrivacyCommands, PromoCommands, StartCommands, SupportCommands, TopicsCommands};
-use crate::handlers::pvp::{BattleCommands, BattleCommandsNoArgs};
+use crate::handlers::pvp::BattleCommands;
 use crate::handlers::stats::StatsCommands;
 
 /// The name of every command the bot answers, without the leading slash and lowercased — the
@@ -32,7 +32,6 @@ pub static COMMAND_NAMES: LazyLock<FxHashSet<String>> = LazyLock::new(|| {
         DickCommands::bot_commands(),
         DickOfDayCommands::bot_commands(),
         BattleCommands::bot_commands(),
-        BattleCommandsNoArgs::bot_commands(),
         LoanCommands::bot_commands(),
         ImportCommands::bot_commands(),
         InfoCommands::bot_commands(),

@@ -1,4 +1,7 @@
 use std::borrow::Cow;
+use std::convert::Infallible;
+use std::fmt::{Display, Formatter};
+use std::str::FromStr;
 use autometrics::autometrics;
 use anyhow::{anyhow, Context};
 use domain_types::traits::SaturatingInto;
@@ -9,19 +12,20 @@ use teloxide::macros::BotCommands;
 use teloxide::utils::command::BotCommands as _;
 use teloxide::payloads::{AnswerInlineQuerySetters, EditMessageTextInlineSetters};
 use teloxide::requests::Requester;
-use teloxide::types::{CallbackQuery, ChosenInlineResult, InlineKeyboardButton, InlineKeyboardMarkup, InlineQuery,
-                      InlineQueryResult, InlineQueryResultArticle, InputMessageContent, InputMessageContentText,
-                      Message, ParseMode, ReplyMarkup};
+use teloxide::RequestError;
+use teloxide::types::{CallbackQuery, ChatId, ChosenInlineResult, InlineKeyboardButton, InlineKeyboardMarkup,
+                      InlineQuery, InlineQueryResult, InlineQueryResultArticle, InputMessageContent,
+                      InputMessageContentText, Message, MessageEntityKind, ParseMode, ReplyMarkup};
 use teloxide::types::User as TeloxideUser;
 
 use crate::config::{AppConfig, FeatureToggles, ThrottledBot};
 use crate::domain::primitives::Coefficient;
 use crate::handlers::{reply_html, send_error_callback_answer, utils, CallbackButton, CallbackResult, HandlerDeps,
     HandlerImplResult, HandlerResult};
-use crate::{metrics, reply_html, reply_html_ephemeral, repo};
+use crate::{metrics, reply_html_ephemeral, repo};
 use crate::config::{BattlesFeatureToggles, MessageGroup};
 use crate::domain::objects::{BattleStats, GrowthResult, User, WinRateAware};
-use crate::domain::primitives::{Bet, CharCount, LanguageCode, LengthChange, LoanPayout, UserId, DisplayName};
+use crate::domain::primitives::{Bet, CharCount, LanguageCode, LengthChange, LoanPayout, UserId, DisplayName, Username};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, InlineMessageId, TelegramChatId};
 use crate::errors::moot::IgnoreMoot;
 use crate::errors::flat::flat;
@@ -35,52 +39,79 @@ use crate::repo::Repositories;
 // let's calculate time offsets from 22.06.2024
 const TIMESTAMP_MILLIS_SINCE_2024: i64 = 1719014400000;
 
-#[derive(BotCommands, Clone, Copy)]
+#[derive(BotCommands, Clone)]
 #[command(rename_rule = "lowercase")]
 pub enum BattleCommands {
     #[command(description = "pvp")]
-    Pvp(u32),
-    Battle(u32),
-    Attack(u32),
-    Fight(u32),
-}
-
-#[derive(BotCommands, Clone)]
-#[command(rename_rule = "lowercase")]
-pub enum BattleCommandsNoArgs {
-    Pvp,
-    Battle,
-    Attack,
-    Fight,
+    Pvp(BattleArgs),
+    Battle(BattleArgs),
+    Attack(BattleArgs),
+    Fight(BattleArgs),
 }
 
 impl BattleCommands {
-    fn bet(&self) -> u32 {
-        match *self {
-            Self::Battle(bet) => bet,
-            Self::Pvp(bet) => bet,
-            Self::Attack(bet) => bet,
-            Self::Fight(bet) => bet,
+    fn args(self) -> BattleArgs {
+        match self {
+            Self::Pvp(args) | Self::Battle(args) | Self::Attack(args) | Self::Fight(args) => args,
         }
     }
 }
 
-#[derive(derive_more::Display)]
-#[display("{initiator}:{bet}:{timestamp}")]
+/// What follows a battle command: a bet, an opponent, both in either order, or nothing.
+///
+/// Only whether there is text besides the bet is kept: who it names is read off the message's
+/// entities.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BattleArgs {
+    bet: Option<Bet>,
+    names_someone: bool,
+}
+
+impl FromStr for BattleArgs {
+    type Err = Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.trim();
+        let (bet, rest) = s.parse().ok()
+            .map(|bet| (Some(bet), ""))
+            .or_else(|| s.split_once(char::is_whitespace)
+                .and_then(|(first, rest)| first.parse().ok().map(|bet| (Some(bet), rest))))
+            .or_else(|| s.rsplit_once(char::is_whitespace)
+                .and_then(|(rest, last)| last.parse().ok().map(|bet| (Some(bet), rest))))
+            .unwrap_or((None, s));
+        Ok(Self {
+            bet: bet.map(Bet::new),
+            names_someone: !rest.trim().is_empty(),
+        })
+    }
+}
+
 pub(crate) struct BattleCallbackData {
     initiator: UserId,
     bet: Bet,
 
     // used to prevent repeated clicks on the same button
-    timestamp: NewLayoutValue<i64>
+    timestamp: NewLayoutValue<i64>,
+
+    /// The only user who may accept; anyone may when there is none.
+    opponent: Option<UserId>,
 }
 
 impl BattleCallbackData {
-    fn new(initiator: UserId, bet: Bet) -> Self {
+    fn new(initiator: UserId, bet: Bet, opponent: Option<UserId>) -> Self {
         Self {
             initiator, bet,
-            timestamp: new_short_timestamp()
+            timestamp: new_short_timestamp(),
+            opponent,
         }
+    }
+}
+
+impl Display for BattleCallbackData {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}:{}", self.initiator, self.bet, self.timestamp)?;
+        self.opponent
+            .map_or(Ok(()), |opponent| write!(f, ":{opponent}"))
     }
 }
 
@@ -99,7 +130,10 @@ impl TryFrom<String> for BattleCallbackData {
         let initiator = callbacks::parse_part(&mut parts, &err, "uid").map(UserId::new)?;
         let bet = callbacks::parse_part(&mut parts, &err, "bet").map(Bet::new)?;
         let timestamp = callbacks::parse_optional_part(&mut parts, &err)?;
-        Ok(Self { initiator, bet, timestamp })
+        let opponent = parts.next()
+            .map(|part| part.parse().map(UserId::new).map_err(|e| err.parsing_err(e)))
+            .transpose()?;
+        Ok(Self { initiator, bet, timestamp, opponent })
     }
 }
 
@@ -115,31 +149,168 @@ pub async fn pvp_cmd_handler(
     let lang_code = lang_resolver.execute().await;
     metrics::CMD_PVP_COUNTER.chat.inc();
 
-    let user = msg.from.as_ref().ok_or(anyhow!("no FROM field in the PVP command handler"))?.into();
-    let params = BattleParams {
-        repos,
-        features: config.features.pvp,
-        chat_id: msg.chat.id.into(),
-        lang_code: lang_code.clone(),
+    let from = msg.from.as_ref().ok_or(anyhow!("no FROM field in the PVP command handler"))?;
+    let args = cmd.args();
+    let answer = match prepare_challenge(&bot, &repos, &msg, from, &args, config.pvp_default_bet).await {
+        Ok((bet, opponent)) => {
+            let params = BattleParams {
+                repos,
+                features: config.features.pvp,
+                chat_id: msg.chat.id.into(),
+                lang_code: lang_code.clone(),
+            };
+            pvp_impl_start(params, from.into(), bet, opponent).await?
+        },
+        Err(ChallengeError::Refused(refusal)) => refusal.answer(&lang_code),
+        Err(ChallengeError::Failed(e)) => return Err(e.into()),
     };
-    let bet = Bet::new(cmd.bet());
-    let answer = pvp_impl_start(params, user, bet).await?;
 
-    reply_html_ephemeral!(bot, msg, answer.text(), self_destruction, MessageGroup::Application, lang_code,
+    let group = if answer.keyboard().is_some() { MessageGroup::Application } else { MessageGroup::Notice };
+    reply_html_ephemeral!(bot, msg, answer.text(), self_destruction, group, lang_code,
         reply_markup = answer.keyboard().map(ReplyMarkup::InlineKeyboard));
     Ok(())
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
-pub async fn pvp_cmd_handler_no_args(bot: ThrottledBot, msg: Message, deps: HandlerDeps) -> HandlerResult {
-    let HandlerDeps { lang_resolver, .. } = deps;
-    let lang_code = lang_resolver.execute().await;
-    metrics::CMD_PVP_COUNTER.chat.inc();
-    metrics::CMD_PVP_REJECTED.rejected(RejectionReason::MissingArgument);
+/// The bet and the opponent of the challenge the command asks for.
+async fn prepare_challenge(
+    bot: &ThrottledBot,
+    repos: &Repositories,
+    msg: &Message,
+    initiator: &TeloxideUser,
+    args: &BattleArgs,
+    default_bet: Bet,
+) -> Result<(Bet, Option<UserInfo>), ChallengeError> {
+    let opponent = match named_opponent(msg, args)? {
+        Some(named) => Some(find_opponent(bot, repos, msg.chat.id, initiator, named).await?),
+        None => None,
+    };
+    let bet = args.bet
+        .or(opponent.is_some().then_some(default_bet))
+        .ok_or(OpponentRefusal::NoBet)?;
+    Ok((bet, opponent))
+}
 
-    reply_html!(bot, msg, t!("commands.pvp.errors.no_args", locale = &lang_code));
-    Ok(())
+/// Why a command didn't become a challenge: a refusal the user is told about, or a failure.
+#[derive(derive_more::From)]
+enum ChallengeError {
+    Refused(OpponentRefusal),
+    Failed(anyhow::Error),
+}
+
+/// Whom a battle command names: a user picked from the list of members (a text mention), an
+/// `@username`, or the author of the message it replies to — in that order.
+enum NamedOpponent {
+    User(TeloxideUser),
+    Username(Username),
+}
+
+/// Why a command can't be turned into a challenge.
+enum OpponentRefusal {
+    /// Neither a bet nor an opponent.
+    NoBet,
+    /// Text where an opponent would be, which names nobody.
+    Unnamed,
+    /// A bot, a channel or an anonymous administrator.
+    Invalid,
+    SamePerson,
+    /// Nobody of the chat the bot knows has this username now.
+    Unknown(Username),
+}
+
+impl OpponentRefusal {
+    fn answer(self, lang_code: &LanguageCode) -> HandlerImplResult<BattleCallbackData> {
+        let (reason, key) = match &self {
+            Self::NoBet => (RejectionReason::MissingArgument, "commands.pvp.errors.no_args"),
+            Self::Unnamed => (RejectionReason::InvalidArgument, "commands.pvp.errors.no_args"),
+            Self::Invalid => (RejectionReason::InvalidArgument, "commands.pvp.errors.invalid_opponent"),
+            Self::SamePerson => (RejectionReason::SamePerson, "commands.pvp.errors.same_person"),
+            Self::Unknown(_) => (RejectionReason::NotFound, "commands.pvp.errors.unknown_opponent"),
+        };
+        let text = match self {
+            Self::Unknown(username) => t!(key, locale = lang_code, username = username),
+            _ => t!(key, locale = lang_code),
+        };
+        metrics::CMD_PVP_REJECTED.rejected(reason);
+        HandlerImplResult::OnlyText(text.into_owned())
+    }
+}
+
+/// The opponent the command names, if any. A reply to the opening message of a forum topic isn't a
+/// reply to anybody: Telegram sets it on every message of the topic.
+fn named_opponent(msg: &Message, args: &BattleArgs) -> Result<Option<NamedOpponent>, OpponentRefusal> {
+    if !args.names_someone {
+        let Some(reply) = msg.reply_to_message().filter(|reply| reply.forum_topic_created().is_none()) else {
+            return Ok(None)
+        };
+        return match (reply.sender_chat.as_ref(), reply.from.as_ref()) {
+            (None, Some(user)) => Ok(Some(NamedOpponent::User(user.clone()))),
+            _ => Err(OpponentRefusal::Invalid),
+        }
+    }
+    let entities = msg.parse_entities().unwrap_or_default();
+    let text_mention = entities.iter()
+        .find_map(|entity| match entity.kind() {
+            MessageEntityKind::TextMention { user } => Some(NamedOpponent::User(user.clone())),
+            _ => None,
+        });
+    let mention = || entities.iter()
+        .find(|entity| matches!(entity.kind(), MessageEntityKind::Mention))
+        .map(|entity| Username::new(entity.text().to_owned())
+            .map(NamedOpponent::Username)
+            .map_err(|_| OpponentRefusal::Invalid));
+    match text_mention {
+        Some(named) => Ok(Some(named)),
+        None => mention()
+            .unwrap_or(Err(OpponentRefusal::Unnamed))
+            .map(Some),
+    }
+}
+
+/// The user the command names, checked to be someone who can be challenged.
+///
+/// The bot knows a username only from the last time it saw its holder, so Telegram is asked who the
+/// member is now, and a username they have let go names nobody.
+async fn find_opponent(
+    bot: &ThrottledBot,
+    repos: &Repositories,
+    chat_id: ChatId,
+    initiator: &TeloxideUser,
+    named: NamedOpponent,
+) -> Result<UserInfo, ChallengeError> {
+    let user = match named {
+        NamedOpponent::User(user) => user,
+        NamedOpponent::Username(username) => {
+            let chat_id_kind = ChatIdKind::ID(chat_id.into());
+            let found = repos.users.find_chat_member_by_username(&chat_id_kind, &username).await?;
+            let Some(member) = found else {
+                return Err(OpponentRefusal::Unknown(username).into())
+            };
+            let member = match bot.get_chat_member(chat_id, member.uid.into()).await {
+                Ok(member) => member,
+                Err(RequestError::Api(e)) => {
+                    tracing::warn!(error = flat!(e), "Telegram doesn't know the member found by the username");
+                    return Err(OpponentRefusal::Unknown(username).into())
+                },
+                Err(e) => {
+                    let e = anyhow::Error::new(e).context("couldn't check the member found by the username");
+                    return Err(e.into())
+                },
+            };
+            let still_holds = member.user.username.as_deref()
+                .is_some_and(|current| current.eq_ignore_ascii_case(username.value()));
+            if !member.is_present() || !still_holds {
+                return Err(OpponentRefusal::Unknown(username).into())
+            }
+            member.user
+        },
+    };
+    if user.is_bot {
+        return Err(OpponentRefusal::Invalid.into())
+    }
+    if user.id == initiator.id {
+        return Err(OpponentRefusal::SamePerson.into())
+    }
+    Ok(UserInfo::from(&user))
 }
 
 pub fn inline_filter(query: InlineQuery, config: AppConfig) -> bool {
@@ -181,7 +352,7 @@ pub(super) fn build_inline_keyboard_article_result(
 
     let texts = OfferTexts::new(lang_code, name, bet);
     let content = InputMessageContent::Text(InputMessageContentText::new(texts.text).parse_mode(ParseMode::Html));
-    let btn_data = BattleCallbackData::new(uid, bet).to_data_string();
+    let btn_data = BattleCallbackData::new(uid, bet, None).to_data_string();
     InlineQueryResultArticle::new("pvp", texts.title, content)
         .reply_markup(InlineKeyboardMarkup::new([[
             InlineKeyboardButton::callback(texts.button, btn_data)
@@ -251,6 +422,10 @@ pub async fn pvp_callback_handler(
         metrics::CMD_PVP_REJECTED.rejected(RejectionReason::SamePerson);
         return send_error_callback_answer(bot, query, "commands.pvp.errors.same_person").await;
     }
+    if callback_data.opponent.is_some_and(|opponent| opponent != query.from.id) {
+        metrics::CMD_PVP_REJECTED.rejected(RejectionReason::AnotherUser);
+        return send_error_callback_answer(bot, query, "commands.pvp.errors.not_for_you").await;
+    }
     let _battle_guard = match battle_locker.try_lock(&callback_data).await {
         Some(lock) => lock,
         None => {
@@ -316,6 +491,13 @@ impl From<User> for UserInfo {
     }
 }
 
+impl UserInfo {
+    /// The name as a link to the user, which notifies them.
+    fn mention(&self) -> String {
+        format!(r#"<a href="tg://user?id={}">{}</a>"#, self.uid, self.name.escaped())
+    }
+}
+
 #[allow(clippy::from_over_into)]
 impl Into<UserId> for UserInfo {
     fn into(self) -> UserId {
@@ -323,24 +505,42 @@ impl Into<UserId> for UserInfo {
     }
 }
 
-pub(crate) async fn pvp_impl_start(
+/// The opponent's length is checked here too, when the press would check it, so that a challenge
+/// they couldn't accept isn't posted.
+async fn pvp_impl_start(
     p: BattleParams,
     initiator: UserInfo,
     bet: Bet,
+    opponent: Option<UserInfo>,
 ) -> anyhow::Result<HandlerImplResult<BattleCallbackData>> {
-    let enough = p.repos.dicks.check_dick(&p.chat_id.kind(), initiator.uid, bet).await?;
+    let chat_id_kind = p.chat_id.kind();
+    let enough = p.repos.dicks.check_dick(&chat_id_kind, initiator.uid, bet).await?;
     tracing::debug!(uid = %initiator.uid, chat_id = %p.chat_id, bet = %bet, enough, "starting a PvP");
 
-    let data = if enough {
-        let text = t!("commands.pvp.results.start", locale = &p.lang_code, name = initiator.name.escaped(), bet = bet).into_owned();
-        let btn_label = t!("commands.pvp.button", locale = &p.lang_code).into_owned();
-        let btn_data = BattleCallbackData::new(initiator.uid, bet);
-        HandlerImplResult::WithKeyboard { text, buttons: vec![CallbackButton::new(btn_label, btn_data)] }
-    } else {
+    if !enough {
         metrics::CMD_PVP_REJECTED.rejected(RejectionReason::NotEnoughInitiator);
-        HandlerImplResult::OnlyText(t!("commands.pvp.errors.not_enough.initiator", locale = &p.lang_code).into_owned())
+        let text = t!("commands.pvp.errors.not_enough.initiator", locale = &p.lang_code).into_owned();
+        return Ok(HandlerImplResult::OnlyText(text))
+    }
+    let opponent_short = match &opponent {
+        Some(opponent) if p.features.check_acceptor_length => !p.repos.dicks.check_dick(&chat_id_kind, opponent.uid, bet).await?,
+        _ => false,
     };
-    Ok(data)
+    if opponent_short {
+        metrics::CMD_PVP_REJECTED.rejected(RejectionReason::NotEnoughAcceptor);
+        let text = t!("commands.pvp.errors.not_enough.opponent", locale = &p.lang_code).into_owned();
+        return Ok(HandlerImplResult::OnlyText(text))
+    }
+
+    let name = initiator.name.escaped();
+    let text = match &opponent {
+        Some(opponent) => t!("commands.pvp.results.start_targeted", locale = &p.lang_code,
+            name = name, opponent = opponent.mention(), bet = bet),
+        None => t!("commands.pvp.results.start", locale = &p.lang_code, name = name, bet = bet),
+    }.into_owned();
+    let btn_label = t!("commands.pvp.button", locale = &p.lang_code).into_owned();
+    let btn_data = BattleCallbackData::new(initiator.uid, bet, opponent.map(|opponent| opponent.uid));
+    Ok(HandlerImplResult::WithKeyboard { text, buttons: vec![CallbackButton::new(btn_label, btn_data)] })
 }
 
 async fn pvp_impl_attack(
@@ -562,10 +762,72 @@ fn is_battle_command(word: &str) -> bool {
 
 #[cfg(test)]
 mod test {
-    use crate::domain::primitives::Bet;
-    use super::inline_bet;
+    use teloxide::utils::command::BotCommands;
+    use crate::domain::primitives::{Bet, UserId};
+    use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
+    use super::{inline_bet, BattleArgs, BattleCallbackData, BattleCommands};
 
     const DEFAULT: Bet = Bet::new(10);
+
+    #[test]
+    fn a_bet_and_an_opponent_come_in_either_order() {
+        let cases = [
+            ("", None, false),
+            ("100", Some(100), false),
+            (" 100 ", Some(100), false),
+            ("@kozalo_blog", None, true),
+            ("100 @kozalo_blog", Some(100), true),
+            ("@kozalo_blog 100", Some(100), true),
+            ("  Leonid Kozarin   100 ", Some(100), true),
+            ("100 Leonid Kozarin", Some(100), true),
+            ("abc", None, true),
+        ];
+        for (args, bet, names_someone) in cases {
+            let parsed: BattleArgs = args.parse().expect("the arguments are never refused");
+            assert_eq!(parsed.bet, bet.map(Bet::new), "{args:?}");
+            assert_eq!(parsed.names_someone, names_someone, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_battle_command_parses_without_arguments_too() {
+        let cmd = BattleCommands::parse("/pvp", "DickGrowerBot")
+            .expect("a bare /pvp must parse");
+        assert_eq!(cmd.args(), BattleArgs::default());
+
+        let cmd = BattleCommands::parse("/fight@DickGrowerBot @kozalo_blog 5", "DickGrowerBot")
+            .expect("an alias with both arguments must parse");
+        let args = cmd.args();
+        assert_eq!(args.bet, Some(Bet::new(5)));
+        assert!(args.names_someone);
+    }
+
+    #[test]
+    fn the_button_carries_the_opponent_when_there_is_one() {
+        let open = BattleCallbackData::new(UserId::new(1), Bet::new(5), None);
+        let parsed = BattleCallbackData::try_from(open.to_string())
+            .expect("couldn't parse an open challenge");
+        assert_eq!(parsed.opponent, None);
+
+        let targeted = BattleCallbackData::new(UserId::new(1), Bet::new(5), Some(UserId::new(2)));
+        let parsed = BattleCallbackData::try_from(targeted.to_string())
+            .expect("couldn't parse a targeted challenge");
+        assert_eq!(parsed.initiator, UserId::new(1));
+        assert_eq!(parsed.bet, Bet::new(5));
+        assert_eq!(parsed.opponent, Some(UserId::new(2)));
+
+        let widest_uid = UserId::new(u64::from(u32::MAX) << 20);
+        let widest = BattleCallbackData::new(widest_uid, Bet::new(u32::MAX), Some(widest_uid));
+        let data = widest.to_data_string();
+        assert!(data.len() <= 64, "Telegram takes up to 64 bytes of callback data, got {}: {data}", data.len());
+    }
+
+    #[test]
+    fn an_old_button_without_the_opponent_still_parses() {
+        let parsed = BattleCallbackData::try_from("1:5:12345".to_owned())
+            .expect("couldn't parse a button posted before targeted challenges");
+        assert_eq!(parsed.opponent, None);
+    }
 
     #[test]
     fn an_inline_bet_is_a_number_alone_or_after_pvp() {

@@ -131,6 +131,7 @@ commands:
     description: "Fight with your friend's dick!"
     results:
       start: "<b>%{name}</b> challenged the chat with a bet of <b>%{bet} cm</b>!"
+      start_targeted: "<b>%{name}</b> challenged %{opponent} with a bet of <b>%{bet} cm</b>!"
       finish: "The winner is <b>%{winner_name}</b>! His dick is now <b>%{winner_length} cm</b> long. The loser's one is <b>%{loser_length}</b>.\nThe bet was <b>%{bet} cm</b>."
       position:
         winner: "<b>%{name}</b>'s position in the top is <b>%{pos}</b>."
@@ -141,11 +142,15 @@ commands:
       withheld: "<b>%{payout} cm</b> were withheld from the winner to pay off the loan."
     button: "Attack!"
     errors:
-      no_args: "Call the command with a number of centimeters you're willing to bet."
+      no_args: "Call the command with a number of centimeters you're willing to bet. To challenge a particular player, mention them or reply to their message as well."
       not_enough:
         initiator: "Meh. The initiator's dick is not long enough for such a big bet!"
         acceptor: "Your gun is not long enough 😣"
+        opponent: "Meh. The opponent's dick is not long enough for such a big bet!"
       same_person: "You cannot fight with yourself!"
+      not_for_you: "This challenge is for someone else!"
+      unknown_opponent: "I don't know %{username} in this chat. Only someone who has played here can be challenged."
+      invalid_opponent: "Only a player can be challenged, not a bot or a channel."
       battle_already_in_progress: "The fight is in progress already! The message will be updated in a moment…"
   stats:
     description: "Statistics"

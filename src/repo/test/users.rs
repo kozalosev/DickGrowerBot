@@ -193,6 +193,31 @@ async fn get_random_active_member_with_poor_in_priority_penalizes_recent_winners
     assert!(recent_winner_wins > other_wins / 2, "past wins must not count when the window is empty");
 }
 
+#[tokio::test]
+async fn find_chat_member_by_username() {
+    let db = fresh_db().await;
+    let repo::Repositories { users, dicks, .. } = repos(&db);
+    let chat_id = ChatIdKind::ID(TelegramChatId::new(CHAT_ID));
+    let other_chat_id = ChatIdKind::ID(TelegramChatId::new(CHAT_ID - 1));
+
+    users.create_or_update(USER_ID, NAME, Some(&literal!(Username = "Kozalo_Blog")))
+        .await.expect("couldn't create the user");
+    let found = users.find_chat_member_by_username(&chat_id, &literal!(Username = "kozalo_blog"))
+        .await.expect("couldn't look the user up");
+    assert!(found.is_none(), "not a member without a dick in the chat");
+
+    dicks.create_or_grow(USER_ID, &chat_id.clone().into(), LengthChange::signed(0))
+        .await.expect("couldn't create a dick");
+    let found = users.find_chat_member_by_username(&chat_id, &literal!(Username = "kozalo_blog"))
+        .await.expect("couldn't look the user up")
+        .expect("the member must be found whatever the case");
+    assert_eq!(found.uid, USER_ID);
+
+    let elsewhere = users.find_chat_member_by_username(&other_chat_id, &literal!(Username = "kozalo_blog"))
+        .await.expect("couldn't look the user up in another chat");
+    assert!(elsewhere.is_none());
+}
+
 async fn draw_winners(
     users: &repo::Users,
     chat_id: &ChatIdKind,

@@ -494,6 +494,19 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
   assert_eq!(lang, None);
   ```
 
+- **An error wrapper derives its `From`** (`#[derive(derive_more::From)]`), never a hand-written
+  `impl From<X> for Wrapper` that only puts `X` in a variant. The derive is what lets `?` convert
+  each wrapped error, and it can't drift from the variants.
+
+  ```rust
+  // ✅
+  #[derive(derive_more::From)]
+  enum ChallengeError {
+      Refused(OpponentRefusal),
+      Failed(anyhow::Error),
+  }
+  ```
+
 - **Prefer combinators over `match` on `Result`/`Option`** when there are only two outcomes and
   you don't need `return`, extra conditions, or other special control flow. Use `map` /
   `map_err` / `and_then` / `unwrap_or_default` for the values and `inspect` / `inspect_err` for

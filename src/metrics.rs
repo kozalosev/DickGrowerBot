@@ -89,7 +89,8 @@ pub static CMD_DOD_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
 pub static CMD_PVP_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("pvp", &[
         RejectionReason::MissingArgument, RejectionReason::SamePerson, RejectionReason::NotEnoughInitiator,
-        RejectionReason::NotEnoughAcceptor, RejectionReason::AlreadyInProgress,
+        RejectionReason::NotEnoughAcceptor, RejectionReason::AlreadyInProgress, RejectionReason::InvalidArgument,
+        RejectionReason::NotFound, RejectionReason::AnotherUser,
     ]));
 pub static CMD_PROMO_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("promo", &[

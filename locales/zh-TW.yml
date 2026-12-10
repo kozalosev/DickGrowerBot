@@ -68,6 +68,7 @@ commands:
   pvp:
     results:
       start: "<b>%{name}</b> 向聊天發起了一個<b>%{bet} 公分</b>的挑戰！"
+      start_targeted: "<b>%{name}</b> 向 %{opponent} 發起了一個<b>%{bet} 公分</b>的挑戰！"
       finish: "勝利者是<b>%{winner_name}</b>！他的老二現在長度為<b>%{winner_length} 公分</b>。失敗者的老二長度為<b>%{loser_length}</b>。\n賭注是<b>%{bet} 公分</b>。"
       position:
         winner: "<b>%{name}</b> 在排行榜上的位置是<b>%{pos}</b>。"
@@ -78,11 +79,15 @@ commands:
       withheld: "<b>%{payout} 公分</b> 從勝利者那裡被扣留以償還貸款。"
     button: "PK！"
     errors:
-      no_args: "發起PK要下注。"
+      no_args: "發起PK要下注。想挑戰某位玩家，就再提及他，或回覆他的訊息。"
       not_enough:
         initiator: "呃。發起者的老二不夠長，無法下這麼大的賭注！"
         acceptor: "你的老二不夠長 😣"
+        opponent: "呃。對手的老二不夠長，無法下這麼大的賭注！"
       same_person: "你不能和自己PK！"
+      not_for_you: "這個挑戰不是給你的！"
+      unknown_opponent: "我在這個聊天裡不認識 %{username}。只能挑戰在這裡玩過的人。"
+      invalid_opponent: "只能挑戰玩家，不能挑戰機器人或頻道。"
       battle_already_in_progress: "已經在對戰了！結果稍後就會更新……"
   stats:
     length: "長度: <b>%{length}</b>\n在排行榜上的位置: <b>%{pos}</b>"
