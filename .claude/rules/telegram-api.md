@@ -82,9 +82,11 @@ The chat of an inline message is read out of its `inline_message_id` (`handlers/
 a format Telegram never documented. **A change to it has to be noticed the day it happens**, so
 anything that doesn't decode is refused, logged at `error!` with the raw id, and counted in
 `unexpected_telegram_ids_total{source="inline_message_id"}`; `DickGrowerBotUnexpectedTelegramId`
-in server-configs fires on the first one. That includes a peer id no channel can have (past
-10¹² − 2³¹): it means the bytes aren't laid out the way they are read, so nothing decoded from them
-is trusted, the message id included. `resolve_inline_message_id` is the one place that logs it; its
+in server-configs fires on the first one. That includes a peer id no chat can have. The two ranges
+it may fall in are TDLib's (`td/telegram/ChannelId.h`): channels and supergroups up to 10¹² − 2³¹,
+and the direct-messages chats of channels (monoforums, Bot API ids `-2002…` to `-3999…`) from
+10¹² + 2³¹ + 1 up to 3·10¹². A peer between or past them means the bytes aren't laid out the way
+they are read, so nothing decoded from them is trusted, the message id included. `resolve_inline_message_id` is the one place that logs it; its
 callers fall back without logging again.
 
 The throttle is the backstop. teloxide's `ChatId::to_bare` panics on an id outside every range
@@ -92,5 +94,10 @@ Telegram assigns, and the throttle's worker used to call it for each request it 
 killed the worker, the requests waiting in it panicked, and the bot went on sending unthrottled
 until a restart. The fork now throttles such a request like a private chat, logs
 `Malformed chat id …`, and reports it as `ThrottledChatKind::Malformed`, which the bot counts as
-`source="outgoing_chat_id"` under the same alert.
+`source="outgoing_chat_id"` under the same alert. The fork's `ChatId` knows the same two ranges,
+so a direct-messages chat is throttled as a supergroup.
+
+The topic of a direct-messages chat (`direct_messages_topic.topic_id`) is the user's id, so it
+takes 64 bits: the fork's `TopicId` is an `i64`, because with an `i32` a message from any user
+whose id is past 2³¹ fails to parse and is dropped as `Cannot parse an update`.
 

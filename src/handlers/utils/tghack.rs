@@ -1,4 +1,5 @@
 use std::fmt::Formatter;
+use std::ops::{Range, RangeInclusive};
 use anyhow::anyhow;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -48,7 +49,7 @@ pub enum InvalidIDFormat {
     DecodeError(base64::DecodeError),
     InvalidLength(String),
     IOError(std::io::Error),
-    /// A negative peer id too large for a channel or a supergroup.
+    /// A negative peer id that no channel, supergroup or direct-messages chat can have.
     PeerOutOfRange(i64),
 }
 
@@ -139,13 +140,15 @@ impl IDFormatKind {
 /// supergroup registered before those ran out.
 const SUPERGROUP_ID_SHIFT: i64 = -1_000_000_000_000;
 
-/// The largest peer id Telegram gives a channel or a supergroup (10¹² − 2³¹). Past it, the Bot
-/// API has no `chat_id` for the peer at all.
-const MAX_CHANNEL_PEER_ID: i64 = 997_852_516_352;
+/// The peer ids Telegram gives channels and supergroups, and the direct-messages chats of channels
+/// (monoforums), per TDLib's `td/telegram/ChannelId.h`. Between and past them, the Bot API has no
+/// `chat_id` for the peer at all.
+const CHANNEL_PEER_IDS: RangeInclusive<u64> = 1..=997_852_516_352;
+const DIRECT_MESSAGES_PEER_IDS: Range<u64> = 1_002_147_483_649..3_000_000_000_000;
 
 /// Turns the peer id decoded out of an `inline_message_id` into a Bot API `chat_id`.
 ///
-/// Only supergroups and channels come out negative. A legacy (basic) group's inline id doesn't
+/// Only supergroups, channels and the direct-messages chats of channels come out negative. A legacy (basic) group's inline id doesn't
 /// encode the chat at all — it decodes to an unrelated positive number, typically the inline
 /// sender's user id — and a positive value is indistinguishable from a basic group's own peer
 /// id anyway, so nothing positive can be trusted.
@@ -156,7 +159,8 @@ fn fix_chat_id(number: i64) -> Result<Option<i64>, InvalidIDFormat> {
     if !number.is_negative() {
         return Ok(None)
     }
-    if number < -MAX_CHANNEL_PEER_ID {
+    let peer = number.unsigned_abs();
+    if !CHANNEL_PEER_IDS.contains(&peer) && !DIRECT_MESSAGES_PEER_IDS.contains(&peer) {
         return Err(InvalidIDFormat::PeerOutOfRange(number))
     }
     Ok(Some(SUPERGROUP_ID_SHIFT + number))
@@ -190,6 +194,10 @@ mod tests {
         assert_eq!(fix_chat_id(-1234567).ok(), Some(Some(-1000001234567)));
         // the last peer id a channel can have
         assert_eq!(fix_chat_id(-997852516352).ok(), Some(Some(-1997852516352)));
+        // the direct-messages chats of channels, the first and the last peer id included
+        assert_eq!(fix_chat_id(-1072721738834).ok(), Some(Some(-2072721738834)));
+        assert_eq!(fix_chat_id(-1_002_147_483_649).ok(), Some(Some(-2_002_147_483_649)));
+        assert_eq!(fix_chat_id(-2_999_999_999_999).ok(), Some(Some(-3_999_999_999_999)));
         // a legacy group decodes to something positive, which is never a chat we can trust
         assert_eq!(fix_chat_id(68761694).ok(), Some(None));
         assert_eq!(fix_chat_id(0).ok(), Some(None));
@@ -197,7 +205,9 @@ mod tests {
 
     #[test]
     fn peers_out_of_channel_range_are_refused() {
-        for peer in [-997852516353, -5_000_000_000_000, i64::MIN] {
+        // between channels and direct-messages chats, and past the latter
+        let peers = [-997852516353, -1_002_147_483_648, -3_000_000_000_000, -5_000_000_000_000, i64::MIN];
+        for peer in peers {
             let fixed = fix_chat_id(peer);
             assert!(matches!(fixed, Err(InvalidIDFormat::PeerOutOfRange(p)) if p == peer), "{peer}: {fixed:?}");
         }
@@ -212,8 +222,9 @@ mod tests {
     /// The test fixture has to agree with the decoder it feeds.
     #[test]
     fn test_inline_message_id_round_trip() {
-        let chat_id = -1001100294568;
-        let resolved = try_resolve_chat_id(&inline_message_id_of(chat_id));
-        assert_eq!(resolved, Some(TelegramChatId::new(chat_id)));
+        for chat_id in [-1001100294568, -2072721738834] {
+            let resolved = try_resolve_chat_id(&inline_message_id_of(chat_id));
+            assert_eq!(resolved, Some(TelegramChatId::new(chat_id)));
+        }
     }
 }
