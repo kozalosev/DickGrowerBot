@@ -8,6 +8,9 @@
 //! A dialogue is not a cache: a miss doesn't cost work, it loses a conversation. So the store is
 //! asked for one that can't be disabled, and the only thing an operator's choice changes is whether
 //! the state survives a restart.
+//!
+//! Only a private chat can hold one. In a group, the updates that would advance a dialogue aren't
+//! handled in the order they came, so its state is refused rather than left to race.
 
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -82,6 +85,9 @@ where D: Default + PartialEq + Send + Serialize + DeserializeOwned + 'static
                 self.cache.remove(self.key(chat_id)).await;
                 return Ok(())
             }
+            if !chat_id.is_user() {
+                return Err(DialogueStorageError::NotPrivate)
+            }
             let bytes = serde_json::to_vec(&dialogue)?;
             self.cache.set_bytes(self.key(chat_id), bytes, self.ttl).await;
             Ok(())
@@ -98,11 +104,16 @@ where D: Default + PartialEq + Send + Serialize + DeserializeOwned + 'static
     }
 }
 
-/// The only way any of this fails: serde. Reaching the store never does — it swallows what goes
-/// wrong there and answers "nothing known", which for a dialogue reads as one that hasn't started.
+/// Reaching the store never fails — it swallows what goes wrong there and answers "nothing known",
+/// which for a dialogue reads as one that hasn't started.
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
-#[display("couldn't read or write the dialogue: {_0}")]
-pub struct DialogueStorageError(serde_json::Error);
+pub enum DialogueStorageError {
+    #[display("couldn't read or write the dialogue: {_0}")]
+    Serde(serde_json::Error),
+    #[display("a dialogue can only be held in a private chat")]
+    #[from(skip)]
+    NotPrivate,
+}
 
 #[cfg(test)]
 mod test {
@@ -229,6 +240,23 @@ mod test {
         let stored = Arc::clone(&storage).get_dialogue(ChatId(6)).await
             .expect("couldn't read the dialogue");
         assert_eq!(stored, Some(TestState::Requested("code".to_owned())));
+    }
+
+    #[tokio::test]
+    async fn a_group_holds_no_dialogue() {
+        let storage = storage().await;
+        let group = ChatId(-1001234567890);
+
+        let started = Arc::clone(&storage).update_dialogue(group, TestState::Requested("code".into()))
+            .await;
+        let forgotten = Arc::clone(&storage).update_dialogue(group, TestState::Start)
+            .await;
+        let stored = Arc::clone(&storage).get_dialogue(group)
+            .await.expect("couldn't read the dialogue");
+
+        assert!(matches!(started, Err(DialogueStorageError::NotPrivate)), "{started:?}");
+        assert!(forgotten.is_ok(), "{forgotten:?}");
+        assert_eq!(stored, None);
     }
 
     async fn storage() -> Arc<CachedDialogueStorage<TestState>> {

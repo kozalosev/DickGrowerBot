@@ -127,6 +127,7 @@ since "below" means nothing across files.
 | Self-destruction of messages and its worker | `self-destruction.md` |
 | The regular shrink and its broadcast queue | `regular-shrink.md` |
 | The one `Throttle` | `throttle.md` |
+| Which updates the dispatcher handles in order | `dispatcher.md` |
 | Tracing, logs, errors, panics | `observability.md` |
 | Telegram API observer, moot refusals, unexpected ids | `telegram-api.md` |
 | The store of short-lived values (cache, locks), dialogue state | `cache.md` |

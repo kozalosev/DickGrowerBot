@@ -204,6 +204,10 @@ pub static TELEGRAM_REQUEST_ERRORS: LazyLock<TelegramRequestErrorCounters> = Laz
 pub static TELEGRAM_REQUEST_DURATION: LazyLock<TelegramRequestDuration> = LazyLock::new(||
     TelegramRequestDuration::new("telegram_request_duration_seconds",
         "how long a request to the Telegram Bot API took, by method and outcome — the failed ones are measured too, so that a timeout (the slowest case there is) is not missing from the histogram"));
+pub static DISPATCHER_BACKLOGS: LazyLock<Counter> = LazyLock::new(||
+    Counter::new("dispatcher_backlogs_total", "how many times a queue of updates (a chat's messages, a user's button presses in groups, the bot's membership in a chat) grew to a minute of answers at THROTTLE_MESSAGES_PER_MIN_SUPERGROUP. Its rate shows how often it happens, including backlogs that cleared between two scrapes of dispatcher_backlogged_queues"));
+pub static DISPATCHER_BACKLOGGED_QUEUES: LazyLock<Gauge> = LazyLock::new(||
+    Gauge::new("dispatcher_backlogged_queues", "number of queues of updates that grew to a minute of answers and haven't emptied since. Each one is a chat whose updates wait behind its replies held by the throttle; the log line 'a queue of updates is backlogged' names it"));
 pub static TELEGRAM_THROTTLE_QUEUE_FULL: LazyLock<Counter> = LazyLock::new(||
     Counter::new("telegram_throttle_queue_full_total", "how many times requests that their chats' limits allowed were still waiting because THROTTLE_MESSAGES_PER_SEC_OVERALL was used up, which means the bot asks for more than the overall limit allows. Teloxide reports this at most once every 4 seconds, so this counts moments, not requests"));
 pub static TELEGRAM_THROTTLE_WAIT: LazyLock<TelegramThrottleWait> = LazyLock::new(||
@@ -575,6 +579,14 @@ impl Gauge {
     /// happens instead.
     pub fn set(&self, value: i64) {
         self.0.set(value)
+    }
+
+    pub fn inc(&self) {
+        self.0.inc()
+    }
+
+    pub fn dec(&self) {
+        self.0.dec()
     }
 }
 

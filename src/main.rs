@@ -22,6 +22,7 @@ mod topics;
 mod cleanup;
 mod cache;
 mod dialogue;
+mod distribution;
 mod rate_limit;
 mod telegram_backoff;
 
@@ -32,6 +33,7 @@ mod fake_telegram;
 
 use std::net::SocketAddr;
 use anyhow::Context;
+use domain_types::traits::SaturatingInto;
 use futures::future::join_all;
 use teloxide::dispatching::DpHandlerDescription;
 use teloxide::prelude::*;
@@ -171,7 +173,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let handler = errors::handler::trace_updates(handler);
 
     let raw_bot = config::BotConfig::build_bot(telegram_backoff.clone())?;
-    let bot = config::ThrottleConfig::from_env().wrap(raw_bot.clone());
+    let throttle_config = config::ThrottleConfig::from_env();
+    let bot = throttle_config.wrap(raw_bot.clone());
+    // A minute of answers in a supergroup.
+    let backlog_threshold: usize = throttle_config.messages_per_min_channel_or_supergroup.saturating_into();
     bot.delete_webhook().await?;
 
     let me = bot.get_me().await?;
@@ -252,6 +257,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         support_dialogues
     ];
 
+    let mut dispatcher = Dispatcher::builder(bot, handler)
+        .distribution_function(distribution::queue_of)
+        .on_worker_backlog(backlog_threshold, distribution::report_backlog)
+        .default_handler(ignore_unknown_updates)
+        .error_handler(ContextLoggingErrorHandler::new("An error in a handler"))
+        .dependencies(deps)
+        .build();
+    shutdown::spawn_stop_on_signal(dispatcher.shutdown_token());
+
     let join_result = match webhook_url {
         Some(url) => {
             tracing::info!(url = %url, "setting a webhook");
@@ -260,12 +274,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let stop_token = listener.stop_token();
 
             let error_handler = LoggingErrorHandler::with_custom_text("An error from the update listener");
-            let mut dispatcher = Dispatcher::builder(bot, handler)
-                .default_handler(ignore_unknown_updates)
-                .error_handler(ContextLoggingErrorHandler::new("An error in a handler"))
-                .dependencies(deps)
-                .build();
-            shutdown::spawn_stop_on_signal(dispatcher.shutdown_token());
             let bot_fut = dispatcher.dispatch_with_listener(listener, error_handler);
 
             let srv = tokio::spawn(metrics::TASK_WEBHOOK_SERVER.instrument(async move {
@@ -287,12 +295,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => {
             tracing::info!("the polling dispatcher is activating");
 
-            let mut dispatcher = Dispatcher::builder(bot, handler)
-                .default_handler(ignore_unknown_updates)
-                .error_handler(ContextLoggingErrorHandler::new("An error in a handler"))
-                .dependencies(deps)
-                .build();
-            shutdown::spawn_stop_on_signal(dispatcher.shutdown_token());
             let bot_fut = tokio::spawn(metrics::TASK_POLLING_DISPATCHER.instrument(async move {
                 let listener = polling_default(raw_bot).await;
                 let listener_error_handler = ContextLoggingErrorHandler::new("An error from the update listener");

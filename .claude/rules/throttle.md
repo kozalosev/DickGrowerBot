@@ -46,6 +46,10 @@ minute, and every other chat's requests go past them. Upstream's worker kept the
 of `THROTTLE_MESSAGES_PER_SEC_OVERALL` slots, where a held-back request kept its slot and one group
 could block the bot. That is why the supergroup limit used to be 60.
 
+That holds for the throttle, not for the handler waiting in it. A handler that sends past its
+chat's limit waits for its slot, and so does every update queued behind it in the dispatcher.
+Which updates share a queue is in `dispatcher.md`.
+
 **A 429 pauses only the chat that got it.** The adaptor holds that chat's requests for the
 `retry_after` and then retries the refused one, so the answer is late rather than lost. Only when
 three chats are refused at the same time (`Settings::global_freeze_chats`, teloxide's default) does

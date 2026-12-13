@@ -170,3 +170,8 @@ That is not a staleness: it is how long the conversation stays open, and every a
 again. `remove_dialogue` refuses when there was nothing to remove, which is what `InMemStorage` does
 and what `Dialogue::exit` expects.
 
+**Only a private chat holds a dialogue.** Storing any state but the starting one for a group fails
+with `DialogueStorageError::NotPrivate`: in a group the dispatcher queues button presses by user,
+apart from the chat's messages, so a dialogue there would race (see `dispatcher.md`). Forgetting a
+state always works, since `enter_dialogue` writes the default on every message of every chat.
+

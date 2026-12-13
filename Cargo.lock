@@ -3804,7 +3804,7 @@ checksum = "20f34339676cdcab560c9a82300c4c2581f68b9369aedf0fae86f2ff9565ff3e"
 [[package]]
 name = "teloxide"
 version = "0.17.0"
-source = "git+https://github.com/kozalosev/teloxide.git?branch=forked-master#d5574b3b30a29ce75234076fbbd09a264ba4ec81"
+source = "git+https://github.com/kozalosev/teloxide.git?branch=forked-master#1f24a49cb916a730cfa74234cb8ff58f95cfcd24"
 dependencies = [
  "axum",
  "bytes",
@@ -3832,7 +3832,7 @@ dependencies = [
 [[package]]
 name = "teloxide-core"
 version = "0.13.0"
-source = "git+https://github.com/kozalosev/teloxide.git?branch=forked-master#d5574b3b30a29ce75234076fbbd09a264ba4ec81"
+source = "git+https://github.com/kozalosev/teloxide.git?branch=forked-master#1f24a49cb916a730cfa74234cb8ff58f95cfcd24"
 dependencies = [
  "bitflags 2.13.1",
  "bytes",
@@ -3864,7 +3864,7 @@ dependencies = [
 [[package]]
 name = "teloxide-macros"
 version = "0.10.0"
-source = "git+https://github.com/kozalosev/teloxide.git?branch=forked-master#d5574b3b30a29ce75234076fbbd09a264ba4ec81"
+source = "git+https://github.com/kozalosev/teloxide.git?branch=forked-master#1f24a49cb916a730cfa74234cb8ff58f95cfcd24"
 dependencies = [
  "heck",
  "proc-macro2",
