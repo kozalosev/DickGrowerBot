@@ -334,8 +334,7 @@ pub async fn inline_callback_handler(
             edit.await.ignore_moot()?;
 
             // Legacy groups send no chosen result. For them this is the first place the bot sees
-            // the id. If the message is already scheduled, the insert does nothing, so paging does
-            // not move the time it will go at.
+            // the id. If the message is already scheduled, the insert does nothing.
             self_destruction.schedule_inline(InlineMessageId::new(inline_msg_id.clone()),
                 Some(chat_id.kind()), inline_result.group, char_count, &lang_code).await;
         } else {

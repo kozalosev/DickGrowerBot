@@ -9,7 +9,7 @@ use teloxide::payloads::{EditMessageTextInlineSetters, EditMessageTextSetters};
 use teloxide::requests::Requester;
 use teloxide::types::{ChatId, MessageId};
 use teloxide::types::ParseMode::Html;
-use crate::config::{SelfDestructionConfig, ThrottledBot};
+use crate::config::{InlineRemoval, SelfDestructionConfig, ThrottledBot};
 use crate::config::MessageGroup;
 use domain_types::traits::ApproxInto;
 use crate::cache::Cache;
@@ -211,13 +211,13 @@ impl Cleaner<'_> {
         match &deletion.target {
             DeletionTarget::InlineMessage(inline_message_id) => {
                 let resolved = resolve_inline(inline_message_id);
-                let deletable = match resolved {
-                    Some((chat, _)) => rights::may_delete_inline(self.cache, chat).await,
-                    None => false,
+                let removal = match resolved {
+                    Some((chat, _)) => rights::inline_removal(self.cache, chat).await,
+                    None => InlineRemoval::Shrink,
                 };
                 let maybe_chat = resolved.map(|(chat, _)| chat);
 
-                let Some((chat, message)) = resolved.filter(|_| deletable && !too_old) else {
+                let Some((chat, message)) = resolved.filter(|_| removal.via_deletion() && !too_old) else {
                     let otherwise = if too_old {
                         tracing::debug!(kind = %deletion.kind, created_at = %deletion.created_at,
                             "the inline message got too old to be deleted while it waited");

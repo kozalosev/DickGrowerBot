@@ -11,7 +11,7 @@ use autometrics::autometrics;
 use teloxide::types::{ChatId, ChatMember, ChatMemberKind, ChatMemberUpdated};
 use std::time::Duration;
 use crate::cache::{Cache, CacheKey};
-use crate::config::AppConfig;
+use crate::config::{AppConfig, InlineRemoval};
 use crate::domain::primitives::chat::{ChatIdKind, TelegramChatId};
 use crate::errors::flat::flat;
 use crate::metrics;
@@ -49,10 +49,13 @@ pub async fn remember_deletion_right(cache: &Cache, chat_id: ChatId, may_delete:
     cache.set_flag(BotAdminKey::new(chat_id), may_delete, ttl).await
 }
 
-/// Whether an inline message posted into this chat is worth trying to delete. Nothing known counts
-/// as yes: a refusal costs one request and is remembered.
-pub async fn may_delete_inline(cache: &Cache, chat_id: ChatId) -> bool {
-    cached_deletion_right(cache, chat_id).await != Some(false)
+/// How an inline message posted into this chat goes. Nothing known counts as a deletion worth
+/// trying: a refusal costs one request and is remembered.
+pub async fn inline_removal(cache: &Cache, chat_id: ChatId) -> InlineRemoval {
+    match cached_deletion_right(cache, chat_id).await {
+        Some(false) => InlineRemoval::Shrink,
+        _ => InlineRemoval::Delete,
+    }
 }
 
 /// Records the bot's rights on every change of its own status.

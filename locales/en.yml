@@ -281,3 +281,4 @@ errors:
 self_destruction:
   warning: "🧹 <i>To keep the chat clean, this message will be deleted in <b>%{seconds}</b> seconds…</i>"
   placeholder: "🧹 <i>This message was cleaned up to keep the chat tidy.</i>"
+  too_late: "🧹 This message is about to be deleted. Call the command again to keep paging."

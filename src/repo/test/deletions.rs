@@ -2,7 +2,7 @@ use std::time::Duration;
 use domain_types::traits::SaturatingInto;
 use chrono::Utc;
 use sqlx::{Pool, Postgres};
-use crate::config::MessageGroup;
+use crate::config::{MessageGroup, MAX_DELAY};
 use crate::domain::primitives::{LanguageCode, Limit};
 use crate::domain::primitives::chat::{InlineMessageId, TelegramChatId, TelegramMessageId};
 use crate::repo::{DeletionState, DeletionTarget, MessageKind, NewDeletion, ScheduledDeletions, Unanswered};
@@ -364,4 +364,98 @@ async fn a_cancelled_message_is_kept() {
 
     let pending = repo.count_pending().await.expect("couldn't count the pending deletions");
     assert_eq!(pending, 0);
+}
+
+/// A page turned is somebody reading: the deletion moves away.
+#[tokio::test]
+async fn an_extended_message_goes_later() {
+    let db = fresh_db().await;
+    let repo = ScheduledDeletions::new(db);
+    let inline = DeletionTarget::InlineMessage(InlineMessageId::new("AgAAAOEcAABzXwsRJ0Cs2A".to_owned()));
+    repo.schedule(&[due(chat_message(1), MessageKind::Reply), due(inline.clone(), MessageKind::Inline)])
+        .await.expect("couldn't schedule the deletions");
+
+    let later = Utc::now() + Duration::from_mins(10);
+    for target in [chat_message(1), inline] {
+        let state = repo.extend(&target, later, MAX_DELAY)
+            .await.expect("couldn't extend the deletion");
+        assert_eq!(state, Some(DeletionState::Created));
+    }
+
+    let claimed = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
+    assert!(claimed.is_empty(), "nothing is due before the new moment: {claimed:?}");
+}
+
+/// A warned message is on its way out, and says so.
+#[tokio::test]
+async fn a_warned_message_is_not_extended() {
+    let db = fresh_db().await;
+    let repo = ScheduledDeletions::new(db);
+    repo.schedule(&[due(chat_message(1), MessageKind::Reply)])
+        .await.expect("couldn't schedule the deletion");
+    let claimed = repo.claim_due(Limit::new(10), far_future())
+        .await.expect("couldn't claim the deletion");
+    repo.mark_warned(claimed[0].id, Utc::now() - Duration::from_secs(1))
+        .await.expect("couldn't mark the deletion as warned");
+
+    let state = repo.extend(&chat_message(1), Utc::now() + Duration::from_mins(10), MAX_DELAY)
+        .await.expect("couldn't extend the deletion");
+    assert_eq!(state, Some(DeletionState::Warned));
+
+    let claimed = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
+    assert_eq!(claimed.len(), 1, "the grace period still ends when it did");
+}
+
+/// `extend` never moves a deletion earlier: a lease or a longer delay already stored is kept.
+#[tokio::test]
+async fn an_extension_never_brings_the_deletion_forward() {
+    let db = fresh_db().await;
+    let repo = ScheduledDeletions::new(db);
+    repo.schedule(&[due(chat_message(1), MessageKind::Reply)])
+        .await.expect("couldn't schedule the deletion");
+    repo.claim_due(Limit::new(10), far_future())
+        .await.expect("couldn't claim the deletion");
+
+    repo.extend(&chat_message(1), Utc::now() - Duration::from_secs(1), MAX_DELAY)
+        .await.expect("couldn't extend the deletion");
+
+    let claimed = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
+    assert!(claimed.is_empty(), "the lease still holds: {claimed:?}");
+}
+
+/// However long the paging goes on, the message goes while Telegram still lets the bot delete it.
+#[tokio::test]
+async fn an_extension_stops_at_47_hours() {
+    let db = fresh_db().await;
+    let repo = ScheduledDeletions::new(db.clone());
+    repo.schedule(&[due(chat_message(1), MessageKind::Reply)])
+        .await.expect("couldn't schedule the deletion");
+    sqlx::query!("UPDATE Scheduled_Message_Deletions SET created_at = current_timestamp - interval '47 hours'")
+        .execute(&db).await.expect("couldn't age the deletion");
+
+    repo.extend(&chat_message(1), Utc::now() + Duration::from_hours(1), MAX_DELAY)
+        .await.expect("couldn't extend the deletion");
+
+    let claimed = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
+    assert_eq!(claimed.len(), 1, "the cap is already behind");
+}
+
+#[tokio::test]
+async fn a_finished_message_is_not_extended() {
+    let db = fresh_db().await;
+    let repo = ScheduledDeletions::new(db.clone());
+    repo.schedule(&[due(chat_message(1), MessageKind::Reply)])
+        .await.expect("couldn't schedule the deletion");
+    let claimed = repo.claim_due(Limit::new(10), far_future())
+        .await.expect("couldn't claim the deletion");
+    repo.finish(claimed[0].id, DeletionState::Removed)
+        .await.expect("couldn't finish the deletion");
+
+    let state = repo.extend(&chat_message(1), Utc::now() + Duration::from_mins(10), MAX_DELAY)
+        .await.expect("couldn't extend the deletion");
+    assert_eq!(state, None);
+    let state = repo.extend(&chat_message(2), Utc::now() + Duration::from_mins(10), MAX_DELAY)
+        .await.expect("couldn't extend the deletion");
+    assert_eq!(state, None, "a message never scheduled has nothing to extend");
+    assert_eq!(finished_states(&db).await, vec![("removed".to_owned(), 1)]);
 }

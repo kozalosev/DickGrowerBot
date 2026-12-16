@@ -268,3 +268,4 @@ errors:
 self_destruction:
   warning: "🧹 <i>為保持群聊整潔，此訊息將在 <b>%{seconds}</b> 秒後刪除……</i>"
   placeholder: "🧹 <i>為保持群聊整潔，此訊息已清理。</i>"
+  too_late: "🧹 此訊息即將被刪除。請重新呼叫指令以繼續翻頁。"

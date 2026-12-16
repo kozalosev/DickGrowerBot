@@ -99,7 +99,7 @@ message's own id, which is shared by every member, so `deleteMessage` works on i
 message. A legacy group's id encodes neither.
 
 The bot also has to hold the right, and the rights cache answers that. Nothing known counts as yes
-(`rights::may_delete_inline`), the same guess `ENABLED` makes for commands. `schedule_inline` picks
+(`rights::inline_removal`), the same guess `ENABLED` makes for commands. `schedule_inline` picks
 the delay by it (`SelfDestructionConfig::inline_delay`). The worker asks again when the row is due,
 so nothing about the right is stored in the row.
 
@@ -140,8 +140,8 @@ is `fire_after`, not `fire_at`: the worker polls, so it acts somewhat after the 
 Two things are load-bearing in the schema:
 
 * the **unique indexes** on `(chat_id, message_id)` and on `inline_message_id` make scheduling
-  idempotent (`ON CONFLICT DO NOTHING`), which is why paging through a leaderboard can't push its
-  deletion off for ever, and give `cancel` an exact key;
+  idempotent (`ON CONFLICT DO NOTHING`), so scheduling a message twice never moves it, and give
+  `cancel` and `extend` an exact key;
 * the **`state`** enum carries the grace period in the same row: the message is edited into the
   warning and rescheduled, rather than held in memory.
 
@@ -343,8 +343,27 @@ Two limits are Telegram's:
   chat for good, which is worth being conservative about. The bot gets an `inline_message_id` from a
   `ChosenInlineResult`, so that is where the scheduling sits. Legacy groups send no chosen result,
   so `inline_callback_handler` schedules too. The second call only fills the gap: the unique index
-  on `inline_message_id` makes the insert do nothing for a message that already waits, so paging
-  through a leaderboard does not delay its placeholder.
+  on `inline_message_id` makes the insert do nothing for a message that already waits.
+
+**Turning a page puts the deletion off**, since somebody is reading the message. The page handlers
+of `/top` and `/shrinks`, inline or not, call `SelfDestructionService::extend_page` before the edit.
+It moves the row (`ScheduledDeletions::extend`) to the delay a fresh answer with the new page would
+get. The command behind the answer, found through `reply_to_message`, follows a grace period later,
+as when it was scheduled. Three bounds:
+
+* the moment never comes earlier than the one stored, so a lease or a longer delay holds;
+* it never passes `created_at + MAX_DELAY`, so endless paging still ends while Telegram lets the bot
+  delete the message;
+* only a `created` row moves.
+
+**A warned message is going, and its page isn't turned.** The warning is an edit without a keyboard,
+so a warned message has no buttons. But a press made just before the warning can reach the bot
+after it, and turning the page would put it back over the warning, so the message would go with
+nothing said. The press gets the `self_destruction.too_late` alert instead (`PageTurn::TooLate`).
+
+One race is left open: a press handled between the worker's warning and its `mark_warned` still
+sees `created`, and puts the page back over the warning. That takes the two to overlap within one
+request, so it gets no guard.
 
 An application answered before it expires is *cancelled* (`loan.rs`, `pvp.rs`): the message has
 stopped being an offer, and its outcome is kept like any other event.

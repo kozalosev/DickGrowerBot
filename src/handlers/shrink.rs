@@ -5,11 +5,11 @@ use chrono::NaiveDate;
 use derive_more::Display;
 use rust_i18n::t;
 use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup};
-use crate::config::{AppConfig, ThrottledBot};
-use crate::domain::primitives::{LanguageCode, Limit, Offset, Page};
+use crate::config::{AppConfig, MessageGroup, ThrottledBot};
+use crate::domain::primitives::{CharCount, LanguageCode, Limit, Offset, Page};
 use crate::domain::primitives::chat::{ChatIdKind, InternalChatId};
-use crate::handlers::{answer_callback_feature_disabled, FromRefs, HandlerDeps, HandlerResult};
-use crate::handlers::utils::{callbacks, days_word_ru};
+use crate::handlers::{answer_callback_feature_disabled, send_error_callback_answer, FromRefs, HandlerDeps, HandlerResult};
+use crate::handlers::utils::{callbacks, days_word_ru, PageTurn};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::handlers::mentions::MentionsCallbackData;
 use crate::repo::{AdjacentDates, RecentShrink, Repositories};
@@ -234,7 +234,7 @@ pub async fn shrink_callback_handler(
     q: CallbackQuery,
     deps: HandlerDeps,
 ) -> HandlerResult {
-    let HandlerDeps { repos, config, lang_resolver, .. } = deps;
+    let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
     let lang_code = lang_resolver.execute().await;
     let edit_msg_req_params = callbacks::get_params_for_message_edit(&q)?;
     if !config.regular_shrink.enabled() {
@@ -252,6 +252,11 @@ pub async fn shrink_callback_handler(
     let keyboard = build_shrink_keyboard(data.view, data.date, data.page, page.has_more_pages, adjacent, &lang_code)
         .unwrap_or_default(); // an explicit empty markup clears any now-dead buttons already on the message
 
+    let char_count = CharCount::of(&page.lines);
+    let turn = self_destruction.extend_page(&q, &chat_id, MessageGroup::Report, char_count).await;
+    if turn == PageTurn::TooLate {
+        return send_error_callback_answer(bot, q, "self_destruction.too_late").await
+    }
     callbacks::answer_and_edit_page(&bot, &q, &edit_msg_req_params, page.lines, keyboard).await?;
     Ok(())
 }

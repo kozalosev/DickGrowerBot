@@ -72,6 +72,21 @@ impl std::fmt::Display for InlineGroups {
     }
 }
 
+/// What becomes of an inline message when its time comes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InlineRemoval {
+    /// The bot may delete it, and nothing is left behind.
+    Delete,
+    /// The bot can only rewrite it into the placeholder.
+    Shrink,
+}
+
+impl InlineRemoval {
+    pub fn via_deletion(self) -> bool {
+        matches!(self, Self::Delete)
+    }
+}
+
 /// The delays `/cleanup` offers a chat to choose from, in minutes, sorted and without repetitions.
 ///
 /// Only real delays are held here: "keep for ever" and "as the bot does" are added by the picker
@@ -204,19 +219,18 @@ impl SelfDestructionConfig {
         }
     }
 
-    /// How long an inline message lives, given whether the bot may delete it. A deleted message
-    /// leaves nothing behind, so it follows the chat's delays like any other; one that can only be
-    /// shrunk follows [`Self::inline_delay_for_chat`].
+    /// How long an inline message lives, given how it goes. A deleted message leaves nothing
+    /// behind, so it follows the chat's delays like any other; one that can only be shrunk follows
+    /// [`Self::inline_delay_for_chat`].
     pub fn inline_delay(
         &self,
         group: MessageGroup,
         settings: &ChatCleanupSettings,
-        deletable: bool,
+        removal: InlineRemoval,
     ) -> Option<Duration> {
-        if deletable {
-            self.delay_for_chat(group, settings)
-        } else {
-            self.inline_delay_for_chat(group, settings)
+        match removal {
+            InlineRemoval::Delete => self.delay_for_chat(group, settings),
+            InlineRemoval::Shrink => self.inline_delay_for_chat(group, settings),
         }
     }
 
@@ -448,12 +462,16 @@ mod tests {
             ..Default::default()
         });
         let untouched = ChatCleanupSettings::default();
-        assert_eq!(config.inline_delay(MessageGroup::Report, &untouched, true), Some(Duration::from_mins(2)));
-        assert_eq!(config.inline_delay(MessageGroup::Report, &untouched, false), None);
+        let deleted = config.inline_delay(MessageGroup::Report, &untouched, InlineRemoval::Delete);
+        assert_eq!(deleted, Some(Duration::from_mins(2)));
+        let shrunk = config.inline_delay(MessageGroup::Report, &untouched, InlineRemoval::Shrink);
+        assert_eq!(shrunk, None);
 
         let kept = ChatCleanupSettings::new(Default::default(), Some(false));
-        assert_eq!(config.inline_delay(MessageGroup::Report, &kept, true), Some(Duration::from_mins(2)));
-        assert_eq!(config.inline_delay(MessageGroup::Report, &kept, false), None);
+        let deleted = config.inline_delay(MessageGroup::Report, &kept, InlineRemoval::Delete);
+        assert_eq!(deleted, Some(Duration::from_mins(2)));
+        let shrunk = config.inline_delay(MessageGroup::Report, &kept, InlineRemoval::Shrink);
+        assert_eq!(shrunk, None);
     }
 
     #[test]

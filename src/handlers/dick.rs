@@ -12,11 +12,12 @@ use crate::metrics::RejectionReason;
 use crate::config::{AppConfig, MessageGroup, ThrottledBot};
 use crate::{metrics, reply_html_ephemeral, repo};
 use crate::domain::objects::GrowthResult;
-use crate::domain::primitives::chat::ChatIdPartiality;
-use crate::domain::primitives::{LanguageCode, DisplayName, Offset, Page, UserId, DaysCount, InvalidPage};
+use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality};
+use crate::domain::primitives::{CharCount, LanguageCode, DisplayName, Offset, Page, UserId, DaysCount, InvalidPage};
 use crate::errors::details::Details;
-use crate::handlers::{answer_callback_feature_disabled, banned_until_of, HandlerDeps, HandlerResult, TaggedReply, reply_html, utils};
-use crate::handlers::utils::{callbacks, days_word_ru, Incrementor};
+use crate::handlers::{answer_callback_feature_disabled, banned_until_of, send_error_callback_answer, HandlerDeps, HandlerResult,
+                      TaggedReply, reply_html, utils};
+use crate::handlers::utils::{callbacks, days_word_ru, Incrementor, PageTurn};
 
 const CALLBACK_PREFIX_TOP_PAGE: &str = "top:page:";
 
@@ -214,7 +215,7 @@ pub async fn page_callback_handler(
     q: CallbackQuery,
     deps: HandlerDeps,
 ) -> HandlerResult {
-    let HandlerDeps { repos, config, lang_resolver, .. } = deps;
+    let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
     let lang_code = lang_resolver.execute().await;
     let edit_msg_req_params = callbacks::get_params_for_message_edit(&q)?;
     if !config.features.top_unlimited {
@@ -229,12 +230,17 @@ pub async fn page_callback_handler(
         .and_then(|r| r.parse::<u16>()
             .map(Page::new)
             .map_err(|_| InvalidPage::message("not a page number")))?;
-    let chat_id_kind = edit_msg_req_params.clone().into();
-    let chat_id_partiality = ChatIdPartiality::Specific(chat_id_kind);
+    let chat_id_kind: ChatIdKind = edit_msg_req_params.clone().into();
+    let chat_id_partiality = ChatIdPartiality::Specific(chat_id_kind.clone());
     let from_refs = FromRefs(&q.from, &chat_id_partiality);
     let top = top_impl(&repos, &config, from_refs, &lang_code, page).await?;
 
     let keyboard = build_pagination_keyboard(page, top.has_more_pages);
+    let char_count = CharCount::of(&top.lines);
+    let turn = self_destruction.extend_page(&q, &chat_id_kind, MessageGroup::Report, char_count).await;
+    if turn == PageTurn::TooLate {
+        return send_error_callback_answer(bot, q, "self_destruction.too_late").await
+    }
     callbacks::answer_and_edit_page(&bot, &q, &edit_msg_req_params, top.lines, keyboard).await?;
     Ok(())
 }

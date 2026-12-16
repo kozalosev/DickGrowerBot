@@ -134,9 +134,9 @@ impl DeletionTarget {
 repository!(ScheduledDeletions,
     /// Writes the messages down as candidates for deletion.
     ///
-    /// The same message can arrive here more than once: paging an inline leaderboard rewrites that
-    /// message and schedules it again. `ON CONFLICT DO NOTHING` keeps the moment it was given the
-    /// first time, so each tap on a button doesn't move its deletion further away.
+    /// The same message can arrive here more than once: a button on an inline message rewrites it
+    /// and schedules it again. `ON CONFLICT DO NOTHING` keeps the moment it was given the first
+    /// time; moving it is [`Self::extend`]'s job.
     #[autometrics]
     #[tracing::instrument(skip_all, fields(count = deletions.len()))]
     pub async fn schedule(&self, deletions: &[NewDeletion]) -> anyhow::Result<()> {
@@ -315,6 +315,53 @@ repository!(ScheduledDeletions,
             .await
             .context("couldn't defer the scheduled deletion")?;
         Ok(())
+    },
+
+    /// Moves the deletion of a message that hasn't been warned yet to `fire_after`, as for a
+    /// message somebody is still reading. The moment never comes earlier than the one stored, a
+    /// lease included, nor later than `max_delay` after the message was sent.
+    ///
+    /// Says what state the waiting row was in, `None` if none was. A `warned` row is left alone:
+    /// the message is already on its way out.
+    #[autometrics]
+    #[tracing::instrument(skip_all, fields(target = ?target, fire_after = %fire_after))]
+    pub async fn extend(
+        &self,
+        target: &DeletionTarget,
+        fire_after: DateTime<Utc>,
+        max_delay: std::time::Duration,
+    ) -> anyhow::Result<Option<DeletionState>> {
+        match target {
+            DeletionTarget::ChatMessage { chat_id, message_id } => sqlx::query_scalar!(
+                r#"WITH found AS (
+                        SELECT id, state FROM Scheduled_Message_Deletions
+                        WHERE chat_id = $1 AND message_id = $2 AND finished_at IS NULL
+                    ), extended AS (
+                        UPDATE Scheduled_Message_Deletions d
+                        SET fire_after = LEAST(GREATEST(d.fire_after, $3), d.created_at + $4::interval)
+                        FROM found WHERE d.id = found.id AND found.state = 'created'
+                    )
+                    SELECT state AS "state!: DeletionState" FROM found"#,
+                    chat_id as &TelegramChatId, message_id as &TelegramMessageId, fire_after,
+                    max_delay as std::time::Duration)
+                .fetch_optional(&self.pool)
+                .await
+                .context("couldn't extend the deletion of a chat message"),
+            DeletionTarget::InlineMessage(id) => sqlx::query_scalar!(
+                r#"WITH found AS (
+                        SELECT id, state FROM Scheduled_Message_Deletions
+                        WHERE inline_message_id = $1 AND finished_at IS NULL
+                    ), extended AS (
+                        UPDATE Scheduled_Message_Deletions d
+                        SET fire_after = LEAST(GREATEST(d.fire_after, $2), d.created_at + $3::interval)
+                        FROM found WHERE d.id = found.id AND found.state = 'created'
+                    )
+                    SELECT state AS "state!: DeletionState" FROM found"#,
+                    id as &InlineMessageId, fire_after, max_delay as std::time::Duration)
+                .fetch_optional(&self.pool)
+                .await
+                .context("couldn't extend the deletion of an inline message"),
+        }
     },
 
     /// Leaves the row behind in a terminal state instead of dropping it, so that what the worker
