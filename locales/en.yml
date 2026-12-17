@@ -164,6 +164,7 @@ commands:
     debt: "Left to pay <b>%{debt} cm</b>"
     confirmation:
       text: "Your deep hole will be reset to zero, but each growth will be lowered by <b>%{payout_percentage}</b> until all <b>%{debt} cm</b> is repaid."
+      total_debt: "With your current loan, you will owe <b>%{total} cm</b> in total."
       buttons:
         agree: "I'm in!"
         disagree: "Disagree"

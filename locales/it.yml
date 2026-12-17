@@ -164,6 +164,7 @@ commands:
     debt: "Ti rimangono da pagare <b>%{debt} cm</b>"
     confirmation:
       text: "Il tuo debito verrà resettato, ma ogni crescita del tuo pisello sarà ridotta del <b>%{payout_percentage}</b> finché il debito di <b>%{debt} cm</b> non sarà saldato."
+      total_debt: "Con il prestito attuale, dovrai restituire <b>%{total} cm</b> in totale."
       buttons:
         agree: "Va bene!"
         disagree: "No, grazie"

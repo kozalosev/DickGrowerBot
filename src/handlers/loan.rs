@@ -64,13 +64,14 @@ pub(crate) async fn loan_impl(
     let (from, chat_id_part) = (from_refs.0, from_refs.1);
     let chat_id_kind = chat_id_part.kind();
 
-    let maybe_loan = repos.loans.get_active_loan(DomainUserId::from(from), &chat_id_kind).await?;
-    if let Some(Loan { debt, .. }) = maybe_loan
+    let active_debt = repos.loans.get_active_loan(DomainUserId::from(from), &chat_id_kind)
+        .await?
+        .map(|Loan { debt, .. }| debt);
+    if let Some(debt) = active_debt
         && !config.features.multiple_loans
     {
         metrics::CMD_LOAN_REJECTED.rejected(RejectionReason::Debt);
-        let left_to_pay = t!("commands.loan.debt", locale = lang_code, debt = debt).into_owned();
-        return Ok(HandlerImplResult::OnlyText(left_to_pay))
+        return Ok(HandlerImplResult::OnlyText(left_to_pay(debt, lang_code)))
     }
 
     if config.loan_payout_ratio <= 0.0 || config.loan_payout_ratio >= 1.0 {
@@ -82,12 +83,23 @@ pub(crate) async fn loan_impl(
     let length = repos.dicks.fetch_length(DomainUserId::from(from), &chat_id_kind).await?;
     if length >= 0 {
         metrics::CMD_LOAN_REJECTED.rejected(RejectionReason::PositiveLength);
-        let err_text = t!("commands.loan.errors.positive_length", locale = lang_code).into_owned();
+        let err_text = active_debt
+            .map(|debt| left_to_pay(debt, lang_code))
+            .unwrap_or_else(|| t!("commands.loan.errors.positive_length", locale = lang_code).into_owned());
         return Ok(HandlerImplResult::OnlyText(err_text))
     }
 
     let debt = Debt::new(length.unsigned_abs());
     let payout_percentage = FloatPercentage::from(config.loan_payout_ratio).to_string();
+    let confirmation = t!("commands.loan.confirmation.text", locale = lang_code,
+        debt = debt, payout_percentage = payout_percentage);
+    let text = match active_debt {
+        Some(active_debt) => {
+            let total = t!("commands.loan.confirmation.total_debt", locale = lang_code, total = active_debt + debt);
+            format!("{confirmation}\n\n{total}")
+        }
+        None => confirmation.into_owned(),
+    };
 
     let btn_agree = CallbackButton::new(
         t!("commands.loan.confirmation.buttons.agree", locale = lang_code).into_owned(),
@@ -107,8 +119,7 @@ pub(crate) async fn loan_impl(
         }
     );
     Ok(HandlerImplResult::WithKeyboard {
-        text: t!("commands.loan.confirmation.text", locale = lang_code,
-            debt = debt, payout_percentage = payout_percentage).into_owned(),
+        text,
         buttons: vec![btn_agree, btn_disagree]
     })
 }
@@ -203,6 +214,10 @@ pub async fn loan_callback_handler(
     Ok(())
 }
 
+fn left_to_pay(debt: Debt, lang_code: &LanguageCode) -> String {
+    t!("commands.loan.debt", locale = lang_code, debt = debt).into_owned()
+}
+
 fn borrow_result_to_text(borrow_result: repo::BorrowResult, lang_code: &LanguageCode) -> Cow<'static, str> {
     match borrow_result {
         repo::BorrowResult::Granted => {
@@ -276,6 +291,63 @@ mod test {
     use crate::domain::primitives::{Debt, PayoutRatio};
     use crate::handlers::loan::{LoanCallbackAction, LoanCallbackData};
     use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
+    use domain_types::traits::SaturatingInto;
+    use rust_i18n::t;
+    use sqlx::{Pool, Postgres};
+    use teloxide::types::{ChatId, User};
+    use crate::config::{AppConfig, FeatureToggles};
+    use crate::domain::primitives::LanguageCode;
+    use crate::domain::primitives::chat::ChatIdPartiality;
+    use crate::handlers::{FromRefs, HandlerImplResult};
+    use crate::handlers::loan::loan_impl;
+    use crate::repo;
+    use crate::repo::test::{create_dick, create_user, fresh_db, repos, set_length, CHAT_ID, CHAT_ID_KIND, UID, USER_ID};
+
+    #[tokio::test]
+    async fn a_second_loan_shows_the_debt() {
+        let db = fresh_db().await;
+        create_user(&db).await;
+        create_dick(&db).await;
+        take_loan(&db, Debt::new(10)).await;
+        let config = config(true);
+
+        let at_zero = call_loan(&db, config.clone()).await;
+        assert!(matches!(at_zero, HandlerImplResult::OnlyText(_)));
+        assert_eq!(at_zero.text(), t!("commands.loan.debt", locale = "en", debt = 10));
+
+        set_length(&db, UID, CHAT_ID, -5).await;
+        let in_minus = call_loan(&db, config).await;
+        assert!(matches!(in_minus, HandlerImplResult::WithKeyboard { .. }));
+        let total = t!("commands.loan.confirmation.total_debt", locale = "en", total = 15);
+        assert!(in_minus.text().ends_with(total.as_ref()));
+    }
+
+    #[tokio::test]
+    async fn a_single_loan_refuses_with_the_debt() {
+        let db = fresh_db().await;
+        create_user(&db).await;
+        create_dick(&db).await;
+        take_loan(&db, Debt::new(10)).await;
+        set_length(&db, UID, CHAT_ID, -5).await;
+
+        let result = call_loan(&db, config(false)).await;
+        assert!(matches!(result, HandlerImplResult::OnlyText(_)));
+        assert_eq!(result.text(), t!("commands.loan.debt", locale = "en", debt = 10));
+    }
+
+    #[tokio::test]
+    async fn the_first_loan_mentions_no_total() {
+        let db = fresh_db().await;
+        create_user(&db).await;
+        create_dick(&db).await;
+        set_length(&db, UID, CHAT_ID, -5).await;
+
+        let result = call_loan(&db, config(true)).await;
+        let total = t!("commands.loan.confirmation.total_debt", locale = "en", total = 5);
+        assert!(!result.text().contains(total.as_ref()));
+        let at_zero_length = t!("commands.loan.errors.positive_length", locale = "en");
+        assert_ne!(result.text(), at_zero_length);
+    }
 
     #[test]
     fn test_parse() {
@@ -322,6 +394,40 @@ mod test {
 
         assert_eq!(lcd_confirmed.to_data_string(), expected_confirmed);
         assert_eq!(lcd_refused.to_data_string(), expected_refused);
+    }
+
+    async fn call_loan(db: &Pool<Postgres>, config: AppConfig) -> HandlerImplResult<LoanCallbackData> {
+        let user = User {
+            id: UserId(USER_ID.value()),
+            is_bot: false,
+            first_name: "test".to_owned(),
+            last_name: None,
+            username: None,
+            language_code: None,
+            is_premium: false,
+            added_to_attachment_menu: false,
+        };
+        let chat_id = ChatIdPartiality::from(ChatId(CHAT_ID));
+        let lang_code = LanguageCode::new("en".to_owned());
+        loan_impl(&repos(db), FromRefs(&user, &chat_id), config, &lang_code)
+            .await.expect("couldn't handle /loan")
+    }
+
+    fn config(multiple_loans: bool) -> AppConfig {
+        AppConfig {
+            loan_payout_ratio: literal!(PayoutRatio = 0.1),
+            features: FeatureToggles { multiple_loans, ..Default::default() },
+            ..Default::default()
+        }
+    }
+
+    async fn take_loan(db: &Pool<Postgres>, debt: Debt) {
+        let length: i64 = debt.saturating_into();
+        set_length(db, UID, CHAT_ID, -length).await;
+        let loans = repo::Loans::new(db.clone(), &config(true));
+        let result = loans.borrow(USER_ID, &CHAT_ID_KIND, debt)
+            .await.expect("couldn't take a loan");
+        assert_eq!(result, repo::BorrowResult::Granted);
     }
 
     fn get_test_params() -> (UserId, Debt, PayoutRatio) {

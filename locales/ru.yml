@@ -164,6 +164,7 @@ commands:
     debt: "Осталось выплатить <b>%{debt} см</b>"
     confirmation:
       text: "Твоя пропасть будет обнулена, но размер каждого прироста снизится на <b>%{payout_percentage}</b> до выплаты всех <b>%{debt} см</b>."
+      total_debt: "С учётом прошлого кредита долг вырастет до <b>%{total} см</b>."
       buttons:
         agree: "Согласен"
         disagree: "Я пас"

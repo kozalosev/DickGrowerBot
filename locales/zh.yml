@@ -164,6 +164,7 @@ commands:
     debt: "还需偿还 <b>%{debt} 厘米</b>"
     confirmation:
       text: "你的浦西将被重置为零，但每次增长将减少 <b>%{payout_percentage}</b>，直到偿还所有 <b>%{debt} 厘米</b>。"
+      total_debt: "加上当前的贷款，你总共需要偿还 <b>%{total} 厘米</b>。"
       buttons:
         agree: "我同意！"
         disagree: "不同意"

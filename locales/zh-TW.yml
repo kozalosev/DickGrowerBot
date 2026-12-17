@@ -99,6 +99,7 @@ commands:
     debt: "還需償還 <b>%{debt} 公分</b>"
     confirmation:
       text: "你的長度將重設為零，但每次增長將減少 <b>%{payout_percentage}</b>，直到償還所有 <b>%{debt} 公分</b>。"
+      total_debt: "加上目前的貸款，你總共需要償還 <b>%{total} 公分</b>。"
       buttons:
         agree: "我同意！"
         disagree: "不同意"
