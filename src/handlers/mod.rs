@@ -28,7 +28,8 @@ use rust_i18n::t;
 use teloxide::payloads::{AnswerCallbackQuerySetters, EditMessageTextInlineSetters, EditMessageTextSetters, SendMessageSetters};
 use teloxide::requests::Requester;
 use teloxide::sugar::request::RequestLinkPreviewExt;
-use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, ReplyParameters};
+use teloxide::RequestError;
+use teloxide::types::{CallbackQuery, ChatId, InlineKeyboardButton, InlineKeyboardMarkup, Message, MessageId, ReplyParameters};
 use teloxide::types::ParseMode::Html;
 
 pub use dick::*;
@@ -185,6 +186,26 @@ impl <D: CallbackDataWithPrefix> HandlerImplResult<D> {
     }
 }
 
+/// A text answer to a message that Telegram didn't accept. It names the chat the answer was sent to,
+/// and the message it answered, which a failed update is not logged with otherwise.
+#[derive(Debug, derive_more::Display, derive_more::Error)]
+#[display("failed to answer message {}", message_id.0)]
+pub struct FailedReply {
+    pub chat_id: ChatId,
+    message_id: MessageId,
+    source: RequestError,
+}
+
+impl FailedReply {
+    pub fn new(msg: &Message, source: RequestError) -> Self {
+        Self { chat_id: msg.chat.id, message_id: msg.id, source }
+    }
+
+    pub fn request_error(&self) -> &RequestError {
+        &self.source
+    }
+}
+
 pub fn reply_html<T: Into<String>>(bot: &ThrottledBot, msg: &Message, answer: T) -> <ThrottledBot as Requester>::SendMessage {
     let mut answer = bot.send_message(msg.chat.id, answer)
         .parse_mode(Html)
@@ -207,12 +228,8 @@ macro_rules! reply_html {
         #[allow(unused_mut)]
         let mut request = reply_html(&$bot, &$msg, $answer);
         $( ::teloxide::requests::HasPayload::payload_mut(&mut request).$field = ::core::convert::Into::into($value); )*
-        // A failed update is logged with its chat but not with its message, so the id of the
-        // message being answered survives only in this context.
-        anyhow::Context::context(
-            request.await,
-            format!("failed to answer message {}", $msg.id.0)
-        )?
+        request.await
+            .map_err(|source| $crate::handlers::FailedReply::new(&$msg, source))?
     }};
 }
 

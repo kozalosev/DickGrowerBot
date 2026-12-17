@@ -96,8 +96,12 @@ arrive as `ApiError::Unknown`, so they are matched by their text: a muted bot ge
   `result="ok"` and the alerts on `result="error"` (`DickGrowerBotImportFailed`) stay quiet. A test
   in `errors::unreachable` fails on a fallible handler without it.
 
-The shrink broadcast marks the chat `is_unreachable` on the same refusals (see
-`regular-shrink.md`). A handler doesn't: it only finds out that this one answer didn't go.
+**The chat is marked `is_unreachable` only on proof**, the same mark the shrink broadcast sets
+(see `regular-shrink.md`). Every answer goes through `reply_html!`, a text `sendMessage` to the
+chat of the message it answers, and a failure there comes back as `handlers::FailedReply`, which
+names that chat. `trace_updates` marks it only when that reply was refused this way and its chat
+is the update's. Any other refusal marks nothing. A request to another chat says nothing about
+this one, and a refused photo or edit may leave text allowed.
 
 ## An id of an unexpected shape
 

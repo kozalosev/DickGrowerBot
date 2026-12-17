@@ -8,18 +8,19 @@ use teloxide::dispatching::{DpHandlerDescription, UpdateHandler};
 use teloxide::dptree::{HandlerDescription, HandlerSignature};
 use teloxide::dptree::di::DependencyMap;
 use teloxide::error_handlers::ErrorHandler;
-use teloxide::types::{Update, UpdateKind};
+use teloxide::types::{ChatId, Update, UpdateKind};
 use rust_i18n::t;
 use tracing::{Instrument, Span};
 use crate::config::ThrottledBot;
 use crate::domain::primitives::LanguageCode;
-use crate::handlers::{HandlerResult, reply_html, send_error_callback_answer};
+use crate::handlers::{FailedReply, HandlerResult, reply_html, send_error_callback_answer};
 use crate::errors::details::ErrorFields;
 use crate::errors::flat::flat;
 use crate::errors::moot::Moot;
 use crate::errors::unreachable;
 use crate::handlers::checks::is_our_command;
 use crate::domain::objects::BotNames;
+use crate::repo::Repositories;
 
 type HandlerError = Box<dyn Error + Send + Sync>;
 
@@ -35,7 +36,9 @@ type HandlerError = Box<dyn Error + Send + Sync>;
 ///
 /// The error is logged here and not passed on, so the dispatcher's handler sees none of them. The
 /// sender is told that something went wrong, unless the update was a group message the bot ignores
-/// or the chat doesn't let the bot write, which is no failure and is logged at `info`.
+/// or the chat doesn't let the bot write, which is no failure and is logged at `info`. When the
+/// refused request was the text answer to the update's message, the chat is marked unreachable as
+/// well.
 pub fn trace_updates(handler: UpdateHandler<HandlerError>) -> UpdateHandler<HandlerError> {
     let description = handler.description().clone();
     let signature = handler.sig().clone();
@@ -44,6 +47,7 @@ pub fn trace_updates(handler: UpdateHandler<HandlerError>) -> UpdateHandler<Hand
         let update = deps.try_get::<Update>();
         let names = deps.try_get::<BotNames>();
         let bot = deps.try_get::<ThrottledBot>();
+        let repos = deps.try_get::<Repositories>();
         let slot = UpdateSpan::default();
         let ignored = update.as_deref()
             .is_some_and(|update| is_ignored_group_message(update, names.as_deref()));
@@ -52,8 +56,15 @@ pub fn trace_updates(handler: UpdateHandler<HandlerError>) -> UpdateHandler<Hand
         async move {
             match handler.execute(deps, cont).instrument(span).await {
                 ControlFlow::Break(Err(error)) if unreachable::find(error.as_ref()).is_some() => {
-                    slot.open(update.as_deref())
-                        .in_scope(|| tracing::info!(error = flat!(error), "the chat doesn't let the bot write"));
+                    let span = slot.open(update.as_deref());
+                    span.in_scope(|| tracing::info!(error = flat!(error), "the chat doesn't let the bot write"));
+                    let refused = unreachable_chat(error.as_ref(), update.as_deref());
+                    if let (Some(repos), Some(chat_id)) = (repos, refused) {
+                        repos.chats.mark_unreachable(&chat_id.into())
+                            .instrument(span)
+                            .await
+                            .unwrap_or_else(|e| tracing::warn!(error = flat!(e), "couldn't mark the chat as unreachable"));
+                    }
                     ControlFlow::Break(Ok(()))
                 }
                 ControlFlow::Break(Err(error)) => {
@@ -153,6 +164,16 @@ fn is_ignored_group_message(update: &Update, names: Option<&BotNames>) -> bool {
     };
     let in_group = msg.chat.is_group() || msg.chat.is_supergroup();
     in_group && names.is_some_and(|names| !is_our_command(msg, names))
+}
+
+/// The update's chat, if Telegram refused the text answer to a message there because the bot can't
+/// write in that chat. Only such an answer is proof enough to stop writing to the chat: another
+/// chat's refusal says nothing about this one, and a refused photo leaves text allowed.
+fn unreachable_chat(error: &(dyn Error + 'static), update: Option<&Update>) -> Option<ChatId> {
+    let reply = std::iter::successors(Some(error), |&error| error.source())
+        .find_map(|error| error.downcast_ref::<FailedReply>())?;
+    let chat_id = update?.chat()?.id;
+    (reply.chat_id == chat_id && unreachable::is_chat_unreachable(reply.request_error())).then_some(chat_id)
 }
 
 /// Tells the sender that their update failed: a command would otherwise get no answer, and a
@@ -436,12 +457,53 @@ mod test {
         assert!(logs.contains("chat_id=-1001234567890"), "{logs}");
     }
 
-    fn muted() -> UpdateHandler<HandlerError> {
+    #[test]
+    fn a_refused_answer_in_the_updates_chat_names_it() {
+        let update = update("/import");
+        let error = refused_reply(&update, -1001234567890, muted_error());
+
+        let chat = super::unreachable_chat(error.as_ref(), Some(&update));
+
+        assert_eq!(chat, Some(teloxide::types::ChatId(-1001234567890)));
+    }
+
+    #[test]
+    fn a_refusal_elsewhere_names_no_chat() {
         use teloxide::{ApiError, RequestError};
 
+        let update = update("/import");
+        let cases = [
+            ("another chat", refused_reply(&update, -1009876543210, muted_error())),
+            ("not a refusal", refused_reply(&update, -1001234567890, RequestError::Api(ApiError::MessageIsTooLong))),
+            ("not an answer", HandlerError::from(muted_error())),
+        ];
+        for (case, error) in cases {
+            let chat = super::unreachable_chat(error.as_ref(), Some(&update));
+            assert_eq!(chat, None, "{case}");
+        }
+    }
+
+    fn refused_reply(update: &Update, chat_id: i64, error: teloxide::RequestError) -> HandlerError {
+        let UpdateKind::Message(msg) = &update.kind else {
+            panic!("not a message: {:?}", update.kind)
+        };
+        let mut msg = msg.clone();
+        msg.chat.id = teloxide::types::ChatId(chat_id);
+        anyhow::Error::from(crate::handlers::FailedReply::new(&msg, error))
+            .context("couldn't answer the import")
+            .into()
+    }
+
+    fn muted_error() -> teloxide::RequestError {
+        use teloxide::{ApiError, RequestError};
+
+        let text = "Bad Request: not enough rights to send text messages to the chat";
+        RequestError::Api(ApiError::Unknown(text.to_owned()))
+    }
+
+    fn muted() -> UpdateHandler<HandlerError> {
         super::trace_updates(dptree::endpoint(|| async {
-            let text = "Bad Request: not enough rights to send text messages to the chat";
-            Err::<(), HandlerError>(RequestError::Api(ApiError::Unknown(text.to_owned())).into())
+            Err::<(), HandlerError>(muted_error().into())
         }))
     }
 

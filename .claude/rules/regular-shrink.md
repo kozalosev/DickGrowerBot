@@ -218,6 +218,13 @@ it has already been reported by the run that hit it.
 `Chats.is_unreachable` keeps a chat out of the queue, and is cleared by `handlers::rights` on the
 `my_chat_member` update that says the bot may post again — re-added, or un-muted by an
 administrator. Telegram sends that update either way, so nothing polls and nobody has to type a
-command in the chat first. It is only ever *taken off* there: whether the bot lost the right is what
-a failed send finds out.
+command in the chat first. Whether the bot lost the right is what a failed send finds out: a
+summary refused this way marks the chat, and so does a refused answer to a command (see
+`telegram-api.md`).
+
+**A command handled in the chat takes the mark off too** (`Chats::upsert_chat`), which is what
+un-mutes a chat whose default permissions were changed back, since that sends no `my_chat_member`.
+In a chat that is still muted, the answer to that same command is refused and marks it again. Without
+that, every command in an active muted chat wiped the mark, and the next night's summary was
+refused all over again.
 

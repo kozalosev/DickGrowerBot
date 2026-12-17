@@ -19,8 +19,9 @@ pub struct Chat {
     pub internal_id: InternalChatId,
     pub chat_id: Option<TelegramChatId>,
     pub chat_instance: Option<TelegramChatInstanceId>,
-    /// The bot can't post to this chat: it was kicked, blocked, muted, or the chat is gone. Set by
-    /// a failed broadcast, cleared by the next command processed in the chat.
+    /// The bot can't post to this chat: it was kicked, blocked, muted, or the chat is gone. Set
+    /// when Telegram refuses a message for that reason, cleared by the next command processed in
+    /// the chat.
     pub is_unreachable: bool,
 }
 
@@ -168,9 +169,8 @@ repository!(Chats, with_feature_toggles,
     /// Remembers that the bot couldn't post to this chat, so the regular shrink stops queueing
     /// summaries for it.
     ///
-    /// Keyed by the Telegram id: that's what the broadcast holds, and a chat known only by its
-    /// `chat_instance` is never a broadcast target anyway. Updating no row is fine — the chat may
-    /// have been merged or migrated away between the shrink and the send.
+    /// Keyed by the Telegram id, since a chat known only by its `chat_instance` can't be sent to
+    /// anyway. Updating no row is fine: the chat may have been merged or migrated away since.
     #[autometrics]
     #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
     pub async fn mark_unreachable(&self, chat_id: &TelegramChatId) -> anyhow::Result<()> {
