@@ -7,6 +7,7 @@ use teloxide::payloads::SendMessageSetters;
 use teloxide::prelude::{CallbackQuery, Message, UserId};
 use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, ReplyMarkup};
 use crate::errors::moot::IgnoreMoot;
+use crate::errors::unreachable::is_failure;
 use crate::config::ThrottledBot;
 use crate::metrics::RejectionReason;
 use crate::{check_invoked_by_owner_and_get_answer_params, reply_html};
@@ -26,7 +27,7 @@ pub enum TopicsCommands {
     Topics,
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn topics_cmd_handler(
     bot: ThrottledBot,
@@ -64,7 +65,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
     TopicsCallbackData::check_prefix(query)
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn topics_callback_handler(
     bot: ThrottledBot,

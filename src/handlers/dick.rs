@@ -15,6 +15,7 @@ use crate::domain::objects::GrowthResult;
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality};
 use crate::domain::primitives::{CharCount, LanguageCode, DisplayName, Offset, Page, UserId, DaysCount, InvalidPage};
 use crate::errors::details::Details;
+use crate::errors::unreachable::is_failure;
 use crate::handlers::{answer_callback_feature_disabled, banned_until_of, send_error_callback_answer, HandlerDeps, HandlerResult,
                       TaggedReply, reply_html, utils};
 use crate::handlers::utils::{callbacks, days_word_ru, Incrementor, PageTurn};
@@ -30,7 +31,7 @@ pub enum DickCommands {
     Top,
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn dick_cmd_handler(
     bot: ThrottledBot,
@@ -208,7 +209,7 @@ pub fn page_callback_filter(query: CallbackQuery) -> bool {
         .is_some()
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&q), uid = q.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn page_callback_handler(
     bot: ThrottledBot,

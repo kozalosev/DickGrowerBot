@@ -14,6 +14,7 @@ use crate::config::{AppConfig, ThrottledBot};
 use crate::domain::primitives::{LanguageCode, Page, ScheduledBroadcastId, SupportedLanguage};
 use crate::domain::primitives::chat::{ChatIdKind, InternalChatId};
 use crate::errors::flat::flat;
+use crate::errors::unreachable::is_chat_unreachable;
 use crate::handlers::shrink::{build_shrink_keyboard, shrinks_page_for_internal_chat, ShrinkView};
 use crate::metrics;
 use crate::repo::{BroadcastState, Repositories, ScheduledBroadcast};
@@ -239,44 +240,6 @@ async fn outcome_of(
     Outcome::Unreachable
 }
 
-/// The three errors teloxide has no variant for, in the wording Telegram actually sends. The first
-/// two are what a modern group returns instead of [`ApiError::BotKicked`]; the last one is a bot
-/// that is still a member but was muted by an admin.
-const UNREACHABLE_ERROR_TEXTS: [&str; 3] = [
-    "bot was kicked from the group chat",
-    "bot is not a member of the group chat",
-    "have no rights to send a message",
-];
-
-/// Whether a failed send means the bot can't post to that chat at all, as opposed to a hiccup worth
-/// retrying.
-///
-/// Rate limits, timeouts and network errors are all transient, so they never mark a chat. Neither
-/// does [`RequestError::MigrateToChatId`]: the chat is alive and well under its new id, and the
-/// `migration_handler` repoints its row on the service message Telegram sends alongside.
-fn is_chat_unreachable(error: &RequestError) -> bool {
-    let RequestError::Api(api_err) = error else {
-        return false
-    };
-    match api_err {
-        ApiError::BotBlocked
-        | ApiError::BotKicked
-        | ApiError::BotKickedFromSupergroup
-        | ApiError::BotKickedFromChannel
-        | ApiError::ChatNotFound
-        | ApiError::GroupDeactivated
-        | ApiError::UserDeactivated
-        | ApiError::NotEnoughRightsToPostMessages => true,
-        // Telegram keeps adding wordings teloxide doesn't know yet, and the ones a group hits most
-        // often are among them, so the raw text is the only thing left to look at.
-        ApiError::Unknown(text) => {
-            let text = text.to_lowercase();
-            UNREACHABLE_ERROR_TEXTS.iter().any(|known| text.contains(known))
-        }
-        _ => false
-    }
-}
-
 /// Whether retrying could ever help. A rejection teloxide has a variant for is one Telegram thought
 /// about and refused, so the same payload gets the same answer, and spending three attempts on it
 /// costs three requests per chat — which at a few hundred thousand chats is the difference between
@@ -340,56 +303,4 @@ async fn tallied_language(
             .collect();
         language_service.popular_language(&uids).await
     }).await
-}
-
-#[cfg(test)]
-mod tests {
-    use teloxide::{ApiError, RequestError};
-    use super::is_chat_unreachable;
-
-    #[test]
-    fn known_api_errors_make_a_chat_unreachable() {
-        for err in [
-            ApiError::BotBlocked,
-            ApiError::BotKicked,
-            ApiError::BotKickedFromSupergroup,
-            ApiError::BotKickedFromChannel,
-            ApiError::ChatNotFound,
-            ApiError::GroupDeactivated,
-            ApiError::UserDeactivated,
-            ApiError::NotEnoughRightsToPostMessages,
-        ] {
-            assert!(is_chat_unreachable(&RequestError::Api(err.clone())), "{err:?} should mark the chat");
-        }
-    }
-
-    /// The wordings a group really gets: teloxide has no variant for any of them, so they arrive as
-    /// `Unknown` and only the text tells them apart from a transient error.
-    #[test]
-    fn unknown_api_errors_are_matched_by_their_text() {
-        for text in [
-            "Forbidden: bot was kicked from the group chat",
-            "Forbidden: bot is not a member of the group chat",
-            "Bad Request: have no rights to send a message",
-        ] {
-            let err = RequestError::Api(ApiError::Unknown(text.to_owned()));
-            assert!(is_chat_unreachable(&err), "{text:?} should mark the chat");
-        }
-    }
-
-    #[test]
-    fn transient_errors_leave_the_chat_alone() {
-        let unknown = RequestError::Api(ApiError::Unknown("Bad Request: message is too long".to_owned()));
-        assert!(!is_chat_unreachable(&unknown));
-
-        let too_long = RequestError::Api(ApiError::MessageIsTooLong);
-        assert!(!is_chat_unreachable(&too_long));
-
-        let retry_after = RequestError::RetryAfter(teloxide::types::Seconds::from_seconds(30));
-        assert!(!is_chat_unreachable(&retry_after));
-
-        // A migrated chat is alive under its new id; the migration handler repoints its row.
-        let migrated = RequestError::MigrateToChatId(teloxide::types::ChatId(-100));
-        assert!(!is_chat_unreachable(&migrated));
-    }
 }

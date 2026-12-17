@@ -29,6 +29,7 @@ use crate::domain::primitives::{Bet, CharCount, LanguageCode, LengthChange, Loan
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, InlineMessageId, TelegramChatId};
 use crate::errors::moot::IgnoreMoot;
 use crate::errors::flat::flat;
+use crate::errors::unreachable::is_failure;
 use crate::handlers::utils::callbacks;
 use crate::handlers::utils::SelfDestructionService;
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackDataBuilder, NewLayoutValue};
@@ -137,7 +138,7 @@ impl TryFrom<String> for BattleCallbackData {
     }
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn pvp_cmd_handler(
     bot: ThrottledBot,
@@ -321,7 +322,7 @@ pub fn chosen_inline_result_filter(result: ChosenInlineResult, config: AppConfig
     inline_bet(&result.query, config.pvp_default_bet).is_some()
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn pvp_inline_handler(bot: ThrottledBot, query: InlineQuery, deps: HandlerDeps) -> HandlerResult {
     let HandlerDeps { lang_resolver, config, .. } = deps;
@@ -360,7 +361,7 @@ pub(super) fn build_inline_keyboard_article_result(
         .into()
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(uid = result.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn pvp_inline_chosen_handler(
     bot: ThrottledBot,
@@ -396,7 +397,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
     BattleCallbackData::check_prefix(query)
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn pvp_callback_handler(
     bot: ThrottledBot,

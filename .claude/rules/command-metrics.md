@@ -32,7 +32,10 @@ decline (a loan's Refuse, a promo's Cancel) is not a refusal; neither is an empt
 dispatcher's gates, which have counters of their own.
 
 A failure is an error returned to the dispatcher, and autometrics already counts it on every
-handler: `function_calls_total{function="…_handler", result="error"}`. So an invocation that never
+handler: `function_calls_total{function="…_handler", result="error"}`. An answer the chat refused
+because the bot may not write there is not one: every fallible handler's attribute is
+`#[autometrics(error_if = is_failure)]` (`errors::unreachable`), which counts it as `ok`, and a new
+handler takes the same, or a test fails. So an invocation that never
 ended is `invoked − finished − rejected − failed`, and a refused path must never count `finished`
 too.
 

@@ -5,6 +5,7 @@ use rust_i18n::t;
 use teloxide::macros::BotCommands;
 use teloxide::prelude::Message;
 use teloxide::types::ReplyMarkup;
+use crate::errors::unreachable::is_failure;
 use crate::commands::{CommandToggles, MenuScope, PublishedCommands};
 use crate::config::{AppConfig, ThrottledBot};
 use crate::config::MessageGroup::Notice;
@@ -116,7 +117,7 @@ pub fn is_answerable_here(cmd: InfoCommands, msg: Message) -> bool {
     !cmd.is_for_groups() || checks::is_group_chat(msg)
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn info_cmd_handler(
     bot: ThrottledBot,

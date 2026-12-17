@@ -19,6 +19,7 @@ use crate::domain::primitives::{Debt, FloatPercentage, LanguageCode, PayoutRatio
 use domain_types::literal;
 use crate::domain::primitives::chat::{ChatIdPartiality, InlineMessageId};
 use crate::errors::flat::flat;
+use crate::errors::unreachable::is_failure;
 use crate::handlers::{CallbackButton, FromRefs, HandlerDeps, HandlerImplResult, HandlerResult, reply_html};
 use crate::handlers::utils::try_resolve_chat_id;
 use crate::handlers::utils::callbacks;
@@ -32,7 +33,7 @@ pub enum LoanCommands {
     Borrow,
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn loan_cmd_handler(
     bot: ThrottledBot,
@@ -128,7 +129,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
     LoanCallbackData::check_prefix(query)
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn loan_callback_handler(
     bot: ThrottledBot,

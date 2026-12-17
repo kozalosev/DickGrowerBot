@@ -1,6 +1,7 @@
 use autometrics::autometrics;
 use teloxide::macros::BotCommands;
 use teloxide::prelude::Message;
+use crate::errors::unreachable::is_failure;
 use crate::config::ThrottledBot;
 use crate::config::MessageGroup::Notice;
 use crate::domain::primitives::SupportedLanguage::{EN, RU, IT, FA, ZH};
@@ -20,7 +21,7 @@ pub enum PrivacyCommands {
     Privacy,
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn privacy_cmd_handler(
     bot: ThrottledBot,

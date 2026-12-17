@@ -6,6 +6,7 @@ paths:
   - "src/errors/handler.rs"
   - "src/errors/mod.rs"
   - "src/errors/moot.rs"
+  - "src/errors/unreachable.rs"
   - "src/metrics.rs"
   - "src/main.rs"
   - "src/scheduler/mod.rs"
@@ -105,7 +106,8 @@ failed button press with the same text on the callback, so the button stops spin
 is the one Telegram reports for the user, since resolving the chat's would need the database that
 has probably just failed. For the same reason the reply doesn't delete itself: scheduling that is a
 database write. An inline query gets nothing, and a plain group message the bot ignores gets
-nothing either. A fallback that can't be sent is logged at `debug` only, so an outage of Telegram
+nothing either. Neither does a chat that doesn't let the bot write: that is logged at `info`
+rather than as a failure (see `telegram-api.md`). A fallback that can't be sent is logged at `debug` only, so an outage of Telegram
 itself doesn't log each update twice. What it can't recover is the finer fields of the repo's own span (`topic_id`, a loan's id).
 
 **The `update` span is what ties the records of one update together.** It is the root of the

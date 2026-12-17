@@ -289,6 +289,7 @@ pub mod checks {
     use crate::domain::primitives::{LanguageCode, UserId};
     use crate::domain::primitives::chat::{ChatIdKind, TelegramChatId, TopicId};
     use crate::errors::flat::flat;
+    use crate::errors::unreachable::is_failure;
     use crate::handlers::HandlerDeps;
     use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
     use crate::domain::objects::BotNames;
@@ -307,7 +308,7 @@ pub mod checks {
         !is_group_chat(msg)
     }
 
-    #[autometrics]
+    #[autometrics(error_if = is_failure)]
     #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
     pub async fn handle_not_group_chat(bot: ThrottledBot, msg: Message, deps: HandlerDeps) -> HandlerResult {
         let HandlerDeps { lang_resolver, .. } = deps;
@@ -330,7 +331,7 @@ pub mod checks {
         teloxide::dptree::filter(is_group_account).endpoint(handle_group_account)
     }
 
-    #[autometrics]
+    #[autometrics(error_if = is_failure)]
     #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
     async fn handle_group_account(
         bot: ThrottledBot,
@@ -375,7 +376,7 @@ pub mod checks {
         teloxide::dptree::filter_async(needs_setup).endpoint(handle_needs_setup)
     }
 
-    #[autometrics]
+    #[autometrics(error_if = is_failure)]
     #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg)))]
     async fn handle_needs_setup(bot: ThrottledBot, msg: Message) -> HandlerResult {
         let lang_code = LanguageCode::from_maybe_user(msg.from.as_ref());
@@ -420,7 +421,7 @@ pub mod checks {
         !topics.allows(&msg.chat.id.into(), msg.thread_id.into()).await
     }
 
-    #[autometrics]
+    #[autometrics(error_if = is_failure)]
     #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
     pub async fn handle_forbidden_topic(
         bot: ThrottledBot,
@@ -460,7 +461,7 @@ pub mod checks {
         !topics.allows(&chat_id, topic).await
     }
 
-    #[autometrics]
+    #[autometrics(error_if = is_failure)]
     #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
     pub async fn handle_forbidden_topic_callback(
         bot: ThrottledBot,
@@ -510,7 +511,7 @@ pub mod checks {
         limiter.hit(uid.map(UserId::from), chat).await
     }
 
-    #[autometrics]
+    #[autometrics(error_if = is_failure)]
     #[tracing::instrument(skip_all, fields(uid = ?upd.from().map(|u| u.id.0), ?verdict, lang_code = tracing::field::Empty))]
     pub async fn handle_rate_limited(
         bot: ThrottledBot,
@@ -564,7 +565,7 @@ pub mod checks {
         banned_until(&upd, ban_list).is_some()
     }
 
-    #[autometrics]
+    #[autometrics(error_if = is_failure)]
     #[tracing::instrument(skip_all, fields(uid = ?upd.from().map(|u| u.id.0), lang_code = tracing::field::Empty))]
     pub async fn handle_banned(bot: ThrottledBot, upd: Update, bans: BanList, deps: HandlerDeps) -> HandlerResult {
         let HandlerDeps { lang_resolver, self_destruction, .. } = deps;
@@ -625,6 +626,7 @@ pub mod checks {
         use teloxide::types::ChatType;
         use crate::config::ThrottledBot;
         use crate::errors::moot::IgnoreMoot;
+        use crate::errors::unreachable::is_failure;
         use super::HandlerResult;
 
         pub fn is_group_chat(query: InlineQuery) -> bool {
@@ -637,7 +639,7 @@ pub mod checks {
             !is_group_chat(query)
         }
 
-        #[autometrics]
+        #[autometrics(error_if = is_failure)]
         #[tracing::instrument(skip_all, fields(uid = query.from.id.0))]
         pub async fn handle_not_group_chat_inline(bot: ThrottledBot, query: InlineQuery) -> HandlerResult {
             bot.answer_inline_query(query.id, [])

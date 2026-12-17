@@ -66,8 +66,9 @@ impl RequestObservation for PendingRequest {
 
         // `ApiError::Unknown` is the answer Telegram gives when it dislikes something about the
         // payload itself — a broken entity, an over-long text — and the message alone never says
-        // which part. The body is the only way to find out, so it is logged with it.
-        if let Err(err @ RequestError::Api(ApiError::Unknown(_))) = outcome {
+        // which part. The body is the only way to find out, so it is logged with it. A refusal
+        // classified otherwise, such as a chat that muted the bot, says nothing about the payload.
+        if let Err(err @ RequestError::Api(ApiError::Unknown(_))) = outcome && label == "api" {
             let payload = self.body.as_deref()
                 .map(String::from_utf8_lossy)
                 .unwrap_or(Cow::Borrowed("<multipart>"));
@@ -122,7 +123,7 @@ mod tests {
 
     #[test]
     fn records_a_failed_request_under_its_own_outcome() {
-        let err = RequestError::Api(ApiError::BotBlocked);
+        let err = RequestError::Api(ApiError::MessageCantBeEdited);
         let before = errors_of("api");
 
         let guard = TelegramObserver(TelegramBackoff::default()).on_request("SendDice", RequestBody::Json(b"{}"));
@@ -166,6 +167,19 @@ mod tests {
         guard.on_response(Duration::from_millis(30), Err(&err));
 
         assert_samples("SendMessage", "api", 1);
+    }
+
+    #[test]
+    fn counts_a_chat_that_muted_the_bot_apart_from_the_other_api_errors() {
+        let text = "Bad Request: not enough rights to send text messages to the chat";
+        let err = RequestError::Api(ApiError::Unknown(text.to_owned()));
+        let before = errors_of("unreachable");
+
+        let guard = TelegramObserver(TelegramBackoff::default()).on_request("SendContact", RequestBody::Json(b"{}"));
+        guard.on_response(Duration::from_millis(20), Err(&err));
+
+        assert_samples("SendContact", "unreachable", 1);
+        assert!(errors_of("unreachable") > before, "the muted chat wasn't counted as unreachable");
     }
 
     #[test]

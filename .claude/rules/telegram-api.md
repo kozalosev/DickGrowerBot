@@ -6,6 +6,7 @@ paths:
   - "src/errors/handler.rs"
   - "src/errors/mod.rs"
   - "src/errors/moot.rs"
+  - "src/errors/unreachable.rs"
   - "src/handlers/utils/tghack.rs"
   - "src/domain/objects/tghack.rs"
   - "src/handlers/info/mod.rs"
@@ -75,6 +76,28 @@ from one.
 They are still counted, as kinds of `telegram_request_errors_total` of their own rather than as
 `api`, which therefore stays the count of requests that were really wrong. A few of them are normal;
 a burst of `stale_query` says updates arrive late.
+
+## A chat that doesn't let the bot write
+
+The bot can be kicked, blocked or muted, and the chat can be deleted. Telegram then refuses every
+message, and `errors::unreachable::is_chat_unreachable` names those refusals. Most of them have a
+teloxide variant (`BotBlocked`, `BotKickedFromSupergroup`, …). The ones a group hits most often
+arrive as `ApiError::Unknown`, so they are matched by their text: a muted bot gets
+`not enough rights to send text messages to the chat`, `have no rights to send a message` or
+`CHAT_WRITE_FORBIDDEN`.
+
+**That is the chat's choice, not a failure of the bot**, so nothing about it is an error:
+
+* `classify` gives it a kind of its own, `unreachable`, so `api` stays the count of requests that
+  were really wrong, and `TelegramObserver` doesn't log the payload of such an `Unknown`;
+* `trace_updates` logs a handler that ended on one at `info` (`the chat doesn't let the bot write`)
+  instead of `an update failed`, and sends no apology, which Telegram would refuse too;
+* every fallible `#[autometrics]` in `handlers/` takes `error_if = is_failure`, so such a handler is
+  `result="ok"` and the alerts on `result="error"` (`DickGrowerBotImportFailed`) stay quiet. A test
+  in `errors::unreachable` fails on a fallible handler without it.
+
+The shrink broadcast marks the chat `is_unreachable` on the same refusals (see
+`regular-shrink.md`). A handler doesn't: it only finds out that this one answer didn't go.
 
 ## An id of an unexpected shape
 

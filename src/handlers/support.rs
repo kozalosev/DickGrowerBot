@@ -28,6 +28,7 @@ use crate::dialogue::CachedDialogueStorage;
 use crate::domain::primitives::{LanguageCode, UserId};
 use crate::domain::primitives::chat::TelegramChatId;
 use crate::errors::flat::flat;
+use crate::errors::unreachable::is_failure;
 use crate::handlers::{HandlerDeps, HandlerResult, reply_html, rights};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::handlers::utils::get_full_name;
@@ -287,7 +288,7 @@ pub fn support_callback_filter(query: CallbackQuery) -> bool {
     SupportTicket::check_prefix(query)
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg)))]
 pub async fn support_reply_handler(bot: ThrottledBot, msg: Message, recipient: SupportRecipient) -> HandlerResult {
     let SupportRecipient { chat_id, lang_code, ticket } = recipient;
@@ -307,7 +308,7 @@ pub async fn support_reply_handler(bot: ThrottledBot, msg: Message, recipient: S
     Ok(())
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(uid = %query.from.id))]
 pub async fn support_callback_handler(
     bot: ThrottledBot,
@@ -324,7 +325,7 @@ pub async fn support_callback_handler(
     Ok(())
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn support_cmd_handler(
     bot: ThrottledBot,
@@ -354,7 +355,7 @@ pub async fn support_cmd_handler(
     Ok(())
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn support_requested_handler(
     bot: ThrottledBot,
@@ -366,7 +367,7 @@ pub async fn support_requested_handler(
     answer_request(bot, msg, dialogue, support, deps, None).await
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn support_follow_up_handler(
     bot: ThrottledBot,

@@ -7,6 +7,7 @@ use teloxide::payloads::SendMessageSetters;
 use teloxide::prelude::{CallbackQuery, Message, UserId};
 use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, ReplyMarkup};
 use crate::errors::moot::IgnoreMoot;
+use crate::errors::unreachable::is_failure;
 use crate::commands::{CommandToggles, MenuScope, PublishedCommands};
 use crate::config::ThrottledBot;
 use crate::metrics::RejectionReason;
@@ -48,7 +49,7 @@ impl LanguageCommands {
     }
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn language_cmd_handler(
     bot: ThrottledBot,
@@ -73,7 +74,7 @@ pub async fn language_cmd_handler(
     }
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = from_id.0, lang_code = %lang_code))]
 async fn handle_personal_language(
     bot: ThrottledBot,
@@ -103,7 +104,7 @@ async fn handle_personal_language(
     Ok(())
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = from_id.0, lang_code = %lang_code))]
 async fn handle_chat_language(
     bot: ThrottledBot,
@@ -138,7 +139,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
     LanguageCallbackData::check_prefix(query)
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn language_callback_handler(
     bot: ThrottledBot,
@@ -183,7 +184,7 @@ pub async fn language_callback_handler(
     Ok(())
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(uid = uid.0, lang = %lang))]
 async fn apply_user_language<'a, C: UserServiceClient>(
     ls: &LanguageService<C>,
@@ -206,7 +207,7 @@ async fn apply_user_language<'a, C: UserServiceClient>(
     Ok(text)
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = %chat_id, lang = ?selection))]
 async fn apply_chat_language<'a, C: UserServiceClient>(
     ls: &LanguageService<C>,

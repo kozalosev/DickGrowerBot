@@ -10,6 +10,7 @@ use crate::domain::objects::{DickOfDayResult, GrowthResult, User};
 use crate::repo::DickOfDayIntentStatus;
 use crate::domain::primitives::{LanguageCode, DisplayName};
 use crate::errors::flat::flat;
+use crate::errors::unreachable::is_failure;
 use crate::handlers::{FromRefs, HandlerDeps, HandlerResult, TaggedReply, reply_html, utils};
 use crate::handlers::utils::{Increment, Incrementor};
 use crate::handlers::utils::disabled_link_preview;
@@ -22,7 +23,7 @@ pub enum DickOfDayCommands {
     Dod,
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn dod_cmd_handler(
     bot: ThrottledBot,

@@ -9,6 +9,7 @@ use teloxide::types::{InlineQueryResultsButton, InlineQueryResultsButtonKind, Me
 use crate::errors::moot::IgnoreMoot;
 use crate::config::ThrottledBot;
 use crate::errors::flat::flat;
+use crate::errors::unreachable::is_failure;
 use crate::metrics::{RejectableOutcome, RejectionReason};
 use crate::dialogue::CachedDialogueStorage;
 use crate::handlers::{CallbackButton, HandlerDeps, HandlerImplResult, HandlerResult, reply_html};
@@ -97,7 +98,7 @@ struct PromoCodeActivationResult {
     outcome: ActivationOutcome,
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn promo_cmd_handler(
     bot: ThrottledBot,
@@ -129,7 +130,7 @@ pub async fn promo_cmd_handler(
     Ok(())
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn promo_requested_handler(
     bot: ThrottledBot,
@@ -161,7 +162,7 @@ pub fn promo_inline_filter(InlineQuery { query, .. }: InlineQuery) -> bool {
     PromoCode::new(query).is_ok()
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn promo_inline_handler(bot: ThrottledBot, query: InlineQuery, deps: HandlerDeps) -> HandlerResult {
     let HandlerDeps { lang_resolver, .. } = deps;
@@ -190,7 +191,7 @@ pub fn promo_callback_filter(query: CallbackQuery) -> bool {
     PromoCallbackData::check_prefix(query)
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn promo_callback_handler(bot: ThrottledBot, query: CallbackQuery, deps: HandlerDeps) -> HandlerResult {
     let HandlerDeps { repos, lang_resolver, .. } = deps;

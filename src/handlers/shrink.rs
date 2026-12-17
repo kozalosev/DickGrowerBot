@@ -5,6 +5,7 @@ use chrono::NaiveDate;
 use derive_more::Display;
 use rust_i18n::t;
 use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup};
+use crate::errors::unreachable::is_failure;
 use crate::config::{AppConfig, MessageGroup, ThrottledBot};
 use crate::domain::primitives::{CharCount, LanguageCode, Limit, Offset, Page};
 use crate::domain::primitives::chat::{ChatIdKind, InternalChatId};
@@ -227,7 +228,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
     ShrinkCallbackData::check_prefix(query)
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&q), uid = q.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn shrink_callback_handler(
     bot: ThrottledBot,

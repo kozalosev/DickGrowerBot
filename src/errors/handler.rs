@@ -17,6 +17,7 @@ use crate::handlers::{HandlerResult, reply_html, send_error_callback_answer};
 use crate::errors::details::ErrorFields;
 use crate::errors::flat::flat;
 use crate::errors::moot::Moot;
+use crate::errors::unreachable;
 use crate::handlers::checks::is_our_command;
 use crate::domain::objects::BotNames;
 
@@ -33,7 +34,8 @@ type HandlerError = Box<dyn Error + Send + Sync>;
 /// afterwards for the failure alone.
 ///
 /// The error is logged here and not passed on, so the dispatcher's handler sees none of them. The
-/// sender is told that something went wrong, unless the update was a group message the bot ignores.
+/// sender is told that something went wrong, unless the update was a group message the bot ignores
+/// or the chat doesn't let the bot write, which is no failure and is logged at `info`.
 pub fn trace_updates(handler: UpdateHandler<HandlerError>) -> UpdateHandler<HandlerError> {
     let description = handler.description().clone();
     let signature = handler.sig().clone();
@@ -49,6 +51,11 @@ pub fn trace_updates(handler: UpdateHandler<HandlerError>) -> UpdateHandler<Hand
         deps.insert(slot.clone());
         async move {
             match handler.execute(deps, cont).instrument(span).await {
+                ControlFlow::Break(Err(error)) if unreachable::find(error.as_ref()).is_some() => {
+                    slot.open(update.as_deref())
+                        .in_scope(|| tracing::info!(error = flat!(error), "the chat doesn't let the bot write"));
+                    ControlFlow::Break(Ok(()))
+                }
                 ControlFlow::Break(Err(error)) => {
                     let span = slot.open(update.as_deref());
                     span.in_scope(|| ErrorFields::of(error.as_ref()).log_failed_update(error.as_ref()));
@@ -131,6 +138,8 @@ pub fn classify(error: &RequestError) -> &'static str {
         // Telegram answered, but there was nothing left to do. Kept apart so that `api` stays the
         // count of requests that were really wrong.
         RequestError::Api(_) if let Some(moot) = Moot::of(error) => moot.label(),
+        // The bot was kicked, blocked or muted there. The chat's choice, not a wrong request.
+        RequestError::Api(_) if unreachable::is_chat_unreachable(error) => "unreachable",
         RequestError::Api(_) | RequestError::MigrateToChatId(_) => "api",
         _ => "other",
     }
@@ -224,6 +233,8 @@ mod test {
             (ApiError::MessageNotModified, "not_modified"),
             (ApiError::MessageToDeleteNotFound, "message_gone"),
             (ApiError::MessageCantBeEdited, "api"),
+            (ApiError::BotKickedFromSupergroup, "unreachable"),
+            (ApiError::Unknown("Bad Request: not enough rights to send text messages to the chat".to_owned()), "unreachable"),
         ];
         for (api, kind) in cases {
             assert_eq!(classify(&RequestError::Api(api)), kind);
@@ -403,6 +414,35 @@ mod test {
         let _ = failing().dispatch(dptree::deps![update("hello"), names(), api.bot.clone()]).await;
 
         assert!(api.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_chat_that_muted_the_bot_is_not_answered() {
+        let api = fake_api().await;
+
+        let _ = muted().dispatch(dptree::deps![update("/import"), names(), api.bot.clone()]).await;
+
+        assert!(api.calls().is_empty());
+    }
+
+    #[test]
+    fn a_chat_that_muted_the_bot_is_not_a_failed_update() {
+        let (result, logs) = dispatch(muted());
+
+        assert!(matches!(result, ControlFlow::Break(Ok(()))));
+        assert!(!logs.contains("an update failed"), "{logs}");
+        assert!(logs.contains("INFO"), "{logs}");
+        assert!(logs.contains("the chat doesn't let the bot write"), "{logs}");
+        assert!(logs.contains("chat_id=-1001234567890"), "{logs}");
+    }
+
+    fn muted() -> UpdateHandler<HandlerError> {
+        use teloxide::{ApiError, RequestError};
+
+        super::trace_updates(dptree::endpoint(|| async {
+            let text = "Bad Request: not enough rights to send text messages to the chat";
+            Err::<(), HandlerError>(RequestError::Api(ApiError::Unknown(text.to_owned())).into())
+        }))
     }
 
     fn failing() -> UpdateHandler<HandlerError> {

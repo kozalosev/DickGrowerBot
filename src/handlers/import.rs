@@ -10,6 +10,7 @@ use rust_i18n::t;
 use teloxide::macros::BotCommands;
 use teloxide::requests::Requester;
 use teloxide::types::{ChatId, Me, Message, UserId};
+use crate::errors::unreachable::is_failure;
 use crate::config::ThrottledBot;
 use crate::metrics::RejectionReason;
 use crate::handlers::{HandlerDeps, HandlerResult, reply_html};
@@ -106,7 +107,7 @@ enum ImportError {
     InvalidLines(#[error(not(source))] Vec<String>),
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn import_cmd_handler(
     bot: ThrottledBot,
@@ -215,7 +216,7 @@ fn import_error_text(error: ImportError, lang_code: &LanguageCode) -> String {
     }.into_owned()
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(msg)))]
 async fn check_message(
     bot: &ThrottledBot,
@@ -271,7 +272,7 @@ fn check_reply_source_and_text(reply: &Message) -> Option<ParseResult> {
     Some(ParseResult(kind, text.to_owned()))
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = chat_id.0))]
 async fn import_impl(repos: &repo::Repositories, chat_id: ChatId, parsed: ParseResult) -> anyhow::Result<ImportResult> {
     let top = parse_import_users(&parsed.1)?;

@@ -19,6 +19,7 @@ use crate::domain::primitives::{CharCount, LanguageCode, Page, UserId as DomainU
 use crate::domain::primitives::chat::{ChatIdFull, ChatIdSource, InlineMessageId, TelegramChatInstanceId};
 use crate::errors::details::{DetailedContext, Details};
 use crate::errors::flat::flat;
+use crate::errors::unreachable::is_failure;
 use crate::handlers::{banned_until_of, dick, dod, FromRefs, HandlerDeps, HandlerImplResult, HandlerResult, loan, shrink, stats, utils, pvp};
 use crate::handlers::info::{self, InfoCommands};
 use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
@@ -180,7 +181,7 @@ static EXTERNAL_VARIANTS: LazyLock<ExternalVariants> = LazyLock::new(|| External
     }
 ]));
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn inline_handler(
     bot: ThrottledBot,
@@ -246,7 +247,7 @@ pub async fn inline_handler(
     Ok(())
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(uid = result.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn inline_chosen_handler(
     bot: ThrottledBot,
@@ -297,7 +298,7 @@ pub async fn inline_chosen_handler(
     Ok(())
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn inline_callback_handler(
     bot: ThrottledBot,

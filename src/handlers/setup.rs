@@ -26,6 +26,7 @@ use teloxide::payloads::SendMessageSetters;
 use teloxide::prelude::{CallbackQuery, ChatId, Message, Requester};
 use teloxide::types::{ChatMemberUpdated, ChatMigration, InlineKeyboardButton, InlineKeyboardMarkup, ParseMode};
 use crate::errors::moot::IgnoreMoot;
+use crate::errors::unreachable::is_failure;
 use crate::config::ThrottledBot;
 
 use crate::config::AppConfig;
@@ -82,7 +83,7 @@ pub fn added_to_legacy_group_filter(upd: ChatMemberUpdated, config: AppConfig) -
         && !upd.old_chat_member.is_present()
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = upd.chat.id.0, uid = upd.from.id.0))]
 pub async fn added_to_legacy_group_handler(bot: ThrottledBot, upd: ChatMemberUpdated) -> HandlerResult {
     let lang_code = LanguageCode::from_user(&upd.from);
@@ -97,7 +98,7 @@ pub fn migration_filter(msg: Message) -> bool {
     msg.chat_migration().is_some()
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, lang_code = tracing::field::Empty))]
 pub async fn migration_handler(
     bot: ThrottledBot,
@@ -152,7 +153,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
     SetupCallbackData::check_prefix(query)
 }
 
-#[autometrics]
+#[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0))]
 pub async fn setup_callback_handler(bot: ThrottledBot, query: CallbackQuery, deps: HandlerDeps) -> HandlerResult {
     let HandlerDeps { repos, .. } = deps;

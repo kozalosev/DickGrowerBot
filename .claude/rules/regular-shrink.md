@@ -90,7 +90,8 @@ growing. Everything below follows from that.
 * **A rejection teloxide has a variant for is final** (`scheduler::broadcasts::is_final`): Telegram
   thought about it and refused, so the same payload gets the same answer, and three attempts across
   199k chats is an outage rather than a hiccup. `ApiError::Unknown` stays retryable — Telegram's own
-  5xx answers arrive that way — unless its text says the chat is unreachable.
+  5xx answers arrive that way — unless its text says the chat is unreachable
+  (`errors::unreachable::is_chat_unreachable`, shared with the handlers; a muted bot counts).
 * **A summary left over from an earlier day is `expired`**, and the day is the key rather than an
   age. The run that queues a day's summaries clears the previous ones first
   (`scheduler::shrink::expire_superseded`, `shrink_date < current_date`), in batches of
