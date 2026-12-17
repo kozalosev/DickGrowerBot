@@ -1,11 +1,9 @@
 use domain_types::traits::SaturatingInto;
-use sqlx::{Pool, Postgres};
 use crate::{config, repo};
 use crate::domain::objects::GrowthResult;
 use crate::domain::primitives::{Debt, LengthChange, LoanPayout, PayoutRatio};
 use crate::repo::BorrowResult;
-use crate::repo::test::dicks::{create_dick, create_user};
-use crate::repo::test::{fresh_db, user_id, CHAT_ID, CHAT_ID_KIND, NAME, UID, USER_ID};
+use crate::repo::test::{create_dick, create_user, fresh_db, move_growths_to_yesterday, set_length, user_id, CHAT_ID, CHAT_ID_KIND, NAME, UID, USER_ID};
 use domain_types::literal;
 
 #[tokio::test]
@@ -111,14 +109,6 @@ async fn test_borrow_without_dick() {
     assert_eq!(borrow_result, BorrowResult::NotEligible);
 }
 
-async fn set_length(db: &Pool<Postgres>, uid: i64, chat_id: i64, length: i64) {
-    sqlx::query!("UPDATE Dicks SET length = $3 WHERE uid = $1 AND chat_id = (SELECT id FROM Chats WHERE chat_id = $2)",
-            uid, chat_id, length)
-        .execute(db)
-        .await
-        .expect("couldn't set the dick length directly");
-}
-
 /// A debt is a positive amount owed; the length it was borrowed against is its negation.
 fn length_of(debt: Debt) -> i64 {
     debt.saturating_into()
@@ -171,16 +161,12 @@ async fn a_payout_is_taken_with_the_growth_and_only_with_it() {
     assert!(refused.is_none());
     assert_eq!(debt_of(&loans).await, 10);
 
-    sqlx::query("UPDATE Dicks SET updated_at = updated_at - interval '1 day'")
-        .execute(&db)
-        .await.expect("couldn't move the last growth to yesterday");
+    move_growths_to_yesterday(&db).await;
     let rerolled = grow_paying(&dicks, payout, false).await;
     assert!(rerolled.is_some());
     assert_eq!(debt_of(&loans).await, 10);
 
-    sqlx::query("UPDATE Dicks SET updated_at = updated_at - interval '1 day'")
-        .execute(&db)
-        .await.expect("couldn't move the last growth to yesterday again");
+    move_growths_to_yesterday(&db).await;
     let grown = grow_paying(&dicks, payout, true).await;
     assert!(grown.is_some());
     assert_eq!(debt_of(&loans).await, 7);

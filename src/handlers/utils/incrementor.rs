@@ -447,7 +447,7 @@ mod test_incrementor {
     use crate::handlers::utils::{AdditionalChange, Incrementor, Perk, PerkContext, PerkOutcome};
     use crate::repo;
     use crate::repo::GrowthTx;
-    use crate::repo::test::{CHAT_ID_KIND, create_dick, create_user, fresh_db, UID, CHAT_ID, USER_ID};
+    use crate::repo::test::{create_dick, create_user, fresh_db, move_growths_to_yesterday, set_length, CHAT_ID, CHAT_ID_KIND, UID, USER_ID};
 
     #[tokio::test]
     async fn test_incrementor() {
@@ -488,9 +488,7 @@ mod test_incrementor {
         let loans = take_loan(&db, literal!(PayoutRatio = 0.9)).await;
         let mut incr = incrementor(&db, config.clone());
         incr.set_perks(vec![AnyPerk::LoanPayout(LoanPayoutPerk)]);
-        sqlx::query("UPDATE Dicks SET updated_at = updated_at - interval '1 day'")
-            .execute(&db)
-            .await.expect("couldn't move the last growth to yesterday");
+        move_growths_to_yesterday(&db).await;
         let mut growth_tx = begin(&dicks).await;
         let increment = incr.growth_increment(&mut growth_tx, DaysCount::new(10), &lang()).await;
         growth_tx.commit_growth(increment.total)
@@ -503,9 +501,7 @@ mod test_incrementor {
         let config = IncrementorConfig { growth_range: 4..=4, ..config };
         let mut incr = incrementor(&db, config);
         incr.set_perks(vec![AnyPerk::LoanPayout(LoanPayoutPerk)]);
-        sqlx::query("UPDATE Dicks SET updated_at = updated_at - interval '1 day'")
-            .execute(&db)
-            .await.expect("couldn't move the last growth to yesterday again");
+        move_growths_to_yesterday(&db).await;
         let mut growth_tx = begin(&dicks).await;
         let increment = incr.growth_increment(&mut growth_tx, DaysCount::new(10), &lang()).await;
         growth_tx.commit_growth(increment.total)
@@ -532,9 +528,8 @@ mod test_incrementor {
         });
         incr.set_perks(vec![AnyPerk::LoanPayout(LoanPayoutPerk)]);
         // borrowing has just brought the length back to zero, and a loan needs a negative one
-        sqlx::query("UPDATE Dicks SET length = -10, updated_at = updated_at - interval '1 day'")
-            .execute(&db)
-            .await.expect("couldn't move the last growth to yesterday");
+        set_length(&db, UID, CHAT_ID, -10).await;
+        move_growths_to_yesterday(&db).await;
 
         // the growth holds the dick and the loan, and the borrowing has to queue behind it
         let mut growth_tx = begin(&dicks).await;
@@ -561,14 +556,10 @@ mod test_incrementor {
 
     /// Replaces the loan of the dick with a new one of ten.
     async fn take_loan(db: &Pool<Postgres>, payout_ratio: PayoutRatio) -> repo::Loans {
-        sqlx::query("DELETE FROM Loans")
+        sqlx::query!("DELETE FROM Loans")
             .execute(db)
             .await.expect("couldn't remove the old loans");
-        sqlx::query("UPDATE Dicks SET length = -10 WHERE uid = $1 AND chat_id = (SELECT id FROM Chats WHERE chat_id = $2)")
-            .bind(UID)
-            .bind(CHAT_ID)
-            .execute(db)
-            .await.expect("couldn't set the length");
+        set_length(db, UID, CHAT_ID, -10).await;
         let loans = repo::Loans::new(db.clone(), &crate::config::AppConfig {
             loan_payout_ratio: payout_ratio,
             ..Default::default()

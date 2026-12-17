@@ -6,7 +6,7 @@ use crate::domain::primitives::chat::{ChatIdFull, ChatIdKind, ChatIdPartiality, 
 use crate::repo;
 use crate::repo::ChatMigrationOutcome;
 use crate::repo::test::{bonus_attempts_of, fresh_db, repos, CHAT_ID, UID, USER_ID};
-use crate::repo::test::dicks::create_user;
+use crate::repo::test::create_user;
 
 #[tokio::test]
 async fn chat_language_roundtrip() {

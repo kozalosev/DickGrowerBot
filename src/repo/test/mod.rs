@@ -13,25 +13,21 @@ mod broadcasts;
 mod deletions;
 mod perks;
 mod mentions;
+mod fixtures;
 
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
-use chrono::{DateTime, Utc};
 use tokio::sync::OnceCell;
 use reqwest::Url;
-use domain_types::traits::SaturatingInto;
 use sqlx::{Pool, Postgres};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::AssertSqlSafe;
 use crate::config::DatabaseConfig;
-use crate::domain::primitives::UserId;
-use crate::domain::primitives::chat::TelegramChatId;
 use crate::repo;
-use crate::repo::ChatIdKind;
 use crate::test_containers::{self, SharedContainer};
 
-pub use dicks::{create_user, create_dick};
+pub use fixtures::*;
 
 const POSTGRES_USER: &str = "test";
 const POSTGRES_PASSWORD: &str = "test_pw";
@@ -41,15 +37,6 @@ const TEMPLATE_DB: &str = "test_template";
 /// Prefix of the per-test databases, so they can be told apart from the two above and dropped.
 const TEST_DB_PREFIX: &str = "test_run";
 const POSTGRES_PORT: u16 = 5432;
-
-/// The raw column value, so that a test can do arithmetic on it and hand it to a query. The domain
-/// value is [`USER_ID`], and [`user_id`] makes one out of a computed number.
-pub const UID: i64 = 12345;
-pub const CHAT_ID: i64 = -67890;
-pub const NAME: &str = "test";
-
-pub const USER_ID: UserId = UserId::new(UID as u64);
-pub const CHAT_ID_KIND: ChatIdKind = ChatIdKind::ID(TelegramChatId::new(CHAT_ID));
 
 static CONTAINER: SharedContainer = SharedContainer::new(
         "postgres", "postgres", "latest", POSTGRES_PORT,
@@ -73,70 +60,6 @@ pub async fn fresh_db() -> Pool<Postgres> {
         .await
         .expect("the shared Postgres task failed");
     connect_and_migrate(url).await
-}
-
-/// A user id a test computes instead of writing down, like `UID + 1` or an id taken from a loop.
-/// Such a value is not known while the code is compiled, so `literal!` does not fit.
-pub fn user_id(value: i64) -> UserId {
-    UserId::new(value.saturating_into())
-}
-
-pub fn get_chat_id_and_dicks(db: &Pool<Postgres>) -> (ChatIdKind, repo::Dicks) {
-    let dicks = repo::Dicks::new(db.clone(), Default::default());
-    let chat_id = ChatIdKind::ID(TelegramChatId::new(CHAT_ID));
-    (chat_id, dicks)
-}
-
-/// Every repository over the same database, built the way `main` builds them.
-///
-/// Meant to be destructured, so a test names the repositories it wants and no more:
-/// `let repo::Repositories { users, dicks, .. } = repos(&db);`. A test that needs a repository
-/// configured differently — a feature toggle turned on — still builds that one itself.
-pub fn repos(db: &Pool<Postgres>) -> repo::Repositories {
-    repo::Repositories::new(db, &Default::default(), Default::default())
-}
-
-/// The `Chats.id` of [`CHAT_ID`], which is what every other table's `chat_id` column points at.
-pub async fn internal_chat_id(db: &Pool<Postgres>) -> i64 {
-    sqlx::query_scalar!("SELECT id FROM Chats WHERE chat_id = $1", CHAT_ID)
-        .fetch_one(db)
-        .await
-        .expect("couldn't resolve the internal chat id")
-}
-
-/// A chat with nothing but a Telegram id, for the tests that need a second one or a chat without
-/// any of the rows `create_or_grow` would bring with it.
-pub async fn create_chat(db: &Pool<Postgres>, telegram_id: i64) -> i64 {
-    sqlx::query_scalar!("INSERT INTO Chats (chat_id) VALUES ($1) RETURNING id", telegram_id)
-        .fetch_one(db)
-        .await
-        .expect("couldn't create the chat")
-}
-
-/// A dick inserted directly, with a length and an age of the test's choosing.
-///
-/// A direct `INSERT` is the only way to give one an age: every write in the repositories stamps
-/// `updated_at` with the current time or leaves it where it is.
-pub async fn seed_aged_dick(db: &Pool<Postgres>, internal_chat_id: i64, uid: i64, length: i64, days_ago: i32) {
-    sqlx::query!(
-        "INSERT INTO Dicks (uid, chat_id, length, updated_at) \
-            VALUES ($1, $2, $3, current_timestamp - make_interval(days => $4))",
-        uid, internal_chat_id, length, days_ago)
-        .execute(db)
-        .await
-        .expect("couldn't seed an aged dick");
-}
-
-/// A lease, or any other deadline, far enough out that nothing under test can outlive it.
-pub async fn bonus_attempts_of(db: &Pool<Postgres>, uid: i64, internal_chat_id: i64) -> i32 {
-    sqlx::query_scalar!("SELECT bonus_attempts FROM Dicks WHERE uid = $1 AND chat_id = $2", uid, internal_chat_id)
-        .fetch_one(db)
-        .await
-        .expect("couldn't read bonus_attempts")
-}
-
-pub fn far_future() -> DateTime<Utc> {
-    Utc::now() + Duration::from_mins(10)
 }
 
 /// One Postgres for the whole binary, reused across runs, with a database per test.

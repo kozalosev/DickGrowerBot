@@ -1,18 +1,12 @@
-use num_traits::ToPrimitive;
 use sqlx::{Pool, Postgres};
 use crate::config::FeatureToggles;
 use crate::domain::objects::{DickOfDayResult, GrowthResult};
-use crate::domain::primitives::{Bet, DaysCount, Length, LengthChange, Limit, Offset, Position, UserId};
+use crate::domain::primitives::{Bet, Limit, Offset, Position, UserId};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality};
 use crate::repo;
 use crate::repo::DickOfDayIntentStatus;
-use crate::repo::test::{bonus_attempts_of, fresh_db, get_chat_id_and_dicks, internal_chat_id, repos, seed_aged_dick, user_id, CHAT_ID_KIND, NAME, UID, USER_ID};
-
-const INACTIVITY_DAYS: DaysCount = DaysCount::new(7);
-
-fn increment_of(value: i64) -> LengthChange {
-    LengthChange::signed(value)
-}
+use crate::repo::test::{bonus_attempts_of, create_dick, create_user, create_user_and_dick_2, fresh_db, increment_of, internal_chat_id,
+    repos, seed_aged_dick, user_id, CHAT_ID_KIND, INACTIVITY_DAYS, NAME, UID, USER_ID};
 
 /// Crowns `user_id` and insists the election went through.
 async fn elect(
@@ -238,50 +232,6 @@ async fn test_pvp() {
         assert_eq!(gr2.pos_in_top, Some(Position::new(1)));
         assert_eq!(gr1.pos_in_top, Some(Position::new(2)));
     }
-}
-
-pub async fn create_user(db: &Pool<Postgres>) {
-    let users = repo::Users::new(db.clone());
-    users.create_or_update(USER_ID, NAME, None)
-        .await.expect("couldn't create a user");
-}
-
-pub async fn create_user_and_dick_2(db: &Pool<Postgres>, chat_id: &ChatIdPartiality, name: &str) {
-    create_another_user_and_dick(db, chat_id, 2, name, 1).await;
-}
-
-pub async fn create_another_user_and_dick(
-    db: &Pool<Postgres>,
-    chat_id: &ChatIdPartiality,
-    n: u8,
-    name: &str,
-    increment: i64,
-) {
-    assert!(n > 1);
-    let n = n.to_i64().expect("couldn't convert n to i64");
-
-    let repo::Repositories { users, dicks, .. } = repos(db);
-    let uid2 = user_id(UID + n - 1);
-    users.create_or_update(uid2, name, None)
-        .await.unwrap_or_else(|_| panic!("couldn't create a user #{n}"));
-    dicks.create_or_grow(uid2, chat_id, increment_of(increment))
-        .await.unwrap_or_else(|_| panic!("couldn't create a dick #{n}"));
-}
-
-pub async fn create_dick(db: &Pool<Postgres>) {
-    let (chat_id, dicks) = get_chat_id_and_dicks(db);
-    dicks.create_or_grow(USER_ID, &chat_id.into(), increment_of(0))
-        .await
-        .expect("couldn't create a dick");
-}
-
-pub async fn check_dick(db: &Pool<Postgres>, length: Length) {
-    let (chat_id, dicks) = get_chat_id_and_dicks(db);
-    let top = dicks.get_top(&chat_id, Offset::new(0), Limit::new(2), INACTIVITY_DAYS)
-        .await.expect("couldn't fetch the top");
-    assert_eq!(top.len(), 1);
-    assert_eq!(top[0].length, length);
-    assert_eq!(top[0].owner_name, NAME);
 }
 
 async fn check_top(dicks: &repo::Dicks, chat_id: &ChatIdKind, length: i64) {

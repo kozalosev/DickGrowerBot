@@ -4,7 +4,7 @@ use crate::{config, repo};
 use crate::config::Announcement;
 use crate::domain::primitives::{Counter, LanguageCode, SupportedLanguage};
 use crate::domain::primitives::SupportedLanguage::{EN, RU};
-use crate::repo::test::{dicks, fresh_db, CHAT_ID_KIND};
+use crate::repo::test::{create_user_and_dick_2, fresh_db, CHAT_ID_KIND};
 
 #[tokio::test]
 async fn test_configured() {
@@ -167,7 +167,7 @@ fn write_file(path: &str, content: &str) {
 /// A chat with a player in it, which is what an announcement needs to be shown to.
 async fn seed_chat_with_player(db: &Pool<Postgres>) {
     let chat_id_part = CHAT_ID_KIND.clone().into();
-    dicks::create_user_and_dick_2(db, &chat_id_part, "Ann").await;
+    create_user_and_dick_2(db, &chat_id_part, "Ann").await;
 }
 
 fn get_languages() -> [LanguageCode; 2] {

@@ -5,10 +5,9 @@ use crate::domain::objects::User;
 use crate::domain::primitives::{BonusPercent, DaysCount, LengthChange, Ratio, UserId, Username};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TelegramChatId};
 use crate::repo;
-use crate::repo::test::{fresh_db, repos, user_id, CHAT_ID, NAME, UID, USER_ID};
-use crate::repo::test::dicks::{create_another_user_and_dick, create_user_and_dick_2};
+use crate::repo::test::{create_another_user_and_dick, create_user_and_dick_2, fresh_db, repos, user_id, CHAT_ID, INACTIVITY_DAYS, NAME, UID,
+    USER_ID};
 
-const INACTIVITY_DAYS: DaysCount = DaysCount::new(7);
 const POOREST_BONUS: BonusPercent = BonusPercent::new(100);
 const RECENT_WINS_DAYS: DaysCount = DaysCount::new(5);
 /// The χ² of four outcomes (three degrees of freedom) that chance alone exceeds once in a million runs.

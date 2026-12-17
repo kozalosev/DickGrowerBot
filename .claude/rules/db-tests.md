@@ -6,6 +6,7 @@ paths:
   - "src/repo/test/chats.rs"
   - "src/repo/test/deletions.rs"
   - "src/repo/test/dicks.rs"
+  - "src/repo/test/fixtures.rs"
   - "src/repo/test/import.rs"
   - "src/repo/test/loans.rs"
   - "src/repo/test/mentions.rs"
@@ -57,3 +58,12 @@ This replaced one container per test: ~35s for the suite instead of ~75s. Don't 
 per-test or per-file container, and don't put the shared pool in a plain `static` without the
 runtime — both were tried and both fail in the ways described above.
 
+## Shared helpers
+
+A helper that tests in more than one file use goes into `src/repo/test/fixtures.rs`, with the
+shared constants (`UID`, `CHAT_ID`, `USER_ID`, …). `mod.rs` re-exports it whole, so every test,
+the handlers' included, imports from `crate::repo::test` and never from a sibling file. A helper
+that only one file needs stays at the bottom of that file.
+
+A query in a test is a macro (`query!`, `query_scalar!`), checked against the schema like any
+other. The runtime `sqlx::query` is for SQL that is built while the test runs or has to fail.
