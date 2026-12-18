@@ -239,7 +239,8 @@ pub async fn shrink_callback_handler(
     let lang_code = lang_resolver.execute().await;
     let edit_msg_req_params = callbacks::get_params_for_message_edit(&q)?;
     if !config.regular_shrink.enabled() {
-        return answer_callback_feature_disabled(bot, &q, edit_msg_req_params, lang_code).await
+        return answer_callback_feature_disabled(bot, &q, edit_msg_req_params, lang_code,
+            config.edit_flood_wait_budget).await
     }
 
     let data = ShrinkCallbackData::parse(&q).map_err(|e| anyhow!(e))?;
@@ -258,7 +259,8 @@ pub async fn shrink_callback_handler(
     if turn == PageTurn::TooLate {
         return send_error_callback_answer(bot, q, "self_destruction.too_late").await
     }
-    callbacks::answer_and_edit_page(&bot, &q, &edit_msg_req_params, page.lines, keyboard).await?;
+    callbacks::answer_and_edit_page(&bot, config.edit_flood_wait_budget, &q, &edit_msg_req_params, page.lines, keyboard)
+        .await?;
     Ok(())
 }
 

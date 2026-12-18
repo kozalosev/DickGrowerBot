@@ -147,7 +147,7 @@ pub async fn language_callback_handler(
     language_service: LanguageService,
     deps: HandlerDeps,
 ) -> HandlerResult {
-    let HandlerDeps { lang_resolver, .. } = deps;
+    let HandlerDeps { lang_resolver, config, .. } = deps;
     let lang_code = lang_resolver.execute().await;
     let data = LanguageCallbackData::parse(&query)?;
     let answer = check_invoked_by_owner_and_get_answer_params!(bot, query, data.uid,
@@ -179,7 +179,7 @@ pub async fn language_callback_handler(
         }
     };
 
-    callbacks::edit_message_text(&bot, edit_msg_params, text).await?;
+    callbacks::edit_message_text(&bot, config.edit_flood_wait_budget, edit_msg_params, text).await?;
     answer.await.ignore_moot()?;
     Ok(())
 }

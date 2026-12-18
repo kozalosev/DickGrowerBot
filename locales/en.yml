@@ -133,6 +133,7 @@ commands:
       start: "<b>%{name}</b> challenged the chat with a bet of <b>%{bet} cm</b>!"
       start_targeted: "<b>%{name}</b> challenged %{opponent} with a bet of <b>%{bet} cm</b>!"
       finish: "The winner is <b>%{winner_name}</b>! His dick is now <b>%{winner_length} cm</b> long. The loser's one is <b>%{loser_length}</b>.\nThe bet was <b>%{bet} cm</b>."
+      alert: "🏆 The winner is %{winner_name}! His dick is now %{winner_length} cm long, the loser's one is %{loser_length} cm. The bet was %{bet} cm."
       position:
         winner: "<b>%{name}</b>'s position in the top is <b>%{pos}</b>."
         loser: "<b>%{name}</b>'s position in the top is <b>%{pos}</b>."
@@ -275,6 +276,7 @@ errors:
   group_account: "You can't play on behalf of a group or channel — switch off anonymous mode and try again!"
   feature_disabled: "This feature is currently temporarily disabled."
   internal: "Something went wrong on my side. Try again in a few minutes."
+  flood_wait: "Telegram won't let me update this message right now. Wait %{seconds} s before pressing again."
   banned: "You can't play until %{date}. Write via /support if you think it's a mistake."
   banned_inline_title: "You are blocked"
   rate_limited: "Too many requests! Take a break and try again in a minute."

@@ -3,6 +3,7 @@ paths:
   - "src/telegram_observer.rs"
   - "src/errors/details.rs"
   - "src/errors/flat.rs"
+  - "src/errors/flood.rs"
   - "src/errors/handler.rs"
   - "src/errors/mod.rs"
   - "src/errors/moot.rs"
@@ -102,6 +103,43 @@ chat of the message it answers, and a failure there comes back as `handlers::Fai
 names that chat. `trace_updates` marks it only when that reply was refused this way and its chat
 is the update's. Any other refusal marks nothing. A request to another chat says nothing about
 this one, and a refused photo or edit may leave text allowed.
+
+## A flood wait on an edit
+
+```
+EDIT_FLOOD_WAIT_BUDGET=5s  # how long an edit may spend waiting out flood waits in all; 0 => never retried
+```
+
+Edits pass by the `Throttle` (see `throttle.md`), yet Telegram limits them too: about 20 a minute
+in a group, and a button pressed again and again gets there. The refusal is a
+`RequestError::RetryAfter`, and nothing waits it out unless the handler does. So every edit a
+handler makes goes through `errors::flood::RetryFloodWait::retrying`, before `ignore_moot`: after
+each wait the edit is sent again, for as long as the waits fit in the budget. The wait that doesn't
+fit comes back as the error. Each wait that is sat through is logged at `info`
+(`waiting out a flood wait`, `retry_after`), which is what to read the budget off.
+
+**The budget is a time, not a count**, because what it guards is time. A button press is answered
+only after the edit, and Telegram stops accepting the answer after a while (`stale_query`); the
+fallback alert below would then be lost without a word. While the handler sleeps, the updates
+queued behind it in the chat wait too (see `dispatcher.md`). A count of retries bounds neither: it
+multiplies with the longest wait allowed. A wait of zero is taken as a second, so a run of them
+still spends the budget.
+
+**The user still learns the outcome.** An edit that ends in a flood wait has nothing to show, so
+the outcome goes into the answer to the query as an alert, `flood::FallBackToAlert`. A PvP
+battle (`CallbackResult::EditMessage`'s `alert`, `commands.pvp.results.alert`) and a confirmed loan
+do this: both have changed the database by then, and the alert is the only place left to say what
+happened. An alert holds 200 UTF-16 units, so `fit_alert` cuts the text to that. Every other
+handler lets the error go, and `trace_updates` answers it.
+
+**It is neither a failure nor moot.** `trace_updates` finds the wait anywhere in the cause chain
+(`flood::find`) and logs `telegram limits the requests in the chat` at `warn` with `retry_after`,
+instead of `an update failed`; the sender gets `errors.flood_wait` with the seconds, not
+`errors.internal`. `is_failure` leaves it out too, so autometrics counts the handler `ok`. Every
+refusal is still `telegram_request_errors_total{kind="rate_limited"}`.
+
+A paging callback (`answer_and_edit_page`) answers the query alongside the edit, so the apology
+comes too late there and is dropped at `debug`: the page simply stays as it was.
 
 ## An id of an unexpected shape
 

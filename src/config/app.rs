@@ -36,6 +36,8 @@ pub struct AppConfig {
     /// How long a command may wait to reach the bot before it is dropped unanswered; zero keeps
     /// every one.
     pub command_max_age: Duration,
+    /// How long an edit may spend waiting out Telegram's flood waits in all; zero never retries.
+    pub edit_flood_wait_budget: Duration,
 }
 
 #[derive(Clone)]
@@ -146,6 +148,7 @@ impl AppConfig {
             caches: CachesConfig::from_env(),
             rate_limit: RateLimitConfig::from_env(),
             command_max_age: env_duration!("COMMAND_MAX_AGE", or = mins(10)),
+            edit_flood_wait_budget: env_duration!("EDIT_FLOOD_WAIT_BUDGET", or = secs(5)),
         }
     }
 }

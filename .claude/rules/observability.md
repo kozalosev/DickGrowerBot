@@ -3,6 +3,7 @@ paths:
   - "src/observability.rs"
   - "src/errors/details.rs"
   - "src/errors/flat.rs"
+  - "src/errors/flood.rs"
   - "src/errors/handler.rs"
   - "src/errors/mod.rs"
   - "src/errors/moot.rs"
@@ -107,7 +108,8 @@ is the one Telegram reports for the user, since resolving the chat's would need 
 has probably just failed. For the same reason the reply doesn't delete itself: scheduling that is a
 database write. An inline query gets nothing, and a plain group message the bot ignores gets
 nothing either. Neither does a chat that doesn't let the bot write: that is logged at `info`
-rather than as a failure (see `telegram-api.md`). A fallback that can't be sent is logged at `debug` only, so an outage of Telegram
+rather than as a failure (see `telegram-api.md`), and a flood wait gets
+`errors.flood_wait` with the seconds to wait instead of the apology, logged at `warn`. A fallback that can't be sent is logged at `debug` only, so an outage of Telegram
 itself doesn't log each update twice. What it can't recover is the finer fields of the repo's own span (`topic_id`, a loan's id).
 
 **The `update` span is what ties the records of one update together.** It is the root of the

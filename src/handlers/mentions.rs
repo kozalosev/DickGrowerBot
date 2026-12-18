@@ -67,7 +67,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
 #[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn mentions_callback_handler(bot: ThrottledBot, query: CallbackQuery, deps: HandlerDeps) -> HandlerResult {
-    let HandlerDeps { repos, lang_resolver, .. } = deps;
+    let HandlerDeps { repos, config, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
     let uid = UserId::from(&query.from);
 
@@ -76,8 +76,8 @@ pub async fn mentions_callback_handler(bot: ThrottledBot, query: CallbackQuery, 
             repos.users.set_shrink_mentions_enabled(uid, enabled).await?;
             metrics::CMD_MENTIONS.finished();
             let params = callbacks::get_params_for_message_edit(&query)?;
-            callbacks::answer_and_edit_page(&bot, &query, &params, render_state(enabled, &lang_code),
-                build_keyboard(enabled, &lang_code)).await?;
+            callbacks::answer_and_edit_page(&bot, config.edit_flood_wait_budget, &query, &params,
+                render_state(enabled, &lang_code), build_keyboard(enabled, &lang_code)).await?;
         },
         MentionsCallbackData::ToggleHere => {
             let message = query.message.as_ref()

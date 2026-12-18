@@ -8,6 +8,7 @@ use teloxide::prelude::{CallbackQuery, Message, UserId};
 use teloxide::requests::Requester;
 use teloxide::types::ReplyMarkup;
 use callbacks::{EditMessageReqParamsKind, InvalidCallbackData};
+use crate::errors::flood::{FallBackToAlert, RetryFloodWait};
 use crate::errors::moot::IgnoreMoot;
 use crate::config::ThrottledBot;
 
@@ -162,8 +163,10 @@ pub async fn loan_callback_handler(
                 EditMessageReqParamsKind::Chat(chat_id, message_id) => {
                     let borrow_result = repos.loans.borrow(data.uid.into(), &chat_id.into(), debt).await?;
                     let updated_text = borrow_result_to_text(borrow_result, &lang_code);
-                    bot.edit_message_text(chat_id, message_id, updated_text)
-                        .await.ignore_moot()?;
+                    bot.edit_message_text(chat_id, message_id, updated_text.clone())
+                        .retrying(config.edit_flood_wait_budget)
+                        .await.ignore_moot()
+                        .fall_back_to_alert(&mut answer, &updated_text)?
                 }
                 EditMessageReqParamsKind::Inline { chat_instance, inline_message_id } => {
                     let maybe_chat_id = try_resolve_chat_id(&inline_message_id)
@@ -180,15 +183,17 @@ pub async fn loan_callback_handler(
 
                     let borrow_result = repos.loans.borrow(data.uid.into(), &chat_id.kind(), debt).await?;
                     let updated_text = borrow_result_to_text(borrow_result, &lang_code);
-                    bot.edit_message_text_inline(inline_message_id, updated_text)
-                        .await.ignore_moot()?;
+                    bot.edit_message_text_inline(inline_message_id, updated_text.clone())
+                        .retrying(config.edit_flood_wait_budget)
+                        .await.ignore_moot()
+                        .fall_back_to_alert(&mut answer, &updated_text)?
                 }
             }
         }
         LoanCallbackAction::Confirmed { .. } => {
             metrics::CMD_LOAN_REJECTED.rejected(RejectionReason::PayoutRatioChanged);
             let updated_text = t!("commands.loan.callback.payout_ratio_changed", locale = &lang_code);
-            callbacks::edit_message_text(&bot, edit_msg_params, updated_text).await?;
+            callbacks::edit_message_text(&bot, config.edit_flood_wait_budget, edit_msg_params, updated_text).await?;
         }
         LoanCallbackAction::Refused => {
             let updated_text = t!("commands.loan.callback.refused", locale = &lang_code);
@@ -200,11 +205,13 @@ pub async fn loan_callback_handler(
                         .is_err();
                     if unable_to_delete_message {
                         bot.edit_message_text(chat_id, message_id, updated_text)
+                            .retrying(config.edit_flood_wait_budget)
                             .await.ignore_moot()?;
                     }
                 }
                 EditMessageReqParamsKind::Inline { inline_message_id, .. } => {
                     bot.edit_message_text_inline(inline_message_id, updated_text)
+                        .retrying(config.edit_flood_wait_budget)
                         .await.ignore_moot()?;
                 }
             }

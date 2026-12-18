@@ -194,7 +194,7 @@ pub fn promo_callback_filter(query: CallbackQuery) -> bool {
 #[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn promo_callback_handler(bot: ThrottledBot, query: CallbackQuery, deps: HandlerDeps) -> HandlerResult {
-    let HandlerDeps { repos, lang_resolver, .. } = deps;
+    let HandlerDeps { repos, config, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
     let text = match PromoCallbackData::parse(&query)? {
         PromoCallbackData::Confirm(code) => activate(repos.promo, &query.from, &code, &lang_code).await?.answer,
@@ -202,7 +202,7 @@ pub async fn promo_callback_handler(bot: ThrottledBot, query: CallbackQuery, dep
     };
     let params = callbacks::get_params_for_message_edit(&query)?;
     bot.answer_callback_query(query.id).await.ignore_moot()?;
-    callbacks::edit_message_text_with_keyboard(&bot, params, text, None).await?;
+    callbacks::edit_message_text_with_keyboard(&bot, config.edit_flood_wait_budget, params, text, None).await?;
     Ok(())
 }
 

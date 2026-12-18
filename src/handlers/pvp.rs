@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
+use std::time::Duration;
 use autometrics::autometrics;
 use anyhow::{anyhow, Context};
 use domain_types::traits::SaturatingInto;
@@ -27,6 +28,7 @@ use crate::config::{BattlesFeatureToggles, MessageGroup};
 use crate::domain::objects::{BattleStats, GrowthResult, User, WinRateAware};
 use crate::domain::primitives::{Bet, CharCount, LanguageCode, LengthChange, LoanPayout, UserId, DisplayName, Username};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, InlineMessageId, TelegramChatId};
+use crate::errors::flood::RetryFloodWait;
 use crate::errors::moot::IgnoreMoot;
 use crate::errors::flat::flat;
 use crate::errors::unreachable::is_failure;
@@ -377,7 +379,7 @@ pub async fn pvp_inline_chosen_handler(
     let Some(inline_message_id) = result.inline_message_id.map(InlineMessageId::new) else {
         return Ok(())
     };
-    let AppConfig { features, pvp_default_bet, .. } = config;
+    let AppConfig { features, pvp_default_bet, edit_flood_wait_budget, .. } = config;
     let lang_code = lang_resolver.execute().await;
     let chat = determine_offer_chat(features, &inline_message_id);
     let bet = inline_bet(&result.query, pvp_default_bet)
@@ -388,7 +390,7 @@ pub async fn pvp_inline_chosen_handler(
     if can_afford(&repos, features.pvp, &chat, result.from.id.into(), bet).await? {
         schedule_offer(&self_destruction, inline_message_id, chat, &texts).await;
     } else {
-        refuse_offer(&bot, &self_destruction, inline_message_id, chat, &texts).await?;
+        refuse_offer(&bot, edit_flood_wait_budget, &self_destruction, inline_message_id, chat, &texts).await?;
     }
     Ok(())
 }
@@ -406,6 +408,7 @@ pub async fn pvp_callback_handler(
     deps: HandlerDeps,
 ) -> HandlerResult {
     let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
+    let flood_wait_budget = config.edit_flood_wait_budget;
     let lang_code = lang_resolver.execute().await;
     let chat_id: ChatIdPartiality = query.message.as_ref()
         .map(|msg| msg.chat().id)
@@ -449,7 +452,7 @@ pub async fn pvp_callback_handler(
             self_destruction.cancel_inline(InlineMessageId::new(inline_message_id.clone())).await,
         (None, None) => {},
     };
-    attack_result.apply(bot, query).await?;
+    attack_result.apply(bot, query, flood_wait_budget).await?;
 
     metrics::CMD_PVP_COUNTER.inline.inc();
     Ok(())
@@ -598,6 +601,9 @@ async fn pvp_impl_attack(
         let loser_info = get_user_info(&p.repos.users, loser, &acceptor).await?;
         let main_part = t!("commands.pvp.results.finish", locale = &p.lang_code,
             winner_name = winner_info.name.escaped(), winner_length = winner_res.new_length, loser_length = loser_res.new_length, bet = bet);
+        let alert = t!("commands.pvp.results.alert", locale = &p.lang_code,
+            winner_name = winner_info.name.value(), winner_length = winner_res.new_length, loser_length = loser_res.new_length, bet = bet)
+            .into_owned();
         let text = if let (Some(winner_pos), Some(loser_pos)) = (winner_res.pos_in_top, loser_res.pos_in_top) {
             let winner_pos = t!("commands.pvp.results.position.winner", locale = &p.lang_code, name = winner_info.name.escaped(), pos = winner_pos);
             let loser_pos = t!("commands.pvp.results.position.loser", locale = &p.lang_code, name = loser_info.name.escaped(), pos = loser_pos);
@@ -605,11 +611,19 @@ async fn pvp_impl_attack(
         } else {
             main_part.to_string()
         };
-        CallbackResult::EditMessage(format!("{text}{withheld_part}{battle_stats}"), None)
+        CallbackResult::EditMessage {
+            text: format!("{text}{withheld_part}{battle_stats}"),
+            keyboard: None,
+            alert,
+        }
     } else if enough_acceptor {
         metrics::CMD_PVP_REJECTED.rejected(RejectionReason::NotEnoughInitiator);
         let text = t!("commands.pvp.errors.not_enough.initiator", locale = &p.lang_code).into_owned();
-        CallbackResult::EditMessage(text, None)
+        CallbackResult::EditMessage {
+            alert: text.clone(),
+            text,
+            keyboard: None,
+        }
     } else {
         metrics::CMD_PVP_REJECTED.rejected(RejectionReason::NotEnoughAcceptor);
         let text = t!("commands.pvp.errors.not_enough.acceptor", locale = &p.lang_code).into_owned();
@@ -700,6 +714,7 @@ async fn schedule_offer(
 /// button away.
 async fn refuse_offer(
     bot: &ThrottledBot,
+    flood_wait_budget: Duration,
     self_destruction: &SelfDestructionService,
     inline_message_id: InlineMessageId,
     chat: Option<ChatIdKind>,
@@ -710,6 +725,7 @@ async fn refuse_offer(
     let char_count = CharCount::of(&text);
     bot.edit_message_text_inline(inline_message_id.value(), text)
         .parse_mode(ParseMode::Html)
+        .retrying(flood_wait_budget)
         .await
         .ignore_moot()
         .context("couldn't refuse the inline PvP offer")?;

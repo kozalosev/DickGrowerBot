@@ -22,6 +22,7 @@ pub mod rights;
 pub mod titles;
 pub mod info;
 
+use std::time::Duration;
 use derive_more::Constructor;
 use reqwest::Url;
 use rust_i18n::t;
@@ -52,6 +53,7 @@ use crate::errors::moot::IgnoreMoot;
 use crate::config::{AppConfig, MessageGroup, ThrottledBot};
 use crate::domain::primitives::LanguageCode;
 use crate::errors::flat::flat;
+use crate::errors::flood::{FallBackToAlert, RetryFloodWait};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, NoCallbackData};
 use crate::handlers::utils::disabled_link_preview;
 use crate::handlers::utils::SelfDestructionService;
@@ -93,36 +95,48 @@ pub(crate) struct TaggedReply {
 }
 
 pub enum CallbackResult {
-    EditMessage(String, Option<InlineKeyboardMarkup>),
+    /// The message takes `text` and `keyboard`. `alert` is the outcome in plain text, shown instead
+    /// when Telegram won't let the message be edited for a while.
+    EditMessage {
+        text: String,
+        keyboard: Option<InlineKeyboardMarkup>,
+        alert: String,
+    },
     ShowError(String),
 }
 
 impl CallbackResult {
-    pub async fn apply(self, bot: ThrottledBot, callback_query: CallbackQuery) -> anyhow::Result<()> {
-        let answer_req = bot.answer_callback_query(callback_query.id);
+    pub async fn apply(
+        self,
+        bot: ThrottledBot,
+        callback_query: CallbackQuery,
+        flood_wait_budget: Duration,
+    ) -> anyhow::Result<()> {
+        let mut answer_req = bot.answer_callback_query(callback_query.id);
         match self {
-            CallbackResult::EditMessage(text, keyboard) => {
-                if let Some(message) = callback_query.message {
+            CallbackResult::EditMessage { text, keyboard, alert } => {
+                let edited = if let Some(message) = callback_query.message {
                     let mut edit_req = bot.edit_message_text(message.chat().id, message.id(), text)
                         .parse_mode(Html)
                         .link_preview_options(disabled_link_preview());
                     edit_req.reply_markup = keyboard;
-
-                    edit_req.await
+                    edit_req.retrying(flood_wait_budget).await
                         .ignore_moot()
-                        .inspect_err(|err| tracing::error!(chat_id = %message.chat().id, message_id = %message.id(), error = flat!(err),
-                            "couldn't edit the message"))?;
+                        .inspect_err(|err| log_failed_edit(err, || tracing::error!(chat_id = %message.chat().id,
+                            message_id = %message.id(), error = flat!(err), "couldn't edit the message")))
                 } else if let Some(inline_message_id) = callback_query.inline_message_id {
                     let mut edit_req = bot.edit_message_text_inline(&inline_message_id, text)
                         .parse_mode(Html)
                         .disable_web_page_preview(true);
                     edit_req.reply_markup = keyboard;
-
-                    edit_req.await
+                    edit_req.retrying(flood_wait_budget).await
                         .ignore_moot()
-                        .inspect_err(|err| tracing::error!(inline_message_id = %inline_message_id, error = flat!(err),
-                            "couldn't edit the inline message"))?;
+                        .inspect_err(|err| log_failed_edit(err, || tracing::error!(inline_message_id = %inline_message_id,
+                            error = flat!(err), "couldn't edit the inline message")))
+                } else {
+                    Ok(())
                 };
+                edited.fall_back_to_alert(&mut answer_req, &alert)?;
                 answer_req.await.ignore_moot()?;
             },
             CallbackResult::ShowError(err) => {
@@ -133,6 +147,13 @@ impl CallbackResult {
             }
         };
         Ok(())
+    }
+}
+
+/// Logs a failed edit unless it was a flood wait, which the caller still has a way around.
+fn log_failed_edit(error: &RequestError, log: impl FnOnce()) {
+    if !matches!(error, RequestError::RetryAfter(_)) {
+        log()
     }
 }
 
@@ -265,6 +286,7 @@ pub(crate) async fn answer_callback_feature_disabled(
     q: &CallbackQuery,
     edit_msg_req_params: utils::callbacks::EditMessageReqParamsKind,
     lang_code: LanguageCode,
+    flood_wait_budget: Duration,
 ) -> HandlerResult {
     let mut answer = bot.answer_callback_query(q.id.clone());
     answer.show_alert.replace(true);
@@ -274,9 +296,11 @@ pub(crate) async fn answer_callback_feature_disabled(
     match edit_msg_req_params {
         utils::callbacks::EditMessageReqParamsKind::Chat(chat_id, message_id) =>
             bot.edit_message_reply_markup(chat_id, message_id)
+                .retrying(flood_wait_budget)
                 .await.ignore_moot()?,
         utils::callbacks::EditMessageReqParamsKind::Inline { inline_message_id, .. } =>
             bot.edit_message_reply_markup_inline(inline_message_id)
+                .retrying(flood_wait_budget)
                 .await.ignore_moot()?
     };
     Ok(())

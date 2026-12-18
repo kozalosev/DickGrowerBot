@@ -26,6 +26,7 @@ worker is not bounded by it at all. That is teloxide's judgement, not an oversig
 limits are about sending, and a deletion produces no message and no notification. What bounds the
 worker is `MSG_SELFDESTRUCT_CONCURRENCY`. If that judgement is ever wrong, a 429 is not final: the
 row is postponed and tried again, and it shows as `telegram_request_errors_total{kind="rate_limited"}`.
+An edit a handler makes waits out a short flood wait itself (see `telegram-api.md`).
 
 ```
 THROTTLE_MESSAGES_PER_SEC_OVERALL=30
