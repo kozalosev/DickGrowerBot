@@ -106,24 +106,15 @@ this one, and a refused photo or edit may leave text allowed.
 
 ## A flood wait on an edit
 
-```
-EDIT_FLOOD_WAIT_BUDGET=5s  # how long an edit may spend waiting out flood waits in all; 0 => never retried
-```
-
 Edits pass by the `Throttle` (see `throttle.md`), yet Telegram limits them too: about 20 a minute
 in a group, and a button pressed again and again gets there. The refusal is a
-`RequestError::RetryAfter`, and nothing waits it out unless the handler does. So every edit a
-handler makes goes through `errors::flood::RetryFloodWait::retrying`, before `ignore_moot`: after
-each wait the edit is sent again, for as long as the waits fit in the budget. The wait that doesn't
-fit comes back as the error. Each wait that is sat through is logged at `info`
-(`waiting out a flood wait`, `retry_after`), which is what to read the budget off.
+`RequestError::RetryAfter`, and it comes back to the handler at once.
 
-**The budget is a time, not a count**, because what it guards is time. A button press is answered
-only after the edit, and Telegram stops accepting the answer after a while (`stale_query`); the
-fallback alert below would then be lost without a word. While the handler sleeps, the updates
-queued behind it in the chat wait too (see `dispatcher.md`). A count of retries bounds neither: it
-multiplies with the longest wait allowed. A wait of zero is taken as a second, so a run of them
-still spends the budget.
+**Nothing waits it out.** The waits Telegram gives on an edit are mostly tens of seconds, longer
+than a button press can wait for its answer, and while a handler sleeps the chat's other updates
+wait behind it (see `dispatcher.md`). Only about one in eight is a few seconds long.
+`telegram_request_duration_seconds{method="EditMessageText", outcome="rate_limited"}` shows how
+often they come, should a retry for the short ones ever seem worth it.
 
 **The user still learns the outcome.** An edit that ends in a flood wait has nothing to show, so
 the outcome goes into the answer to the query as an alert, `flood::FallBackToAlert`. A PvP

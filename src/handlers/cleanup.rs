@@ -101,13 +101,12 @@ pub async fn cleanup_callback_handler(
         .ok_or(anyhow!("a cleanup callback without an attached message"))?;
     let chat = message.chat().id;
     let chat_id: ChatIdPartiality = chat.into();
-    let flood_wait_budget = config.edit_flood_wait_budget;
     let config = config.self_destruction;
     let button = ButtonBuilder { uid: data.uid, lang_code: &lang_code };
 
     // Opening the delay list changes nothing yet, so it never touches the database.
     if let CleanupAction::Pick(group) = data.action {
-        delays(&config, group, &button).edit(&bot, flood_wait_budget, edit_msg_params).await?;
+        delays(&config, group, &button).edit(&bot, edit_msg_params).await?;
         answer.await.ignore_moot()?;
         return Ok(());
     }
@@ -120,7 +119,7 @@ pub async fn cleanup_callback_handler(
         && config.deletes_commands()
         && !self_destruction.may_delete_here(&bot, chat).await
     {
-        warning(&config, group, minutes, &button).edit(&bot, flood_wait_budget, edit_msg_params).await?;
+        warning(&config, group, minutes, &button).edit(&bot, edit_msg_params).await?;
         answer.await.ignore_moot()?;
         return Ok(());
     }
@@ -137,7 +136,7 @@ pub async fn cleanup_callback_handler(
         metrics::CMD_CLEANUP.finished();
     }
 
-    overview(&config, &settings, &button).edit(&bot, flood_wait_budget, edit_msg_params).await?;
+    overview(&config, &settings, &button).edit(&bot, edit_msg_params).await?;
     answer.await.ignore_moot()?;
     Ok(())
 }
@@ -151,13 +150,8 @@ struct Screen {
 
 impl Screen {
     /// Puts the screen in place of the message a press came from.
-    async fn edit(
-        self,
-        bot: &ThrottledBot,
-        flood_wait_budget: Duration,
-        params: EditMessageReqParamsKind,
-    ) -> Result<(), RequestError> {
-        callbacks::edit_message_text_with_keyboard(bot, flood_wait_budget, params, self.text, Some(self.keyboard)).await
+    async fn edit(self, bot: &ThrottledBot, params: EditMessageReqParamsKind) -> Result<(), RequestError> {
+        callbacks::edit_message_text_with_keyboard(bot, params, self.text, Some(self.keyboard)).await
     }
 }
 

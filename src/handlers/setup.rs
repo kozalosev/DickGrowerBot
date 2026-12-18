@@ -25,7 +25,6 @@ use rust_i18n::t;
 use teloxide::payloads::SendMessageSetters;
 use teloxide::prelude::{CallbackQuery, ChatId, Message, Requester};
 use teloxide::types::{ChatMemberUpdated, ChatMigration, InlineKeyboardButton, InlineKeyboardMarkup, ParseMode};
-use crate::errors::flood::RetryFloodWait;
 use crate::errors::moot::IgnoreMoot;
 use crate::errors::unreachable::is_failure;
 use crate::config::ThrottledBot;
@@ -157,7 +156,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
 #[autometrics(error_if = is_failure)]
 #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0))]
 pub async fn setup_callback_handler(bot: ThrottledBot, query: CallbackQuery, deps: HandlerDeps) -> HandlerResult {
-    let HandlerDeps { repos, config, .. } = deps;
+    let HandlerDeps { repos, .. } = deps;
     SetupCallbackData::parse(&query)?;
     let lang_code = LanguageCode::from_user(&query.from);
 
@@ -174,7 +173,6 @@ pub async fn setup_callback_handler(bot: ThrottledBot, query: CallbackQuery, dep
 
     bot.edit_message_text(message.chat().id, message.id(),
             t!("setup.activated", locale = &lang_code))
-        .retrying(config.edit_flood_wait_budget)
         .await.ignore_moot()?;
     bot.answer_callback_query(query.id).await.ignore_moot()?;
     Ok(())

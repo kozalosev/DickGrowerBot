@@ -12,7 +12,6 @@ use teloxide::payloads::AnswerInlineQuerySetters;
 use teloxide::requests::Requester;
 use teloxide::types::*;
 use teloxide::types::ParseMode::Html;
-use crate::errors::flood::RetryFloodWait;
 use crate::errors::moot::IgnoreMoot;
 use crate::config::{AppConfig, MessageGroup, ThrottledBot};
 use crate::domain::objects::InlineMessageIdInfo;
@@ -257,7 +256,6 @@ pub async fn inline_chosen_handler(
     deps: HandlerDeps,
 ) -> HandlerResult {
     let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
-    let flood_wait_budget = config.edit_flood_wait_budget;
     let lang_code = lang_resolver.execute().await;
     metrics::INLINE_COUNTER.finished();
 
@@ -290,7 +288,7 @@ pub async fn inline_chosen_handler(
             request.reply_markup = inline_result.keyboard;
             request.parse_mode.replace(Html);
             request.disable_web_page_preview.replace(true);
-            request.retrying(flood_wait_budget).await.ignore_moot()?;
+            request.await.ignore_moot()?;
 
             self_destruction.schedule_inline(inline_message_id, Some(chat_id.kind()),
                 inline_result.group, char_count, &lang_code).await;
@@ -309,7 +307,6 @@ pub async fn inline_callback_handler(
     deps: HandlerDeps,
 ) -> HandlerResult {
     let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
-    let flood_wait_budget = config.edit_flood_wait_budget;
     let lang_code = lang_resolver.execute().await;
     let mut answer = bot.answer_callback_query(query.id.clone());
 
@@ -335,7 +332,7 @@ pub async fn inline_callback_handler(
             edit.reply_markup = inline_result.keyboard;
             edit.parse_mode.replace(Html);
             edit.disable_web_page_preview.replace(true);
-            edit.retrying(flood_wait_budget).await.ignore_moot()?;
+            edit.await.ignore_moot()?;
 
             // Legacy groups send no chosen result. For them this is the first place the bot sees
             // the id. If the message is already scheduled, the insert does nothing.

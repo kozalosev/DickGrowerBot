@@ -73,7 +73,7 @@ pub async fn topics_callback_handler(
     topics: TopicPolicy,
     deps: HandlerDeps,
 ) -> HandlerResult {
-    let HandlerDeps { lang_resolver, config, .. } = deps;
+    let HandlerDeps { lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
     let data = TopicsCallbackData::parse(&query)?;
     let answer = check_invoked_by_owner_and_get_answer_params!(bot, query, data.uid,
@@ -93,7 +93,7 @@ pub async fn topics_callback_handler(
 
     let current = data.current;
     let keyboard = build_keyboard(&allowed, current, data.uid, &lang_code);
-    callbacks::edit_message_text_with_keyboard(&bot, config.edit_flood_wait_budget, edit_msg_params,
+    callbacks::edit_message_text_with_keyboard(&bot, edit_msg_params,
         render_state(&allowed, current, &lang_code), Some(keyboard)).await?;
     answer.await.ignore_moot()?;
     Ok(())

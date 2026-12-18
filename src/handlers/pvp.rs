@@ -2,7 +2,6 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
-use std::time::Duration;
 use autometrics::autometrics;
 use anyhow::{anyhow, Context};
 use domain_types::traits::SaturatingInto;
@@ -28,7 +27,6 @@ use crate::config::{BattlesFeatureToggles, MessageGroup};
 use crate::domain::objects::{BattleStats, GrowthResult, User, WinRateAware};
 use crate::domain::primitives::{Bet, CharCount, LanguageCode, LengthChange, LoanPayout, UserId, DisplayName, Username};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, InlineMessageId, TelegramChatId};
-use crate::errors::flood::RetryFloodWait;
 use crate::errors::moot::IgnoreMoot;
 use crate::errors::flat::flat;
 use crate::errors::unreachable::is_failure;
@@ -379,7 +377,7 @@ pub async fn pvp_inline_chosen_handler(
     let Some(inline_message_id) = result.inline_message_id.map(InlineMessageId::new) else {
         return Ok(())
     };
-    let AppConfig { features, pvp_default_bet, edit_flood_wait_budget, .. } = config;
+    let AppConfig { features, pvp_default_bet, .. } = config;
     let lang_code = lang_resolver.execute().await;
     let chat = determine_offer_chat(features, &inline_message_id);
     let bet = inline_bet(&result.query, pvp_default_bet)
@@ -390,7 +388,7 @@ pub async fn pvp_inline_chosen_handler(
     if can_afford(&repos, features.pvp, &chat, result.from.id.into(), bet).await? {
         schedule_offer(&self_destruction, inline_message_id, chat, &texts).await;
     } else {
-        refuse_offer(&bot, edit_flood_wait_budget, &self_destruction, inline_message_id, chat, &texts).await?;
+        refuse_offer(&bot, &self_destruction, inline_message_id, chat, &texts).await?;
     }
     Ok(())
 }
@@ -408,7 +406,6 @@ pub async fn pvp_callback_handler(
     deps: HandlerDeps,
 ) -> HandlerResult {
     let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
-    let flood_wait_budget = config.edit_flood_wait_budget;
     let lang_code = lang_resolver.execute().await;
     let chat_id: ChatIdPartiality = query.message.as_ref()
         .map(|msg| msg.chat().id)
@@ -452,7 +449,7 @@ pub async fn pvp_callback_handler(
             self_destruction.cancel_inline(InlineMessageId::new(inline_message_id.clone())).await,
         (None, None) => {},
     };
-    attack_result.apply(bot, query, flood_wait_budget).await?;
+    attack_result.apply(bot, query).await?;
 
     metrics::CMD_PVP_COUNTER.inline.inc();
     Ok(())
@@ -714,7 +711,6 @@ async fn schedule_offer(
 /// button away.
 async fn refuse_offer(
     bot: &ThrottledBot,
-    flood_wait_budget: Duration,
     self_destruction: &SelfDestructionService,
     inline_message_id: InlineMessageId,
     chat: Option<ChatIdKind>,
@@ -725,7 +721,6 @@ async fn refuse_offer(
     let char_count = CharCount::of(&text);
     bot.edit_message_text_inline(inline_message_id.value(), text)
         .parse_mode(ParseMode::Html)
-        .retrying(flood_wait_budget)
         .await
         .ignore_moot()
         .context("couldn't refuse the inline PvP offer")?;

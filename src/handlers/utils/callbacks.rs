@@ -1,6 +1,5 @@
 use std::future::IntoFuture;
 use std::str::{FromStr, Split};
-use std::time::Duration;
 use anyhow::Context;
 use derive_more::{Display, Error};
 use futures::future::join;
@@ -12,7 +11,6 @@ use teloxide::prelude::ChatId;
 use teloxide::requests::Requester;
 use teloxide::types::{CallbackQuery, InlineKeyboardMarkup, MessageId, ParseMode, UserId};
 use teloxide::RequestError;
-use crate::errors::flood::RetryFloodWait;
 use crate::errors::moot::IgnoreMoot;
 use crate::config::ThrottledBot;
 use crate::domain::primitives::chat::ChatIdKind;
@@ -167,7 +165,6 @@ pub fn get_params_for_message_edit(q: &CallbackQuery) -> Result<EditMessageReqPa
 /// regular chat messages and inline messages.
 pub async fn edit_message_text(
     bot: &ThrottledBot,
-    flood_wait_budget: Duration,
     params: EditMessageReqParamsKind,
     text: impl Into<String>,
 ) -> Result<(), RequestError> {
@@ -176,13 +173,11 @@ pub async fn edit_message_text(
         EditMessageReqParamsKind::Chat(chat_id, message_id) => {
             bot.edit_message_text(chat_id, message_id, text)
                 .link_preview_options(disabled_link_preview())
-                .retrying(flood_wait_budget)
                 .await.ignore_moot()?;
         }
         EditMessageReqParamsKind::Inline { inline_message_id, .. } => {
             bot.edit_message_text_inline(inline_message_id, text)
                 .disable_web_page_preview(true)
-                .retrying(flood_wait_budget)
                 .await.ignore_moot()?;
         }
     }
@@ -193,7 +188,6 @@ pub async fn edit_message_text(
 /// for a message whose buttons change along with what they say.
 pub async fn edit_message_text_with_keyboard(
     bot: &ThrottledBot,
-    flood_wait_budget: Duration,
     params: EditMessageReqParamsKind,
     text: impl Into<String>,
     keyboard: Option<InlineKeyboardMarkup>,
@@ -205,14 +199,14 @@ pub async fn edit_message_text_with_keyboard(
                 .parse_mode(Html)
                 .link_preview_options(disabled_link_preview());
             req.reply_markup = keyboard;
-            req.retrying(flood_wait_budget).await.ignore_moot()?;
+            req.await.ignore_moot()?;
         }
         EditMessageReqParamsKind::Inline { inline_message_id, .. } => {
             let mut req = bot.edit_message_text_inline(inline_message_id, text)
                 .parse_mode(Html)
                 .disable_web_page_preview(true);
             req.reply_markup = keyboard;
-            req.retrying(flood_wait_budget).await.ignore_moot()?;
+            req.await.ignore_moot()?;
         }
     }
     Ok(())
@@ -220,7 +214,6 @@ pub async fn edit_message_text_with_keyboard(
 
 pub async fn answer_and_edit_page(
     bot: &ThrottledBot,
-    flood_wait_budget: Duration,
     q: &CallbackQuery,
     params: &EditMessageReqParamsKind,
     text: impl Into<String>,
@@ -234,7 +227,7 @@ pub async fn answer_and_edit_page(
                 .reply_markup(keyboard);
             join(
                 bot.answer_callback_query(q.id.clone()).into_future(),
-                req.retrying(flood_wait_budget).map_ok(|_| ()),
+                req.into_future().map_ok(|_| ()),
             ).await
         },
         EditMessageReqParamsKind::Inline { inline_message_id, .. } => {
@@ -244,7 +237,7 @@ pub async fn answer_and_edit_page(
                 .reply_markup(keyboard);
             join(
                 bot.answer_callback_query(q.id.clone()).into_future(),
-                req.retrying(flood_wait_budget).map_ok(|_| ()),
+                req.into_future().map_ok(|_| ()),
             ).await
         }
     };
