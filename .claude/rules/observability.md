@@ -187,7 +187,10 @@ can't disagree with the binary it is in. That name is autometrics' and stays ins
 despite it, it is our version, not the library's (that one is the `autometrics_version` label). It
 can't be set at startup instead, since `AutometricsSettings` has no setter for it. A build without
 `BOT_VERSION` (`cargo build`, `task up`) reports `dev`. It is a build argument, not a setting:
-nothing in `.env` changes it. The series appears with the first
+nothing in `.env` changes it. The `commit` label comes the same way, from the `BOT_COMMIT` build
+argument (`github.sha` in `publish.yaml`) through `AUTOMETRICS_COMMIT`, and is empty without it. The
+Docker context has no `.git` (`.dockerignore`), so the commit can't be read from the repository
+while the image is built. The series appears with the first
 instrumented call. Its `service_name` and `repo_url`, which every `function_*` series carries too,
 are set in `main.rs` through `AutometricsSettings`: the library's defaults are `env!`s written
 inside it, so they name autometrics itself.

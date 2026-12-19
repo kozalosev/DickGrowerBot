@@ -9,6 +9,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let version = std::env::var("BOT_VERSION").unwrap_or_else(|_| "dev".to_owned());
     println!("cargo:rustc-env=AUTOMETRICS_VERSION={version}");
 
+    // The commit it was built from, the same way: `BOT_COMMIT` becomes `AUTOMETRICS_COMMIT`.
+    println!("cargo:rerun-if-env-changed=BOT_COMMIT");
+    if let Ok(commit) = std::env::var("BOT_COMMIT") {
+        println!("cargo:rustc-env=AUTOMETRICS_COMMIT={commit}");
+    }
+
     // Generate the gRPC client for the user-service microservice from the
     // vendored proto contract (the `user-service-proto` git submodule).
     // Requires `protoc` to be available at build time.

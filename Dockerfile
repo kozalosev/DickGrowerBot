@@ -39,8 +39,10 @@ COPY .sqlx/ .sqlx/
 COPY build.rs ./
 COPY user-service-proto/ user-service-proto/
 COPY Cargo.* ./
-# The release the binary reports; after the cook, so a new one doesn't rebuild the dependencies.
+# The release and the commit the binary reports; after the cook, so new ones don't rebuild the
+# dependencies.
 ARG BOT_VERSION=dev
+ARG BOT_COMMIT
 RUN cargo build --release && mv target/release/dick-grower-bot /dickGrowerBot
 
 FROM alpine:3.21
