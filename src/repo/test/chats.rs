@@ -303,6 +303,39 @@ async fn upsert_chat() {
 }
 
 #[tokio::test]
+async fn concurrent_upserts_create_one_chat() {
+    let db = fresh_db().await;
+    let chats = repo::Chats::new(db.clone(), Default::default());
+
+    let by_id = ChatIdPartiality::Specific(TelegramChatId::new(CHAT_ID).into());
+    upsert_concurrently(&chats, &by_id).await;
+    assert_eq!(chats_count(&db).await, 1, "by the id");
+
+    let by_instance = ChatIdPartiality::Specific(ChatIdKind::Instance(TelegramChatInstanceId::of("instance")));
+    upsert_concurrently(&chats, &by_instance).await;
+    assert_eq!(chats_count(&db).await, 2, "by the instance");
+}
+
+#[tokio::test]
+async fn concurrent_upserts_merge_once() {
+    let db = fresh_db().await;
+    let chats = repo::Chats::new(db.clone(), Default::default());
+    let full = ChatIdFull {
+        id: TelegramChatId::new(CHAT_ID),
+        instance: TelegramChatInstanceId::of("instance"),
+    };
+    sqlx::query!("INSERT INTO Chats (chat_id, chat_instance) VALUES ($1, NULL), (NULL, $2)",
+            full.id.value(), full.instance.value())
+        .execute(&db)
+        .await.expect("couldn't create the chats");
+
+    upsert_concurrently(&chats, &full.clone().to_partiality(Default::default())).await;
+
+    assert_eq!(chats_count(&db).await, 1);
+    check_chat(&chats, full.id, full.instance).await;
+}
+
+#[tokio::test]
 async fn is_anchored() {
     let db = fresh_db().await;
     let chats = repo::Chats::new(db.clone(), Default::default());
@@ -794,6 +827,23 @@ async fn two_separate_chats(db: &Pool<Postgres>, chats: &repo::Chats, full: Chat
         .await.expect("couldn't fetch the dick");
     assert_eq!(dick.len(), 1);
     assert_eq!(dick[0].length, 3);
+}
+
+/// Runs enough upserts of one chat at once for them to race, and expects all of them to succeed
+/// with the same row.
+async fn upsert_concurrently(chats: &repo::Chats, chat_id: &ChatIdPartiality) {
+    let ids = futures::future::join_all((0..8).map(|_| chats.upsert_chat(chat_id)))
+        .await
+        .into_iter()
+        .collect::<anyhow::Result<Vec<_>>>()
+        .expect("a concurrent upsert failed");
+    assert!(ids.windows(2).all(|pair| pair[0] == pair[1]), "the upserts returned different chats: {ids:?}");
+}
+
+async fn chats_count(db: &Pool<Postgres>) -> i64 {
+    sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM Chats"#)
+        .fetch_one(db)
+        .await.expect("couldn't count the chats")
 }
 
 async fn check_chat(chats: &repo::Chats, chat_id: TelegramChatId, inst: TelegramChatInstanceId) {

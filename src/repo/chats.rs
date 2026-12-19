@@ -427,6 +427,12 @@ repository!(Chats, with_feature_toggles,
         Ok(())
     }
 ,
+    /// Finds the chat's row, creating, completing or merging rows as needed.
+    ///
+    /// The lookup and the write that follows it would race between two upserts of the same chat,
+    /// and the row they race over may not exist yet, so a row lock can't help. An advisory lock
+    /// per identifier is taken first instead: an upsert waits for any other one that shares an
+    /// identifier with it, then sees what that one committed.
     #[autometrics]
     #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
     pub async fn upsert_chat(&self, chat_id: &ChatIdPartiality) -> anyhow::Result<InternalChatId> {
@@ -440,6 +446,7 @@ repository!(Chats, with_feature_toggles,
         let handled_in_chat = matches!(chat_id,
             ChatIdPartiality::Both(_, ChatIdSource::Database) | ChatIdPartiality::Specific(ChatIdKind::ID(_)));
         let mut tx = self.pool.begin().await?;
+        Self::lock_identifiers(&mut tx, id, instance).await?;
         let chats = sqlx::query_as!(Chat,
             r#"SELECT id AS "internal_id: InternalChatId", chat_id AS "chat_id: TelegramChatId",
                       chat_instance AS "chat_instance: TelegramChatInstanceId", is_unreachable
@@ -462,6 +469,33 @@ repository!(Chats, with_feature_toggles,
         }
         tx.commit().await?;
         Ok(internal_id)
+    }
+,
+    /// Takes the transaction's advisory locks on the chat's identifiers. The id always goes before
+    /// the instance, so two upserts holding one each can't wait on each other. The prefixes keep an
+    /// id and an instance spelled alike apart; a collision of the hashes only costs a wait.
+    #[autometrics]
+    #[tracing::instrument(skip_all)]
+    async fn lock_identifiers(
+        tx: &mut Transaction<'_, Postgres>,
+        chat_id: Option<TelegramChatId>,
+        chat_instance: Option<&TelegramChatInstanceId>,
+    ) -> anyhow::Result<()> {
+        if let Some(chat_id) = chat_id {
+            sqlx::query!("SELECT pg_advisory_xact_lock(hashtextextended('chat_id:' || $1::bigint, 0))",
+                    chat_id as TelegramChatId)
+                .execute(&mut **tx)
+                .await
+                .context("couldn't lock the id of the chat")?;
+        }
+        if let Some(chat_instance) = chat_instance {
+            sqlx::query!("SELECT pg_advisory_xact_lock(hashtextextended('chat_instance:' || $1::text, 0))",
+                    chat_instance as &TelegramChatInstanceId)
+                .execute(&mut **tx)
+                .await
+                .context("couldn't lock the instance of the chat")?;
+        }
+        Ok(())
     }
 ,
     /// Undoes [`Self::mark_unreachable`]. Runs inside the caller's transaction, so it can't clear
