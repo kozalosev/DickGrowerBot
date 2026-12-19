@@ -179,6 +179,12 @@ in `main.rs` (`autometrics::prometheus_exporter::init()`) and its output is appe
 existing `/metrics` endpoint in `src/metrics.rs`, alongside the `axum-prometheus` and custom
 counters — all scraped by Prometheus from the same port `8080` `/metrics` route.
 
+**The running release is `build_info{version}`**, always 1, which the dashboard shows. The version
+is compiled in: on a tag push `publish.yaml` passes the tag's `1.2.3` to the `Dockerfile` as the
+`BOT_VERSION` build argument, and `VERSION` in `main.rs` reads it with `option_env!`, so the number
+can't disagree with the binary it is in. A build without the argument (`cargo build`, `task up`)
+reports `dev`. It is a build argument, not a setting: nothing in `.env` changes it.
+
 **A panic is caught by a process-wide hook** (`observability::install_panic_hook`, called from
 `main.rs` right after `init_tracing`), not left to Rust's default. The default hook writes straight
 to stderr — outside `tracing` entirely, so a panic reached neither the console formatting nor the

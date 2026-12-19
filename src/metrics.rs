@@ -356,7 +356,19 @@ fn force_registration() {
     LazyLock::force(&DB_POOL_IDLE_SECONDS);
     LazyLock::force(&DB_POOL_ACQUIRE_SECONDS);
     LazyLock::force(&DB_POOL_CONNECTION_AGE_SECONDS);
+    LazyLock::force(&BUILD_INFO);
 }
+
+static BUILD_INFO: LazyLock<prometheus::IntGauge> = LazyLock::new(|| {
+    let opts = Opts::new("build_info", "always 1; its version label is the release of the running binary")
+        .const_label("version", crate::VERSION);
+    let gauge = prometheus::IntGauge::with_opts(opts)
+        .unwrap_or_else(|e| panic!("unable to create the build_info gauge: {e}"));
+    REGISTRY.register(Box::new(gauge.clone()))
+        .unwrap_or_else(|e| panic!("unable to register the build_info gauge: {e}"));
+    gauge.set(1);
+    gauge
+});
 
 static TASK_COLLECTOR_REGISTERED: LazyLock<()> = LazyLock::new(|| {
     REGISTRY.register(Box::new(tokio_metrics_collector::default_task_collector()))
