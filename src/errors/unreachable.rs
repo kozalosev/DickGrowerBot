@@ -4,6 +4,7 @@
 use std::error::Error;
 use std::ops::Deref;
 use teloxide::{ApiError, RequestError};
+use super::flood;
 
 /// The wordings teloxide has no variant for, in the form Telegram actually sends them, compared
 /// lower-cased. The first two are what a modern group returns instead of [`ApiError::BotKicked`],
@@ -52,15 +53,15 @@ pub fn find<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a RequestError> {
         .find(|error| is_chat_unreachable(error))
 }
 
-/// Whether `result` is a failure worth the name: an error, and not one of the refusals above.
-/// The `error_if` of a handler's `#[autometrics]`.
+/// Whether `result` is a failure worth the name: an error, and neither one of the refusals above
+/// nor a flood wait. The `error_if` of a handler's `#[autometrics]`.
 pub fn is_failure<T, E>(result: &Result<T, E>) -> bool
 where
     E: Deref<Target = dyn Error + Send + Sync + 'static>,
 {
     result.as_ref()
         .err()
-        .is_some_and(|error| find(error.deref()).is_none())
+        .is_some_and(|error| find(error.deref()).is_none() && flood::find(error.deref()).is_none())
 }
 
 #[cfg(test)]

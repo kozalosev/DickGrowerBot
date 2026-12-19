@@ -11,6 +11,7 @@ use domain_types::traits::SaturatingInto;
 use crate::config::MessageGroup;
 use crate::domain::objects::CompetitorBotKind;
 use crate::domain::primitives::{SupportedLanguage, Username};
+use crate::errors::flood::FloodWaitAnswer;
 use crate::errors::moot::Moot;
 use crate::repo::{BroadcastState, ChatMigrationOutcome, DeletionState, MessageKind};
 
@@ -62,6 +63,8 @@ pub static CMD_PVP_COUNTER: LazyLock<BothModesCounters> = LazyLock::new(||
     BothModesCounters::new("command_pvp_usage_total", "count of /pvp invocations"));
 pub static PVP_DOUBLE_ATTACKS_BLOCKED: LazyLock<Counter> = LazyLock::new(||
     Counter::new("pvp_double_attacks_blocked_total", "count of answers to a battle offer that were refused because another answer to the same offer was still being resolved. A user tapping twice is the ordinary cause; read it against command_pvp_usage_total{mode=\"inline\"}, which counts the answers that went through"));
+pub static FLOOD_WAIT_ANSWERS: LazyLock<FloodWaitAnswerCounter> = LazyLock::new(||
+    FloodWaitAnswerCounter::new("flood_wait_answers_total", "count of answers to a button press given in place of an edit Telegram refused with a flood wait: result_alert when an outcome was told in an alert, result_notification when a later press on an unshown battle result was refused again and told it in a notification, result_shown_later when a later press put that result on its message, apology when errors.flood_wait was answered instead of an outcome"));
 pub static CMD_STATS: LazyLock<BothModesCounters> = LazyLock::new(||
     BothModesCounters::new("command_stats_usage_total", "count of /stats invocations"));
 pub static CMD_SHRINKS: LazyLock<Counter> = LazyLock::new(||
@@ -299,6 +302,7 @@ fn force_registration() {
     LazyLock::force(&CMD_DOD_COUNTER);
     LazyLock::force(&CMD_PVP_COUNTER);
     LazyLock::force(&PVP_DOUBLE_ATTACKS_BLOCKED);
+    LazyLock::force(&FLOOD_WAIT_ANSWERS);
     LazyLock::force(&CMD_STATS);
     LazyLock::force(&CMD_SHRINKS);
     LazyLock::force(&CMD_IMPORT);
@@ -1064,6 +1068,29 @@ impl ChatMigrationCounter {
     /// Record what became of one migrated chat.
     pub fn record(&self, outcome: ChatMigrationOutcome) {
         self.0.counter(&[&outcome.to_string()]).inc()
+    }
+}
+
+/// Counts the answers given in place of an edit Telegram refused with a flood wait, by what was
+/// answered.
+pub struct FloodWaitAnswerCounter(CounterVec);
+
+impl FloodWaitAnswerCounter {
+    fn new(name: &str, help: &str) -> Self {
+        let vec = CounterVec::new(name, help, &["answer"]);
+        for answer in FloodWaitAnswer::iter() {
+            vec.counter(&[&answer.to_string()]);
+        }
+        Self(vec)
+    }
+
+    pub fn record(&self, answer: FloodWaitAnswer) {
+        self.0.counter(&[&answer.to_string()]).inc()
+    }
+
+    #[cfg(test)]
+    pub fn count(&self, answer: FloodWaitAnswer) -> u64 {
+        self.0.counter(&[&answer.to_string()]).0.get()
     }
 }
 

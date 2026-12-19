@@ -133,6 +133,7 @@ commands:
       start: "<b>%{name}</b> ha sfidato il gruppo con una scommessa di <b>%{bet} cm</b>!"
       start_targeted: "<b>%{name}</b> ha sfidato %{opponent} con una scommessa di <b>%{bet} cm</b>!"
       finish: "Il vincitore è <b>%{winner_name}</b>! Il suo pisello ora è lungo <b>%{winner_length} cm</b>. Quello del giocatore perdente è ora di <b>%{loser_length}</b>.\nLa scommessa era di <b>%{bet} cm</b>."
+      alert: "🏆 Il vincitore è %{winner_name}! Il suo pisello ora è lungo %{winner_length} cm, quello del perdente %{loser_length} cm. La scommessa era di %{bet} cm."
       position:
         winner: "La posizione nella classifica di <b>%{name}</b> è <b>%{pos}</b>."
         loser: "La posizione nella classifica di <b>%{name}</b> è <b>%{pos}</b>."
@@ -275,6 +276,7 @@ errors:
   group_account: "Non puoi giocare per conto di un gruppo o canale — disattiva la modalità anonima e riprova!"
   feature_disabled: "Questa funzione non è al momento disponibile."
   internal: "Qualcosa non ha funzionato da parte mia. Riprova tra qualche minuto."
+  flood_wait: "Telegram per ora non mi lascia aggiornare questo messaggio. Aspetta %{seconds} s prima di premere di nuovo."
   banned: "Non puoi giocare fino al %{date}. Se pensi sia un errore, scrivi con /support."
   banned_inline_title: "Sei bloccato"
   rate_limited: "Troppe richieste! Fai una pausa e riprova tra un minuto."

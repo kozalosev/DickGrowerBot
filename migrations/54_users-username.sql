@@ -5,7 +5,7 @@ ALTER TABLE Users ADD COLUMN IF NOT EXISTS username varchar(32)
 
 -- Telegram compares usernames ignoring case, and one belongs to one account at a time. A username
 -- seen on a new account is taken off the one that held it before, in the same transaction.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON Users (lower(username));
+CREATE UNIQUE INDEX IF NOT EXISTS users_idx_username ON Users (lower(username));
 
 -- Deletes every row the user owns and blocks them for p_ban_days.
 --

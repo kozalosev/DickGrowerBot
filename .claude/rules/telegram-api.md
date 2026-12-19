@@ -3,6 +3,7 @@ paths:
   - "src/telegram_observer.rs"
   - "src/errors/details.rs"
   - "src/errors/flat.rs"
+  - "src/errors/flood.rs"
   - "src/errors/handler.rs"
   - "src/errors/mod.rs"
   - "src/errors/moot.rs"
@@ -102,6 +103,39 @@ chat of the message it answers, and a failure there comes back as `handlers::Fai
 names that chat. `trace_updates` marks it only when that reply was refused this way and its chat
 is the update's. Any other refusal marks nothing. A request to another chat says nothing about
 this one, and a refused photo or edit may leave text allowed.
+
+## A flood wait on an edit
+
+Edits pass by the `Throttle` (see `throttle.md`), yet Telegram limits them too: about 20 a minute
+in a group, and a button pressed again and again gets there. The refusal is a
+`RequestError::RetryAfter`, and it comes back to the handler at once.
+
+**Nothing waits it out.** The waits Telegram gives on an edit are mostly tens of seconds, longer
+than a button press can wait for its answer, and while a handler sleeps the chat's other updates
+wait behind it (see `dispatcher.md`). Only about one in eight is a few seconds long.
+`telegram_request_duration_seconds{method="EditMessageText", outcome="rate_limited"}` shows how
+often they come, should a retry for the short ones ever seem worth it.
+
+**The user still learns the outcome.** An edit that ends in a flood wait has nothing to show, so
+the outcome goes into the answer to the query as an alert, `flood::FallBackToAlert`. A PvP
+battle (`commands.pvp.results.alert`) and a confirmed loan do this: both have changed the database
+by then, and the alert is the only place left to say what happened. An alert holds 200 UTF-16
+units, so `fit_alert` cuts the text to that. Every other handler lets the error go, and
+`trace_updates` answers it. What the next press on a battle's offer does is in `pvp.md`.
+
+**It is neither a failure nor moot.** `trace_updates` finds the wait anywhere in the cause chain
+(`flood::find`) and logs `telegram limits the requests in the chat` at `warn` with `retry_after`,
+instead of `an update failed`; the sender gets `errors.flood_wait` with the seconds, not
+`errors.internal`. `is_failure` leaves it out too, so autometrics counts the handler `ok`. Every
+refusal is still `telegram_request_errors_total{kind="rate_limited"}`.
+
+`flood_wait_answers_total{answer}` counts what was answered instead, and the "Flood-wait answers"
+panel shows it: `result_alert` for an outcome told in an alert, `result_notification` and
+`result_shown_later` for later presses on an unshown battle result, `apology` for
+`errors.flood_wait`.
+
+A paging callback (`answer_and_edit_page`) answers the query alongside the edit, so the apology
+comes too late there and is dropped at `debug`: the page simply stays as it was.
 
 ## An id of an unexpected shape
 

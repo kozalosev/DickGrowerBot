@@ -133,6 +133,7 @@ commands:
       start: "<b>%{name}</b> 向聊天发起了一个<b>%{bet} 厘米</b>的挑战！"
       start_targeted: "<b>%{name}</b> 向 %{opponent} 发起了一个<b>%{bet} 厘米</b>的挑战！"
       finish: "胜利者是<b>%{winner_name}</b>！他的丁丁现在长度为<b>%{winner_length} 厘米</b>。失败者的丁丁长度为<b>%{loser_length}</b>。\n赌注是<b>%{bet} 厘米</b>。"
+      alert: "🏆 胜利者是%{winner_name}！他的丁丁现在长度为%{winner_length} 厘米，失败者的为%{loser_length} 厘米。赌注是%{bet} 厘米。"
       position:
         winner: "<b>%{name}</b> 在排行榜上的位置是<b>%{pos}</b>。"
         loser: "<b>%{name}</b> 在排行榜上的位置是<b>%{pos}</b>。"
@@ -275,6 +276,7 @@ errors:
   group_account: "不能以群组或频道的身份游玩——请关闭匿名模式后重试！"
   feature_disabled: "此功能当前暂时禁用。"
   internal: "我这边出了点问题，请过几分钟再试。"
+  flood_wait: "Telegram 暂时不允许我更新这条消息。请等待 %{seconds} 秒后再按。"
   banned: "你在 %{date} 之前无法游玩。如果你认为这是误判，请用 /support 联系我们。"
   banned_inline_title: "你已被封禁"
   rate_limited: "请求过多！请稍作休息，一分钟后再试。"

@@ -5,9 +5,9 @@ use chrono::{DateTime, Utc};
 use domain_types::traits::SaturatingInto;
 use sqlx::{Pool, Postgres};
 use crate::domain::primitives::{DaysCount, Length, LengthChange, Limit, Offset, UserId};
-use crate::domain::primitives::chat::{ChatIdPartiality, TelegramChatId};
+use crate::domain::primitives::chat::{ChatIdPartiality, TelegramChatId, TelegramMessageId};
 use crate::repo;
-use crate::repo::ChatIdKind;
+use crate::repo::{ChatIdKind, DeletionTarget};
 
 /// The raw column value, so that a test can do arithmetic on it and hand it to a query. The domain
 /// value is [`USER_ID`], and [`user_id`] makes one out of a computed number.
@@ -28,6 +28,14 @@ pub fn user_id(value: i64) -> UserId {
 
 pub fn increment_of(value: i64) -> LengthChange {
     LengthChange::signed(value)
+}
+
+/// A message of the [`CHAT_ID`] chat, as self-destruction addresses it.
+pub fn chat_message(message_id: u32) -> DeletionTarget {
+    DeletionTarget::ChatMessage {
+        chat_id: TelegramChatId::new(CHAT_ID),
+        message_id: TelegramMessageId::new(message_id),
+    }
 }
 
 /// A lease, or any other deadline, far enough out that nothing under test can outlive it.

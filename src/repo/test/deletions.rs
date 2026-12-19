@@ -4,18 +4,9 @@ use chrono::Utc;
 use sqlx::{Pool, Postgres};
 use crate::config::{MessageGroup, MAX_DELAY};
 use crate::domain::primitives::{LanguageCode, Limit};
-use crate::domain::primitives::chat::{InlineMessageId, TelegramChatId, TelegramMessageId};
+use crate::domain::primitives::chat::InlineMessageId;
 use crate::repo::{DeletionState, DeletionTarget, MessageKind, NewDeletion, ScheduledDeletions, Unanswered};
-use crate::repo::test::{far_future, fresh_db};
-
-const CHAT_ID: i64 = -1001234567890;
-
-fn chat_message(message_id: u32) -> DeletionTarget {
-    DeletionTarget::ChatMessage {
-        chat_id: TelegramChatId::new(CHAT_ID),
-        message_id: TelegramMessageId::new(message_id),
-    }
-}
+use crate::repo::test::{chat_message, far_future, fresh_db};
 
 /// What the table says became of each message. The repository no longer counts this — the queue's
 /// history is read by a dashboard panel, not by a gauge — so the tests read it the same way.

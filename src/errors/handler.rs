@@ -2,24 +2,30 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::ops::ControlFlow;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use futures::future::BoxFuture;
 use teloxide::{ApiError, RequestError};
 use teloxide::dispatching::{DpHandlerDescription, UpdateHandler};
 use teloxide::dptree::{HandlerDescription, HandlerSignature};
 use teloxide::dptree::di::DependencyMap;
 use teloxide::error_handlers::ErrorHandler;
+use teloxide::payloads::AnswerCallbackQuerySetters;
+use teloxide::requests::Requester;
 use teloxide::types::{ChatId, Update, UpdateKind};
 use rust_i18n::t;
 use tracing::{Instrument, Span};
 use crate::config::ThrottledBot;
 use crate::domain::primitives::LanguageCode;
-use crate::handlers::{FailedReply, HandlerResult, reply_html, send_error_callback_answer};
+use crate::handlers::{FailedReply, reply_html};
 use crate::errors::details::ErrorFields;
 use crate::errors::flat::flat;
-use crate::errors::moot::Moot;
+use crate::errors::flood;
+use crate::errors::flood::FloodWaitAnswer;
+use crate::errors::moot::{IgnoreMoot, Moot};
 use crate::errors::unreachable;
 use crate::handlers::checks::is_our_command;
 use crate::domain::objects::BotNames;
+use crate::metrics;
 use crate::repo::Repositories;
 
 type HandlerError = Box<dyn Error + Send + Sync>;
@@ -38,7 +44,8 @@ type HandlerError = Box<dyn Error + Send + Sync>;
 /// sender is told that something went wrong, unless the update was a group message the bot ignores
 /// or the chat doesn't let the bot write, which is no failure and is logged at `info`. When the
 /// refused request was the text answer to the update's message, the chat is marked unreachable as
-/// well.
+/// well. A flood wait is no failure either: it is logged at `warn`, and the sender is told how long
+/// to wait.
 pub fn trace_updates(handler: UpdateHandler<HandlerError>) -> UpdateHandler<HandlerError> {
     let description = handler.description().clone();
     let signature = handler.sig().clone();
@@ -67,11 +74,20 @@ pub fn trace_updates(handler: UpdateHandler<HandlerError>) -> UpdateHandler<Hand
                     }
                     ControlFlow::Break(Ok(()))
                 }
+                ControlFlow::Break(Err(error)) if let Some(wait) = flood::find(error.as_ref()) => {
+                    let span = slot.open(update.as_deref());
+                    span.in_scope(|| tracing::warn!(error = flat!(error), retry_after = ?wait,
+                        "telegram limits the requests in the chat"));
+                    if let (Some(bot), Some(update)) = (bot, update) && !ignored {
+                        apologize(&bot, &update, Apology::FloodWait(wait)).instrument(span).await;
+                    }
+                    ControlFlow::Break(Ok(()))
+                }
                 ControlFlow::Break(Err(error)) => {
                     let span = slot.open(update.as_deref());
                     span.in_scope(|| ErrorFields::of(error.as_ref()).log_failed_update(error.as_ref()));
                     if let (Some(bot), Some(update)) = (bot, update) && !ignored {
-                        apologize(&bot, &update).instrument(span).await;
+                        apologize(&bot, &update, Apology::Internal).instrument(span).await;
                     }
                     ControlFlow::Break(Ok(()))
                 }
@@ -176,23 +192,45 @@ fn unreachable_chat(error: &(dyn Error + 'static), update: Option<&Update>) -> O
     (reply.chat_id == chat_id && unreachable::is_chat_unreachable(reply.request_error())).then_some(chat_id)
 }
 
-/// Tells the sender that their update failed: a command would otherwise get no answer, and a
-/// button would spin until Telegram gave up on it. An inline query is left unanswered.
-async fn apologize(bot: &ThrottledBot, update: &Update) {
-    const TR_KEY: &str = "errors.internal";
-    let sent: HandlerResult = match &update.kind {
+/// Why the sender of an update is told it wasn't handled.
+enum Apology {
+    Internal,
+    FloodWait(Duration),
+}
+
+impl Apology {
+    fn text(&self, lang_code: &LanguageCode) -> String {
+        match self {
+            Apology::Internal => t!("errors.internal", locale = lang_code),
+            Apology::FloodWait(wait) => t!("errors.flood_wait", locale = lang_code, seconds = wait.as_secs()),
+        }.into_owned()
+    }
+}
+
+/// Tells the sender that their update wasn't handled: a command would otherwise get no answer, and
+/// a button would spin until Telegram gave up on it. An inline query is left unanswered.
+async fn apologize(bot: &ThrottledBot, update: &Update, apology: Apology) {
+    let sent = match &update.kind {
         UpdateKind::Message(msg) => {
             let lang_code = LanguageCode::from_maybe_user(msg.from.as_ref());
-            reply_html(bot, msg, t!(TR_KEY, locale = &lang_code))
+            reply_html(bot, msg, apology.text(&lang_code))
                 .await
                 .map(drop)
-                .map_err(Into::into)
         }
-        UpdateKind::CallbackQuery(query) => send_error_callback_answer(bot.clone(), query.clone(), TR_KEY).await,
+        UpdateKind::CallbackQuery(query) => {
+            let lang_code = LanguageCode::from_user(&query.from);
+            bot.answer_callback_query(query.id.clone())
+                .show_alert(true)
+                .text(apology.text(&lang_code))
+                .await
+                .ignore_moot()
+        }
         _ => return,
     };
-    if let Err(error) = sent {
-        tracing::debug!(error = flat!(error), "couldn't tell the user that the update failed");
+    match sent {
+        Ok(()) if matches!(apology, Apology::FloodWait(_)) => metrics::FLOOD_WAIT_ANSWERS.record(FloodWaitAnswer::Apology),
+        Ok(()) => {},
+        Err(error) => tracing::debug!(error = flat!(error), "couldn't tell the user that the update wasn't handled"),
     }
 }
 
@@ -275,6 +313,26 @@ mod test {
         assert!(logs.contains("chat_id=-1001234567890"), "{logs}");
         assert!(logs.contains("uid=42"), "{logs}");
         assert!(logs.contains("error=the inner error"), "{logs}");
+    }
+
+    #[test]
+    fn a_flood_wait_is_not_a_failed_update() {
+        use anyhow::Context;
+        use teloxide::RequestError;
+        use teloxide::types::Seconds;
+
+        let flooded: UpdateHandler<HandlerError> = dptree::endpoint(|| async {
+            Err::<(), _>(RequestError::RetryAfter(Seconds::from_seconds(23)))
+                .context("couldn't edit the message")?;
+            Ok(())
+        });
+
+        let (result, logs) = dispatch(super::trace_updates(flooded));
+
+        assert!(matches!(result, ControlFlow::Break(Ok(()))));
+        assert!(!logs.contains("an update failed"), "{logs}");
+        assert!(logs.contains("telegram limits the requests in the chat"), "{logs}");
+        assert!(logs.contains("retry_after=23s"), "{logs}");
     }
 
     #[test]
@@ -426,6 +484,30 @@ mod test {
         let (_, body) = &calls[0];
         assert_eq!(body["callback_query_id"], "7");
         assert_eq!(body["text"], "У меня что-то сломалось. Попробуйте ещё раз через несколько минут.");
+    }
+
+    #[tokio::test]
+    async fn a_flood_waited_button_press_is_told_how_long_to_wait() {
+        use teloxide::RequestError;
+        use teloxide::types::Seconds;
+        use crate::errors::flood::FloodWaitAnswer;
+        use crate::metrics::FLOOD_WAIT_ANSWERS;
+
+        let api = fake_api().await;
+        let flooded = super::trace_updates(dptree::endpoint(|| async {
+            Err::<(), HandlerError>(RequestError::RetryAfter(Seconds::from_seconds(23)).into())
+        }));
+        let before = FLOOD_WAIT_ANSWERS.count(FloodWaitAnswer::Apology);
+
+        let _ = flooded.dispatch(dptree::deps![callback(), names(), api.bot.clone()]).await;
+
+        let calls = api.calls();
+        assert_eq!(api.methods(), ["AnswerCallbackQuery"]);
+        let (_, body) = &calls[0];
+        assert_eq!(body["text"], "Telegram пока не даёт мне обновить сообщение. Подождите 23 сек. и нажмите снова.");
+        assert_eq!(body["show_alert"], true);
+        let after = FLOOD_WAIT_ANSWERS.count(FloodWaitAnswer::Apology);
+        assert!(after > before, "the apology wasn't counted");
     }
 
     #[tokio::test]

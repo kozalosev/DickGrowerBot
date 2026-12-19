@@ -10,6 +10,7 @@ use teloxide::payloads::{EditMessageTextInlineSetters, EditMessageTextSetters};
 use teloxide::prelude::ChatId;
 use teloxide::requests::Requester;
 use teloxide::types::{CallbackQuery, InlineKeyboardMarkup, MessageId, ParseMode, UserId};
+use teloxide::RequestError;
 use crate::errors::moot::IgnoreMoot;
 use crate::config::ThrottledBot;
 use crate::domain::primitives::chat::ChatIdKind;
@@ -166,7 +167,7 @@ pub async fn edit_message_text(
     bot: &ThrottledBot,
     params: EditMessageReqParamsKind,
     text: impl Into<String>,
-) -> Result<(), teloxide::RequestError> {
+) -> Result<(), RequestError> {
     let text = text.into();
     match params {
         EditMessageReqParamsKind::Chat(chat_id, message_id) => {
@@ -190,7 +191,7 @@ pub async fn edit_message_text_with_keyboard(
     params: EditMessageReqParamsKind,
     text: impl Into<String>,
     keyboard: Option<InlineKeyboardMarkup>,
-) -> Result<(), teloxide::RequestError> {
+) -> Result<(), RequestError> {
     let text = text.into();
     match params {
         EditMessageReqParamsKind::Chat(chat_id, message_id) => {
@@ -255,7 +256,7 @@ pub async fn prepare_callback_answer_params(
     bot: &ThrottledBot,
     query: &CallbackQuery,
     user_id: UserId,
-) -> Result<CallbackAnswerParams, teloxide::RequestError> {
+) -> Result<CallbackAnswerParams, RequestError> {
     let lang_code = LanguageCode::from_user(&query.from);
     let mut answer = bot.answer_callback_query(query.id.clone());
     let res = if query.from.id != user_id {
