@@ -564,6 +564,14 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
 Migration files live in `migrations/`, numbered sequentially. They are applied
 automatically at *startup* (`sqlx::migrate!`) — no manual step needed to run the bot.
 
+An index is named `<table>_idx_<columns>` in lower case (`loans_idx_chat_id_uid`,
+`scheduled_message_deletions_idx_fire_after_pending`). Indexes that back constraints keep the
+names Postgres gives them (`_pkey`, `_key`). An index already in production is renamed by a new
+migration (`ALTER INDEX … RENAME TO`), never by editing the one that created it.
+
+sqlx checksums a migration's exact bytes, so `.gitattributes` keeps the files LF on every checkout.
+A migration that was applied and then checked out with other line endings is reported as modified.
+
 However, `cargo build`/`cargo check` compile-time-check queries against the live
 `DATABASE_URL` schema (unless relying on the offline `.sqlx/` cache), so after adding
 or pulling a new migration, apply it manually before building:
