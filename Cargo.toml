@@ -22,6 +22,7 @@ name = "dick-grower-bot"
 version = "0.1.0"
 edition = "2024"
 license-file = "LICENSE"
+repository = "https://github.com/kozalosev/DickGrowerBot"
 
 [lints]
 workspace = true

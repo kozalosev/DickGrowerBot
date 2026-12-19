@@ -17,7 +17,7 @@ use crate::config::{env_duration, secs};
 use crate::config::get_env_value_or_default;
 use crate::domain::primitives::{Coefficient, Ratio};
 
-const SERVICE_NAME: &str = env!("CARGO_PKG_NAME");
+pub const SERVICE_NAME: &str = env!("CARGO_PKG_NAME");
 
 const TRACES_ENDPOINT_VAR: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
 const LOGS_ENDPOINT_VAR: &str = "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT";

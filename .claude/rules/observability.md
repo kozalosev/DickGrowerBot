@@ -179,11 +179,18 @@ in `main.rs` (`autometrics::prometheus_exporter::init()`) and its output is appe
 existing `/metrics` endpoint in `src/metrics.rs`, alongside the `axum-prometheus` and custom
 counters — all scraped by Prometheus from the same port `8080` `/metrics` route.
 
-**The running release is `build_info{version}`**, always 1, which the dashboard shows. The version
-is compiled in: on a tag push `publish.yaml` passes the tag's `1.2.3` to the `Dockerfile` as the
-`BOT_VERSION` build argument, and `VERSION` in `main.rs` reads it with `option_env!`, so the number
-can't disagree with the binary it is in. A build without the argument (`cargo build`, `task up`)
-reports `dev`. It is a build argument, not a setting: nothing in `.env` changes it.
+**The running release is the `version` label of autometrics' `build_info`**, which the dashboard
+shows. The version is compiled in: on a tag push `publish.yaml` passes the tag's `1.2.3` to the
+`Dockerfile` as the `BOT_VERSION` build argument, and `build.rs` hands it to the compiler as
+`AUTOMETRICS_VERSION`, which the `#[autometrics]` macro reads with `option_env!`. So the number
+can't disagree with the binary it is in. That name is autometrics' and stays inside the build:
+despite it, it is our version, not the library's (that one is the `autometrics_version` label). It
+can't be set at startup instead, since `AutometricsSettings` has no setter for it. A build without
+`BOT_VERSION` (`cargo build`, `task up`) reports `dev`. It is a build argument, not a setting:
+nothing in `.env` changes it. The series appears with the first
+instrumented call. Its `service_name` and `repo_url`, which every `function_*` series carries too,
+are set in `main.rs` through `AutometricsSettings`: the library's defaults are `env!`s written
+inside it, so they name autometrics itself.
 
 **A panic is caught by a process-wide hook** (`observability::install_panic_hook`, called from
 `main.rs` right after `init_tracing`), not left to Rust's default. The default hook writes straight
