@@ -39,6 +39,8 @@ axum-prometheus = "0.10.0"
 prometheus = "0.14.0"
 autometrics = { version = "3.0.0", features = ["prometheus-exporter"] }
 tokio-metrics-collector = "0.3.1"
+# Pacing of the self-destruction worker's requests
+governor = { version = "0.10.4", default-features = false, features = ["std", "quanta"] }
 # Logging, tracing and envs
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter", "fmt", "json"] }

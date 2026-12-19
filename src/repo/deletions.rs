@@ -88,13 +88,15 @@ pub struct ScheduledDeletion {
     pub timed_out: bool,
 }
 
-/// Why Telegram gave no answer to a request.
+/// Why Telegram gave no answer about the message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unanswered {
     /// The connection failed, so the request never got there.
     Unreached,
     /// The request may have been carried out; only its answer never came.
     TimedOut,
+    /// Telegram refused the request with a flood wait, without looking at the message.
+    RateLimited,
 }
 
 /// The messages of one group and kind that one statement finished as expired.

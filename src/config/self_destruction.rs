@@ -175,6 +175,9 @@ pub struct SelfDestructionConfig {
     /// round trip to Telegram, so this is the knob for throughput and `batch_size` only bounds how
     /// much a run claims.
     pub concurrency: Limit,
+    /// How many requests to Telegram the whole worker may make in a second; the ones over it wait.
+    /// Zero leaves the worker unpaced.
+    pub requests_per_sec: RateLimit,
     /// How long a claimed batch stays out of every other worker's reach.
     pub lease: Duration,
     pub inline_groups: InlineGroups,

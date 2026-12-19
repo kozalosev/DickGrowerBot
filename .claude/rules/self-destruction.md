@@ -37,6 +37,7 @@ MSG_SELFDESTRUCT_POLL=5s           # how often the worker looks for the due mess
 MSG_SELFDESTRUCT_BATCH_SIZE=50          # messages one run takes on
 MSG_SELFDESTRUCT_EXPIRY_BATCH_SIZE=5000 # rows one statement of the startup cleanup expires
 MSG_SELFDESTRUCT_CONCURRENCY=8          # how many of them it acts on at once
+MSG_SELFDESTRUCT_REQUESTS_PER_SEC=5     # requests to Telegram per second, the whole worker; 0 => unpaced
 MSG_SELFDESTRUCT_LEASE=5m          # how long a claimed batch is held out of reach
 MSG_SELFDESTRUCT_INLINE_GROUPS=         # comma-separated groups; empty => inline messages are kept
 MSG_SELFDESTRUCT_RETRY_DELAY=1m # the first wait after a failure; it doubles with each one
@@ -183,6 +184,7 @@ bot's own replies (`is_expected_refusal` tells them apart) still warns.
 | the bot may not touch it, or the chat is gone | `failed` |
 | every attempt failed for a reason that looked transient | `failed`, after `MAX_ATTEMPTS` |
 | Telegram couldn't be reached or didn't answer in time | unchanged; postponed by `RETRY_DELAY`, `attempts` untouched |
+| Telegram refused with a flood wait (429) | unchanged; postponed by its `retry_after`, `attempts` untouched |
 | anything else | unchanged; postponed by the back-off, `attempts` + 1 |
 
 **An outage spends no attempts.** A failed connection or a timeout says nothing about the message,
@@ -191,6 +193,11 @@ due during it into `failed` within minutes. The row is simply tried again every 
 the network is back; a long enough outage ends it as `expired` at 48 hours. A timeout is safe to
 repeat here because every request the worker makes is: a second deletion finds the message gone, a
 second edit finds it unchanged (`MessageNotModified`).
+
+**A flood wait spends no attempt either.** Telegram refused without looking at the message, so the
+row is deferred by the `retry_after` it gave and keeps its state: a refused warning is given later
+instead of being counted as given, and a refused deletion can't run a message out of attempts and
+leave it for good. `timed_out` is kept through it, as through a failed connection.
 
 **A timed-out request is remembered, so that its success is not credited to somebody else.** The
 row's `timed_out` flag is set by a deferral after a timeout, kept through a failed connection after
@@ -244,6 +251,38 @@ per failure already recorded, capped at `MSG_SELFDESTRUCT_MAX_RETRY_DELAY`
 Telegram's 48 hours. Without a cap the doubling would push an old row past that limit, and every
 attempt after it is refused for sure.
 
+**The worker paces its own requests** (issue #218). This is throttling, not rate limiting: nothing
+is refused, every request goes eventually, and the ones over the limit wait. `Throttle` can't do it,
+since it passes edits and deletions straight through (see `throttle.md`). So `scheduler::deletions::Pacer`
+— a `governor` token bucket of `MSG_SELFDESTRUCT_REQUESTS_PER_SEC`, built once by
+`spawn_deletion_worker` so it spans ticks — is awaited before every request the worker makes:
+deletions, warnings and placeholders alike, through `Cleaner::send`. Up to a second's worth may go at
+once after a quiet spell, then they are spaced out.
+
+The concurrency and the pacer bound different things: the concurrency, how many requests are in
+flight; the pacer, how many go out in a second. With fast answers, eight in flight was far more than
+Telegram allows — that is how a restart after the outage of December 5 drained its backlog in a burst
+of 429s. In normal operation the worker is far below the rate and nothing changes; only a catch-up is
+slowed down. Keep the rate well under what the answers to users need, since Telegram's limits don't
+care which part of the bot asked.
+
+The wait is bounded by the batch, and the rows are already claimed, so a run takes about
+`2 × MSG_SELFDESTRUCT_BATCH_SIZE / MSG_SELFDESTRUCT_REQUESTS_PER_SEC` at worst — twice, because an
+inline message whose deletion is refused takes a second request for the placeholder. That is 20
+seconds with the defaults. **The lease can't be shorter than that**: `Pacer::lease` stretches
+`MSG_SELFDESTRUCT_LEASE` to the paced time plus `LEASE_MARGIN` (a minute, for the round trips of the
+last requests and the writes after them) wherever the pace would spread a batch past it. A worker
+never claims again while its own run is going, but a second instance would, and a message acted on
+twice is warned twice or counted as `removed_before`. The lease in effect is in the worker's startup
+line. The margin is a constant: it is about how long a request and a write take, not about how busy
+the bot is.
+
+A stretched lease works, but it means the settings disagree with each other, so the worker says so
+at startup: "the self-destruction lease is too short for a batch at the configured pace and was
+stretched" (at `warn`, with both leases), and `self_destruction_lease_stretched` is 1. The alert
+`DickGrowerBotSelfDestructionLeaseStretched` (server-configs) fires on it. Raise
+`MSG_SELFDESTRUCT_LEASE` or `MSG_SELFDESTRUCT_REQUESTS_PER_SEC`, or lower `MSG_SELFDESTRUCT_BATCH_SIZE`.
+
 **The worker rests while Telegram is refusing us.** Every deletion and every warning is a request
 to Telegram, and under a flood they compete with the answers to users for a quota that is already
 spent. `telegram_backoff::TelegramBackoff` counts the `RetryAfter` refusals that `TelegramObserver`
@@ -262,7 +301,8 @@ for ever because it was sent during a flood is not. The rows wait with `fire_aft
 and the first tick after the pause claims them, bounded by the batch size and the concurrency as
 always. If the catch-up provokes refusals again, the worker simply pauses again. The heartbeat is
 still written on the skipped ticks, since a resting worker isn't a dead one. The threshold is well
-above the occasional 429 the midnight broadcast gets, which `Throttle` retries on its own.
+above the occasional 429 the midnight broadcast gets, which `Throttle` retries on its own. With the
+pacer in place the pause is a safety net, and `self_destruction_paused` should stay at 0.
 
 **Only `MAX_AGE` stays a constant** (`scheduler::deletions`). 48 hours is Telegram's number, and a
 setting for it would be a knob that changes nothing. Everything else the worker uses — the batch
@@ -282,11 +322,13 @@ batch limit. Read together:
 | at or over it | hitting the limit | saturated — raise `MSG_SELFDESTRUCT_CONCURRENCY`, and the batch size with it if a run then empties the queue early; a longer interval makes it worse |
 | at or over it | well under it | Telegram is slow, not the queue — a longer interval costs nothing |
 
-**The knob for throughput is `MSG_SELFDESTRUCT_CONCURRENCY`, not the batch size.** A run gets
-through that many messages per round trip to Telegram; the batch size only bounds how much it
-claims, so raising it alone lengthens the run and drains the queue no faster. Keep the concurrency
-under `DATABASE_MAX_CONNECTIONS` — every finished message writes a row — and watch
-`telegram_request_errors_total{kind="rate_limited"}` after raising it.
+**The knob for throughput is `MSG_SELFDESTRUCT_CONCURRENCY`, up to the pacer's rate, and not the
+batch size.** A run gets through that many messages per round trip to Telegram, but never more than
+`MSG_SELFDESTRUCT_REQUESTS_PER_SEC` a second; the batch size only bounds how much it claims, so
+raising it alone lengthens the run and drains the queue no faster. A run that is slow while the batch
+is full and the rate is reached is paced, not saturated — raising the concurrency then changes
+nothing. Keep the concurrency under `DATABASE_MAX_CONNECTIONS` — every finished message writes a row
+— and watch `telegram_request_errors_total{kind="rate_limited"}` after raising the rate.
 
 Changing `MSG_SELFDESTRUCT_BATCH_SIZE` needs no other change. The buckets go up to 500, well past
 any sane limit, and the limit itself is exported as `self_destruction_batch_limit`

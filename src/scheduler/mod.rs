@@ -19,7 +19,7 @@ use crate::repo::Repositories;
 use crate::topics::TopicPolicy;
 use crate::users::LanguageService;
 use shrink::run_regular_shrink;
-use deletions::{clean_finished_deletions, run_pending_deletions};
+use deletions::{clean_finished_deletions, run_pending_deletions, Pacer};
 use broadcasts::{clean_finished_broadcasts, run_pending_broadcasts, BroadcastDeps};
 
 /// How often the depth of the queues is published.
@@ -174,9 +174,17 @@ pub fn spawn_deletion_worker(
     // Published so that a graph of the batch size can be read against the limit it may reach,
     // instead of against a number written into the dashboard.
     metrics::SELF_DESTRUCTION_BATCH_LIMIT.set(i64::from(self_destruction.batch_size));
+    let pacer = Pacer::new(self_destruction.requests_per_sec);
+    let lease = pacer.lease(self_destruction.batch_size, self_destruction.lease);
+    let stretched = lease > self_destruction.lease;
+    metrics::SELF_DESTRUCTION_LEASE_STRETCHED.set(i64::from(stretched));
+    if stretched {
+        tracing::warn!(configured = ?self_destruction.lease, ?lease,
+            "the self-destruction lease is too short for a batch at the configured pace and was stretched");
+    }
     tracing::info!(poll_interval = ?self_destruction.poll_interval, batch_size = %self_destruction.batch_size,
-        concurrency = %self_destruction.concurrency, mode = %self_destruction.mode,
-        "the self-destruction worker has started");
+        concurrency = %self_destruction.concurrency, requests_per_sec = %self_destruction.requests_per_sec,
+        ?lease, mode = %self_destruction.mode, "the self-destruction worker has started");
     tokio::spawn(metrics::TASK_SELF_DESTRUCTION.instrument(async move {
         // Only a stalled worker can let a message outlive Telegram's limit, and a restart ends that.
         // Done before the first claim, which would otherwise hand out the dead rows first.
@@ -196,7 +204,7 @@ pub fn spawn_deletion_worker(
             // A failed tick is logged and forgotten: the rows are still there, and the next tick
             // picks them up. Only the count is skipped, as it comes from the same database.
             resilient(async {
-                if let Err(e) = run_pending_deletions(&bot, &repos, &cache, &cleanup, &self_destruction, bot_admin_ttl).await {
+                if let Err(e) = run_pending_deletions(&bot, &pacer, &repos, &cache, &cleanup, &self_destruction, bot_admin_ttl).await {
                     tracing::error!(error = flat!(e), "a self-destruction run failed");
                 }
             }).await;

@@ -103,6 +103,7 @@ impl AppConfig {
             batch_size: env_value!("MSG_SELFDESTRUCT_BATCH_SIZE": Limit, or = 50, at_least = 1),
             expiry_batch_size: env_value!("MSG_SELFDESTRUCT_EXPIRY_BATCH_SIZE": Limit, or = 5000, at_least = 1),
             concurrency: env_value!("MSG_SELFDESTRUCT_CONCURRENCY": Limit, or = 8, at_least = 1),
+            requests_per_sec: env_value!("MSG_SELFDESTRUCT_REQUESTS_PER_SEC": RateLimit, or = 5),
             lease: env_duration!("MSG_SELFDESTRUCT_LEASE", or = mins(5), at_least = secs(1)),
             inline_groups: get_optional_env_value("MSG_SELFDESTRUCT_INLINE_GROUPS"),
             retry_delay: env_duration!("MSG_SELFDESTRUCT_RETRY_DELAY", or = mins(1), at_least = secs(1)),

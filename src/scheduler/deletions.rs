@@ -1,12 +1,14 @@
 use std::borrow::Cow;
+use std::num::NonZeroU32;
 use std::time::Duration;
 use autometrics::autometrics;
 use chrono::Utc;
 use futures::{stream, StreamExt};
+use governor::{DefaultDirectRateLimiter, Quota, RateLimiter};
 use rust_i18n::t;
 use teloxide::{ApiError, RequestError};
 use teloxide::payloads::{EditMessageTextInlineSetters, EditMessageTextSetters};
-use teloxide::requests::Requester;
+use teloxide::requests::{Request, Requester};
 use teloxide::types::{ChatId, MessageId};
 use teloxide::types::ParseMode::Html;
 use crate::config::{InlineRemoval, SelfDestructionConfig, ThrottledBot};
@@ -18,7 +20,7 @@ use crate::errors::flat::flat;
 use crate::handlers::rights;
 use crate::handlers::utils::resolve_inline_message_id;
 use crate::domain::objects::ChatCleanupSettings;
-use crate::domain::primitives::ScheduledDeletionId;
+use crate::domain::primitives::{Limit, RateLimit, ScheduledDeletionId};
 use crate::domain::primitives::chat::InlineMessageId;
 use crate::metrics;
 use crate::repo::{DeletionState, DeletionTarget, MessageKind, Repositories, ScheduledDeletion, Unanswered};
@@ -29,6 +31,13 @@ use super::{backoff, never_reached_telegram};
 /// so a message gets here only if the queue fell behind. It is a constant and not a setting,
 /// because the number is Telegram's and our own value would change nothing.
 const MAX_AGE: Duration = Duration::from_hours(48);
+
+/// What a paced batch's lease allows on top of the time its requests are spaced over: the round
+/// trips of the last of them, and the writes that record their outcomes.
+const LEASE_MARGIN: Duration = Duration::from_mins(1);
+
+/// The most requests one message takes: an inline deletion that is refused, then the placeholder.
+const MAX_REQUESTS_PER_MESSAGE: u64 = 2;
 
 /// What the worker decided to do with a row once it had acted on its message.
 #[derive(Debug, PartialEq, Eq)]
@@ -46,15 +55,23 @@ enum Outcome {
     /// Telegram couldn't be reached, or didn't answer; the row is tried again later without spending
     /// an attempt.
     Offline(Unanswered),
+    /// Telegram refused the request with a flood wait; the row is tried again once it is over,
+    /// without spending an attempt.
+    RateLimited(Duration),
     /// The message grew too old for Telegram to delete while it waited.
     Expired,
     /// It won't work, now or later: the bot may not touch that message, or the chat is gone.
     Failed,
 }
 
+/// Holds the worker's requests to Telegram to a rate: the ones over it wait rather than fail.
+/// `Throttle` can't do this, since it passes edits and deletions straight through.
+pub(super) struct Pacer(Option<(DefaultDirectRateLimiter, NonZeroU32)>);
+
 /// Acts on the messages of one run and writes down what became of them.
 struct Cleaner<'a> {
     bot: &'a ThrottledBot,
+    pacer: &'a Pacer,
     repos: &'a Repositories,
     cache: &'a Cache,
     cleanup: &'a CleanupPolicy,
@@ -67,13 +84,15 @@ struct Cleaner<'a> {
 #[tracing::instrument(skip_all)]
 pub async fn run_pending_deletions(
     bot: &ThrottledBot,
+    pacer: &Pacer,
     repos: &Repositories,
     cache: &Cache,
     cleanup: &CleanupPolicy,
     config: &SelfDestructionConfig,
     bot_admin_ttl: Duration,
 ) -> anyhow::Result<()> {
-    let due = repos.deletions.claim_due(config.batch_size, Utc::now() + config.lease).await?;
+    let lease = pacer.lease(config.batch_size, config.lease);
+    let due = repos.deletions.claim_due(config.batch_size, Utc::now() + lease).await?;
     // The empty runs are measured too: an idle worker is what tells a queue that keeps up from one
     // that is merely being asked for less than it holds.
     metrics::SELF_DESTRUCTION_BATCH_SIZE.observe(due.len().approx_into());
@@ -83,12 +102,9 @@ pub async fn run_pending_deletions(
     tracing::debug!(count = due.len(), "acting on the messages due for self-destruction");
 
     // Concurrently, because what one run gets through would otherwise be one message per round
-    // trip to Telegram however large the batch. `delete_message` and `edit_message_text` are not
-    // subject to the limits on sending — teloxide's `Throttle` passes both straight through — so
-    // the bound here is our own connection and database pools, not Telegram's patience. If that
-    // turns out to be wrong, a 429 is not final: the row is postponed and tried again, and it
-    // shows up as `telegram_request_errors_total{kind="rate_limited"}`.
-    let cleaner = &Cleaner { bot, repos, cache, cleanup, config, bot_admin_ttl };
+    // trip to Telegram however large the batch. The concurrency bounds how many requests are in
+    // flight; how many go out in a second is the pacer's.
+    let cleaner = &Cleaner { bot, pacer, repos, cache, cleanup, config, bot_admin_ttl };
     stream::iter(due)
         .for_each_concurrent(usize::from(config.concurrency), |deletion| cleaner.act_and_record(deletion))
         .await;
@@ -140,6 +156,33 @@ pub async fn clean_finished_deletions(repos: &Repositories, retention: Duration)
     Ok(())
 }
 
+impl Pacer {
+    /// Zero leaves the requests unpaced. Up to a second's worth may go at once after a quiet spell.
+    pub(super) fn new(per_sec: RateLimit) -> Self {
+        let limiter = NonZeroU32::new(per_sec.value())
+            .map(|rate| (RateLimiter::direct(Quota::per_second(rate)), rate));
+        Self(limiter)
+    }
+
+    /// Waits until the next request may go.
+    async fn ready(&self) {
+        if let Some((limiter, _)) = &self.0 {
+            limiter.until_ready().await;
+        }
+    }
+
+    /// The lease for a batch of `batch_size` messages: the configured one, stretched where the pace
+    /// would spread the batch's requests past it, so that no message is claimed while it is acted on.
+    pub(super) fn lease(&self, batch_size: Limit, configured: Duration) -> Duration {
+        let Some((_, rate)) = &self.0 else {
+            return configured
+        };
+        let requests = u64::from(batch_size.value()) * MAX_REQUESTS_PER_MESSAGE;
+        let paced = Duration::from_secs(requests) / rate.get();
+        configured.max(paced + LEASE_MARGIN)
+    }
+}
+
 impl Cleaner<'_> {
     /// Acts on one message and writes down what became of it.
     async fn act_and_record(&self, deletion: ScheduledDeletion) {
@@ -175,6 +218,10 @@ impl Cleaner<'_> {
             Outcome::Offline(why) => {
                 metrics::SELF_DESTRUCTION_RETRIES.record(group, kind);
                 self.repos.deletions.defer(id, Utc::now() + config.retry_delay, why).await
+            },
+            Outcome::RateLimited(wait) => {
+                metrics::SELF_DESTRUCTION_RETRIES.record(group, kind);
+                self.repos.deletions.defer(id, Utc::now() + wait, Unanswered::RateLimited).await
             },
         };
         if let Err(e) = result {
@@ -237,7 +284,7 @@ impl Cleaner<'_> {
                 if warn {
                     return self.warn_inline(&deletion, inline_message_id).await
                 }
-                let result = self.bot.delete_message(chat, message).await.map(|_| ());
+                let result = self.send(self.bot.delete_message(chat, message)).await;
                 if let Some(outcome) = outcome_of_inline_deletion(result, &deletion) {
                     return outcome
                 }
@@ -266,9 +313,10 @@ impl Cleaner<'_> {
                 }
                 if warn {
                     let request = self.bot.edit_message_text(chat, message, self.warning(&deletion)).parse_mode(Html);
-                    return outcome_of_warning(request.await.map(|_| ()), deletion.id)
+                    return outcome_of_warning(self.send(request).await, deletion.id)
                 }
-                self.outcome_of(self.bot.delete_message(chat, message).await.map(|_| ()), &deletion).await
+                let result = self.send(self.bot.delete_message(chat, message)).await;
+                self.outcome_of(result, &deletion).await
             },
         }
     }
@@ -289,7 +337,7 @@ impl Cleaner<'_> {
     async fn warn_inline(&self, deletion: &ScheduledDeletion, inline_message_id: &InlineMessageId) -> Outcome {
         let request = self.bot.edit_message_text_inline(inline_message_id.value(), self.warning(deletion))
             .parse_mode(Html);
-        outcome_of_warning(request.await.map(|_| ()), deletion.id)
+        outcome_of_warning(self.send(request).await, deletion.id)
     }
 
     /// Replaces an inline message with the placeholder.
@@ -297,7 +345,7 @@ impl Cleaner<'_> {
         let placeholder = t!("self_destruction.placeholder", locale = &deletion.lang_code);
         let request = self.bot.edit_message_text_inline(inline_message_id.value(), placeholder)
             .parse_mode(Html);
-        self.outcome_of(request.await.map(|_| ()), deletion).await
+        self.outcome_of(self.send(request).await, deletion).await
     }
 
     fn warning(&self, deletion: &ScheduledDeletion) -> Cow<'static, str> {
@@ -305,6 +353,11 @@ impl Cleaner<'_> {
         t!("self_destruction.warning", locale = &deletion.lang_code, seconds = seconds)
     }
 
+    /// Sends a request once the pacer lets it go.
+    async fn send<R: Request<Err = RequestError>>(&self, request: R) -> Result<(), RequestError> {
+        self.pacer.ready().await;
+        request.send().await.map(|_| ())
+    }
 
     /// Turns the answer of the Bot API into an outcome, remembering what it says about the chat.
     async fn outcome_of(&self, result: Result<(), RequestError>, deletion: &ScheduledDeletion) -> Outcome {
@@ -334,6 +387,10 @@ impl Cleaner<'_> {
         if let Some(why) = unanswered(&error) {
             tracing::warn!(kind = %deletion.kind, error = flat!(error), "couldn't reach Telegram to remove the message");
             return Outcome::Offline(why)
+        }
+        if let Some(wait) = flood_wait(&error) {
+            tracing::warn!(kind = %deletion.kind, retry_after = ?wait, "Telegram refused to remove the message for a while");
+            return Outcome::RateLimited(wait)
         }
         if is_final(&error) {
             if expected {
@@ -369,6 +426,10 @@ fn outcome_of_inline_deletion(result: Result<(), RequestError>, deletion: &Sched
         tracing::warn!(error = flat!(error), "couldn't reach Telegram to delete the inline message");
         return Some(Outcome::Offline(why))
     }
+    if let Some(wait) = flood_wait(&error) {
+        tracing::warn!(retry_after = ?wait, "Telegram refused to delete the inline message for a while");
+        return Some(Outcome::RateLimited(wait))
+    }
     if is_final(&error) {
         tracing::debug!(error = flat!(error), "the inline message can't be deleted, so it is shrunk instead");
         return None
@@ -382,9 +443,9 @@ fn outcome_of_inline_deletion(result: Result<(), RequestError>, deletion: &Sched
 /// A message that is already gone will not come back, so the row ends here rather than a grace
 /// period and a certain-to-fail deletion later. Nothing before a warning can have deleted it, so
 /// somebody else did. A warning that never reached Telegram is tried again
-/// with the row, since the deletion couldn't get through either. Any other failure carries on: a
-/// message that could not be warned is still worth deleting on time, and the notice is the part
-/// worth losing.
+/// with the row, since the deletion couldn't get through either, and so is one refused with a flood
+/// wait, which says nothing about the message. Any other failure carries on: a message that could
+/// not be warned is still worth deleting on time, and the notice is the part worth losing.
 fn outcome_of_warning(result: Result<(), RequestError>, id: ScheduledDeletionId) -> Outcome {
     let error = match result {
         Ok(()) => return Outcome::Warned,
@@ -397,6 +458,10 @@ fn outcome_of_warning(result: Result<(), RequestError>, id: ScheduledDeletionId)
     if let Some(why) = unanswered(&error) {
         tracing::warn!(id = %id, error = flat!(error), "couldn't reach Telegram to warn about the deletion");
         return Outcome::Offline(why)
+    }
+    if let Some(wait) = flood_wait(&error) {
+        tracing::warn!(id = %id, retry_after = ?wait, "Telegram refused to warn about the deletion for a while");
+        return Outcome::RateLimited(wait)
     }
     tracing::warn!(id = %id, error = flat!(error), "couldn't edit the message with the warning");
     Outcome::Warned
@@ -436,6 +501,15 @@ fn unanswered(error: &RequestError) -> Option<Unanswered> {
         return Some(Unanswered::Unreached)
     }
     matches!(error, RequestError::Network(e) if e.is_timeout()).then_some(Unanswered::TimedOut)
+}
+
+/// How long Telegram asked us to wait, if it refused the request with a flood wait. It refused
+/// without looking at the message, so the row waits that long instead of spending an attempt.
+fn flood_wait(error: &RequestError) -> Option<Duration> {
+    match error {
+        RequestError::RetryAfter(wait) => Some(wait.duration()),
+        _ => None,
+    }
 }
 
 /// A message found gone was most likely deleted by our own request if the last one timed out, and
@@ -503,9 +577,14 @@ mod tests {
 
         let transient = RequestError::Api(ApiError::Unknown("Bad Gateway".to_owned()));
         assert_eq!(outcome_of_warning(Err(transient), id), Outcome::Warned);
+    }
 
-        let rate_limited = RequestError::RetryAfter(teloxide::types::Seconds::from_seconds(5));
-        assert_eq!(outcome_of_warning(Err(rate_limited), id), Outcome::Warned);
+    /// A flood wait says nothing about the message, so the warning isn't counted as given.
+    #[test]
+    fn a_rate_limited_warning_waits_for_the_flood_wait() {
+        let id = ScheduledDeletionId::new(1);
+        let outcome = outcome_of_warning(Err(rate_limited(5)), id);
+        assert_eq!(outcome, Outcome::RateLimited(Duration::from_secs(5)));
     }
 
     /// Only a refusal hands the message over to the placeholder; a transient failure is retried.
@@ -523,6 +602,9 @@ mod tests {
 
         let transient = RequestError::Api(ApiError::Unknown("Bad Gateway".to_owned()));
         assert_eq!(outcome_of_inline_deletion(Err(transient), &deletion), Some(Outcome::Retry));
+
+        let outcome = outcome_of_inline_deletion(Err(rate_limited(5)), &deletion);
+        assert_eq!(outcome, Some(Outcome::RateLimited(Duration::from_secs(5))));
     }
 
     /// A message found gone after our own request timed out was most likely deleted by it.
@@ -600,9 +682,65 @@ mod tests {
 
     #[test]
     fn a_rate_limit_is_worth_another_attempt() {
-        let rate_limited = RequestError::RetryAfter(teloxide::types::Seconds::from_seconds(5));
+        let rate_limited = rate_limited(5);
         assert!(!is_final(&rate_limited));
         assert!(!is_refused(&rate_limited));
+    }
+
+    /// A refused deletion waits for as long as Telegram asked, rather than spending an attempt.
+    #[tokio::test]
+    async fn a_rate_limited_deletion_waits_for_the_flood_wait() {
+        let deletion = chat_deletion(MessageKind::Reply, DeletionState::Warned);
+        let flood_wait = json!({
+            "ok": false,
+            "error_code": 429,
+            "description": "Too Many Requests: retry after 23",
+            "parameters": { "retry_after": 23 }
+        });
+        let (outcome, api, _) = act_answered(deletion, "", json!({ "ok": true, "result": true }), None, flood_wait).await;
+
+        assert_eq!(outcome, Outcome::RateLimited(Duration::from_secs(23)));
+        assert_eq!(api.methods(), ["DeleteMessage"]);
+    }
+
+    #[tokio::test]
+    async fn an_unpaced_worker_never_waits() {
+        let pacer = Pacer::new(RateLimit::new(0));
+        let started = std::time::Instant::now();
+        for _ in 0..1000 {
+            pacer.ready().await;
+        }
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
+
+    /// A second's worth goes at once, and the next request waits for its turn.
+    #[tokio::test]
+    async fn a_paced_worker_waits_past_its_rate() {
+        let pacer = Pacer::new(RateLimit::new(20));
+        let started = std::time::Instant::now();
+        for _ in 0..20 {
+            pacer.ready().await;
+        }
+        assert!(started.elapsed() < Duration::from_millis(500));
+
+        pacer.ready().await;
+        assert!(started.elapsed() >= Duration::from_millis(40));
+    }
+
+    /// A batch whose paced requests outlast the lease gets a longer one.
+    #[test]
+    fn a_paced_batch_is_leased_for_as_long_as_it_takes() {
+        let configured = Duration::from_mins(5);
+
+        let unpaced = Pacer::new(RateLimit::new(0));
+        assert_eq!(unpaced.lease(Limit::new(500), configured), configured);
+
+        let paced = Pacer::new(RateLimit::new(5));
+        assert_eq!(paced.lease(Limit::new(50), configured), configured);
+
+        let slow = Pacer::new(RateLimit::new(1));
+        let lease = slow.lease(Limit::new(300), configured);
+        assert_eq!(lease, Duration::from_secs(600) + LEASE_MARGIN);
     }
 
     /// An inline message the bot may delete is warned first, like any other.
@@ -710,14 +848,7 @@ mod tests {
     /// Runs a user's command in [`CHAT_ID`] through [`Cleaner::act`] against an API that refuses
     /// every deletion, with `known` as what the cache knows about the bot's right there.
     async fn act_on_command(known: Option<bool>) -> (Outcome, FakeApi, Cache) {
-        let deletion = ScheduledDeletion {
-            target: DeletionTarget::ChatMessage {
-                chat_id: TelegramChatId::from(ChatId(CHAT_ID)),
-                message_id: TelegramMessageId::from(MessageId(42)),
-            },
-            kind: MessageKind::Command,
-            ..inline_deletion(inline_message_id_of(CHAT_ID), DeletionState::Created)
-        };
+        let deletion = chat_deletion(MessageKind::Command, DeletionState::Created);
         act(deletion, "", json!({ "ok": true, "result": true }), known).await
     }
 
@@ -727,12 +858,24 @@ mod tests {
         edit: serde_json::Value,
         known: Option<bool>,
     ) -> (Outcome, FakeApi, Cache) {
+        let refusal = json!({
+            "ok": false,
+            "error_code": 400,
+            "description": "Bad Request: message can't be deleted"
+        });
+        act_answered(deletion, inline_groups, edit, known, refusal).await
+    }
+
+    /// The same, with `delete` as Telegram's answer to every deletion.
+    async fn act_answered(
+        deletion: ScheduledDeletion,
+        inline_groups: &str,
+        edit: serde_json::Value,
+        known: Option<bool>,
+        delete: serde_json::Value,
+    ) -> (Outcome, FakeApi, Cache) {
         let api = FakeApi::start(move |method| match method {
-            "DeleteMessage" => json!({
-                "ok": false,
-                "error_code": 400,
-                "description": "Bad Request: message can't be deleted"
-            }),
+            "DeleteMessage" => delete.clone(),
             _ => edit.clone(),
         }).await;
         let db = fresh_db().await;
@@ -749,13 +892,18 @@ mod tests {
             inline_groups: inline_groups.parse::<InlineGroups>().expect("couldn't parse the groups"),
             ..Default::default()
         };
+        let pacer = Pacer::new(RateLimit::new(0));
         let cleaner = Cleaner {
-            bot: &api.bot, repos: &repos, cache: &cache, cleanup: &cleanup, config: &config,
+            bot: &api.bot, pacer: &pacer, repos: &repos, cache: &cache, cleanup: &cleanup, config: &config,
             bot_admin_ttl: Duration::from_hours(1),
         };
 
         let outcome = cleaner.act(deletion).await;
         (outcome, api, cache)
+    }
+
+    fn rate_limited(seconds: u32) -> RequestError {
+        RequestError::RetryAfter(teloxide::types::Seconds::from_seconds(seconds))
     }
 
     fn not_modified() -> serde_json::Value {
@@ -777,6 +925,18 @@ mod tests {
             created_at: Utc::now(),
             attempts: AttemptsCount::new(0),
             timed_out: false,
+        }
+    }
+
+    /// Message 42 of [`CHAT_ID`].
+    fn chat_deletion(kind: MessageKind, state: DeletionState) -> ScheduledDeletion {
+        ScheduledDeletion {
+            target: DeletionTarget::ChatMessage {
+                chat_id: TelegramChatId::from(ChatId(CHAT_ID)),
+                message_id: TelegramMessageId::from(MessageId(42)),
+            },
+            kind,
+            ..inline_deletion(inline_message_id_of(CHAT_ID), state)
         }
     }
 

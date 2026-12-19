@@ -22,10 +22,10 @@ each would allow the full budget, and together they would send twice as much.
 
 **It only governs sending.** The adaptor throttles the message-*sending* methods and passes
 everything else through: edits, deletions, callback answers and inline answers. So the deletion
-worker is not bounded by it at all. That is teloxide's judgement, not an oversight: the documented
-limits are about sending, and a deletion produces no message and no notification. What bounds the
-worker is `MSG_SELFDESTRUCT_CONCURRENCY`. If that judgement is ever wrong, a 429 is not final: the
-row is postponed and tried again, and it shows as `telegram_request_errors_total{kind="rate_limited"}`.
+worker is not bounded by it at all. That is teloxide's judgement, and it was wrong for a backlog: a
+restart after an outage drained one in a burst of 429s. So the worker paces itself with a pacer of
+its own, `MSG_SELFDESTRUCT_REQUESTS_PER_SEC` (see `self-destruction.md`), and a 429 that still gets
+through only defers the row.
 A flood wait on an edit a handler makes is in `telegram-api.md`.
 
 ```

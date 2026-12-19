@@ -165,6 +165,28 @@ async fn a_deferred_message_keeps_its_attempts() {
     assert!(!claimed_again[0].timed_out);
 }
 
+/// A flood wait says nothing about the message: no attempt is spent, and an earlier timeout is
+/// still remembered.
+#[tokio::test]
+async fn a_rate_limited_message_keeps_its_attempts_and_its_timeout() {
+    let db = fresh_db().await;
+    let repo = ScheduledDeletions::new(db);
+    repo.schedule(&[due(chat_message(1), MessageKind::Reply)])
+        .await.expect("couldn't schedule the deletion");
+    let claimed = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
+    let id = claimed[0].id;
+
+    repo.defer(id, Utc::now() - Duration::from_secs(1), Unanswered::TimedOut)
+        .await.expect("couldn't defer the deletion");
+    repo.defer(id, Utc::now() - Duration::from_secs(1), Unanswered::RateLimited)
+        .await.expect("couldn't defer the deletion again");
+
+    let claimed = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed[0].attempts, 0);
+    assert!(claimed[0].timed_out);
+}
+
 /// A timeout is remembered across a failed connection after it, since the timed-out request may
 /// still have been carried out, and forgotten once the message is warned.
 #[tokio::test]

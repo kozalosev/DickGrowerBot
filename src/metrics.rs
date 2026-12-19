@@ -179,6 +179,8 @@ pub static SELF_DESTRUCTION_BATCH_SIZE: LazyLock<Histogram> = LazyLock::new(||
         &[0.0, 1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0]));
 pub static SELF_DESTRUCTION_BATCH_LIMIT: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("self_destruction_batch_limit", "the value of MSG_SELFDESTRUCT_BATCH_SIZE, so that a graph can tell a full batch from a small one without knowing the setting"));
+pub static SELF_DESTRUCTION_LEASE_STRETCHED: LazyLock<Gauge> = LazyLock::new(||
+    Gauge::new("self_destruction_lease_stretched", "1 when MSG_SELFDESTRUCT_LEASE is too short for a batch of MSG_SELFDESTRUCT_BATCH_SIZE at the pace of MSG_SELFDESTRUCT_REQUESTS_PER_SEC, so the worker leases its batches for longer than configured; 0 otherwise. The settings disagree with each other: raise the lease or the rate, or lower the batch size"));
 pub static SELF_DESTRUCTION_PAUSED: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("self_destruction_paused", "1 while the deletion worker rests because Telegram refused MSG_SELFDESTRUCT_PAUSE_THRESHOLD requests in a minute with a rate limit, 0 otherwise. The messages are still scheduled and are taken away once it is back to 0"));
 pub static SELF_DESTRUCTION_LAST_TICK_TIMESTAMP: LazyLock<Gauge> = LazyLock::new(||
@@ -336,6 +338,7 @@ fn force_registration() {
     LazyLock::force(&USER_SERVICE_LANGUAGES_BATCH_SIZE);
     LazyLock::force(&TOPIC_RESTRICTED);
     LazyLock::force(&SELF_DESTRUCTION_PAUSED);
+    LazyLock::force(&SELF_DESTRUCTION_LEASE_STRETCHED);
     LazyLock::force(&USED_LANGUAGE);
     LazyLock::force(&UPDATE_KIND);
     LazyLock::force(&SELF_DESTRUCTION);
