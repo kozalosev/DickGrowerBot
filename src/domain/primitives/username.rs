@@ -10,7 +10,7 @@ use crate::domain::primitives::validators::username_validator;
     features(no_auto_display),
     validated(
         username_validator,
-        error_message("must be 4 to 32 Latin letters, digits or underscores"),
+        error_message("must be 4 to 32 Latin letters, digits or single underscores, starting with a letter and not ending with an underscore"),
         normalizer(strip_at_sign),
     ),
 )]

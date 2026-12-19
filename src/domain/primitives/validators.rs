@@ -59,11 +59,18 @@ pub const fn start_parameter_validator(parameter: &str) -> bool {
     !bytes.is_empty() && bytes.len() <= START_PARAMETER_MAX_LENGTH && all_start_parameter_bytes(bytes)
 }
 
-/// Telegram's alphabet for a username, written without its `@`: 4 to 32 Latin letters, digits or
-/// underscores. Four is the length of the shortest collectible ones; an ordinary username takes five.
+/// Telegram's rule for a username, written without its `@`: 4 to 32 Latin letters, digits or
+/// underscores, starting with a letter, not ending with an underscore and never with two in a row.
+/// Four is the length of the shortest collectible ones; an ordinary username takes five.
+///
+/// `Users.username` carries the same rule as a `CHECK`.
 pub const fn username_validator(username: &str) -> bool {
     let bytes = username.as_bytes();
-    bytes.len() >= USERNAME_MIN_LENGTH && bytes.len() <= USERNAME_MAX_LENGTH && all_username_bytes(bytes)
+    let length_fits = bytes.len() >= USERNAME_MIN_LENGTH && bytes.len() <= USERNAME_MAX_LENGTH;
+    match bytes {
+        [first, .., last] => length_fits && first.is_ascii_alphabetic() && *last != b'_' && all_username_bytes(bytes),
+        _ => false,
+    }
 }
 
 /// Iterators aren't const, so the walk is a recursion over the slice.
@@ -77,6 +84,7 @@ const fn all_start_parameter_bytes(bytes: &[u8]) -> bool {
 const fn all_username_bytes(bytes: &[u8]) -> bool {
     match bytes {
         [] => true,
+        [b'_', b'_', ..] => false,
         [c, rest @ ..] => (c.is_ascii_alphanumeric() || *c == b'_') && all_username_bytes(rest),
     }
 }
@@ -183,7 +191,9 @@ mod test {
         assert!(!username_validator("abc"), "3 is below it");
         assert!(username_validator(&"a".repeat(32)), "32 characters is the limit");
         assert!(!username_validator(&"a".repeat(33)), "33 is past it");
-        for username in ["@kozalo_blog", "kozalo-blog", "kozalo blog", "козало"] {
+        assert!(username_validator("k_o_z_a"), "single underscores between characters are fine");
+        assert!(username_validator("kozalo2"), "a digit may come anywhere but first");
+        for username in ["@kozalo_blog", "kozalo-blog", "kozalo blog", "козало", "2kozalo", "_kozalo", "kozalo_", "kozalo__blog"] {
             assert!(!username_validator(username), "{username} breaks the rule");
         }
     }

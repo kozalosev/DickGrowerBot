@@ -1,7 +1,9 @@
 -- The user's Telegram username, without the @, as last seen by the bot; NULL for a user without one
--- or not seen since the column appeared.
+-- or not seen since the column appeared. Telegram's rule: 4 to 32 Latin letters, digits or
+-- underscores, starting with a letter, not ending with an underscore and never with two in a row.
 ALTER TABLE Users ADD COLUMN IF NOT EXISTS username varchar(32)
-    CONSTRAINT users_username_format CHECK (username ~ '^[A-Za-z0-9_]{4,32}$');
+    CONSTRAINT users_username_format
+        CHECK (char_length(username) >= 4 AND username ~ '^[A-Za-z](_?[A-Za-z0-9])*$');
 
 -- Telegram compares usernames ignoring case, and one belongs to one account at a time. A username
 -- seen on a new account is taken off the one that held it before, in the same transaction.

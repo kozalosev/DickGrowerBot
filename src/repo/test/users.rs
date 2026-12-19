@@ -217,6 +217,22 @@ async fn find_chat_member_by_username() {
     assert!(elsewhere.is_none());
 }
 
+#[tokio::test]
+async fn the_username_column_follows_the_username_rule() {
+    let db = fresh_db().await;
+    let users = repo::Users::new(db.clone());
+    users.create_or_update(USER_ID, NAME, None)
+        .await.expect("couldn't create the user");
+
+    for sample in ["abcd", "k_o_z_a", "Kozalo_Blog2", "abc", "2kozalo", "_kozalo", "kozalo_", "kozalo__blog", "kozalo-blog"] {
+        let stored = sqlx::query!("UPDATE Users SET username = $1 WHERE uid = $2", sample, USER_ID as UserId)
+            .execute(&db)
+            .await;
+        let valid = Username::new(sample.to_owned()).is_ok();
+        assert_eq!(stored.is_ok(), valid, "the column and the type must agree on {sample}");
+    }
+}
+
 async fn draw_winners(
     users: &repo::Users,
     chat_id: &ChatIdKind,
