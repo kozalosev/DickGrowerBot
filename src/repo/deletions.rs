@@ -107,9 +107,9 @@ pub struct ExpiredDeletions {
 }
 
 impl DeletionTarget {
-    /// The three columns a target is stored in, in the order [`ScheduledDeletions::schedule`]
-    /// binds them.
-    fn columns(&self) -> (Option<TelegramChatId>, Option<TelegramMessageId>, Option<InlineMessageId>) {
+    /// The three columns a target is stored in: the form it doesn't take is NULL, which no
+    /// comparison matches.
+    pub(crate) fn columns(&self) -> (Option<TelegramChatId>, Option<TelegramMessageId>, Option<InlineMessageId>) {
         match self {
             Self::ChatMessage { chat_id, message_id } => (Some(*chat_id), Some(*message_id), None),
             Self::InlineMessage(id) => (None, None, Some(id.clone())),
@@ -395,24 +395,17 @@ repository!(ScheduledDeletions,
     /// Calls the self-destruction off — for a message that has just become worth keeping, like an
     /// application answered before it could expire.
     #[autometrics]
-    #[tracing::instrument(skip_all)]
+    #[tracing::instrument(skip_all, fields(target = ?target))]
     pub async fn cancel(&self, target: &DeletionTarget) -> anyhow::Result<()> {
-        match target {
-            DeletionTarget::ChatMessage { chat_id, message_id } => {
-                sqlx::query!("DELETE FROM Scheduled_Message_Deletions WHERE chat_id = $1 AND message_id = $2",
-                        chat_id as &TelegramChatId, message_id as &TelegramMessageId)
-                    .execute(&self.pool)
-                    .await
-                    .context("couldn't cancel the deletion of a chat message")?;
-            },
-            DeletionTarget::InlineMessage(id) => {
-                sqlx::query!("DELETE FROM Scheduled_Message_Deletions WHERE inline_message_id = $1",
-                        id as &InlineMessageId)
-                    .execute(&self.pool)
-                    .await
-                    .context("couldn't cancel the deletion of an inline message")?;
-            },
-        };
+        let (chat_id, message_id, inline_message_id) = target.columns();
+        sqlx::query!(
+                "DELETE FROM Scheduled_Message_Deletions
+                    WHERE (chat_id = $1 AND message_id = $2) OR inline_message_id = $3",
+                chat_id as Option<TelegramChatId>, message_id as Option<TelegramMessageId>,
+                inline_message_id as Option<InlineMessageId>)
+            .execute(&self.pool)
+            .await
+            .context("couldn't cancel the deletion of a message")?;
         Ok(())
     }
 );

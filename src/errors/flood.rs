@@ -6,6 +6,7 @@ use std::time::Duration;
 use teloxide::payloads::AnswerCallbackQuery;
 use teloxide::requests::HasPayload;
 use teloxide::RequestError;
+use crate::metrics;
 
 /// The flood wait anywhere in the cause chain of `error`, if the chain holds one.
 pub fn find(error: &(dyn Error + 'static)) -> Option<Duration> {
@@ -17,14 +18,44 @@ pub fn find(error: &(dyn Error + 'static)) -> Option<Duration> {
         })
 }
 
+/// Where the user was shown the outcome of a request that changes a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShownIn {
+    Message,
+    /// Telegram refused the edit with a flood wait, so the answer to the query carries the outcome.
+    Answer,
+}
+
+/// The answers given in place of an edit Telegram refused with a flood wait. The `Display` strings
+/// are the values of the `answer` label of `flood_wait_answers_total`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum_macros::Display, strum_macros::EnumIter)]
+#[strum(serialize_all = "snake_case")]
+pub enum FloodWaitAnswer {
+    /// The outcome in an alert, the first time it couldn't be shown.
+    ResultAlert,
+    /// A stored outcome in a notification, on a later press that couldn't show it either.
+    ResultNotification,
+    /// A stored outcome finally put on its message by a later press.
+    ResultShownLater,
+    /// `errors.flood_wait`, for a handler that had no outcome of its own to tell.
+    Apology,
+}
+
 pub trait FallBackToAlert {
     /// Puts `alert` into the answer to the query when Telegram refused the edit with a flood wait, so
-    /// the user still learns the outcome the message couldn't show. Any other result is passed on.
+    /// the user still learns the outcome the message couldn't show. Any other error is passed on.
     fn fall_back_to_alert(
         self,
         answer: &mut impl HasPayload<Payload = AnswerCallbackQuery>,
         alert: &str,
-    ) -> Result<(), RequestError>;
+    ) -> Result<ShownIn, RequestError>;
+
+    /// The same, as a notification that disappears by itself.
+    fn fall_back_to_notification(
+        self,
+        answer: &mut impl HasPayload<Payload = AnswerCallbackQuery>,
+        text: &str,
+    ) -> Result<ShownIn, RequestError>;
 }
 
 impl FallBackToAlert for Result<(), RequestError> {
@@ -32,17 +63,37 @@ impl FallBackToAlert for Result<(), RequestError> {
         self,
         answer: &mut impl HasPayload<Payload = AnswerCallbackQuery>,
         alert: &str,
-    ) -> Result<(), RequestError> {
-        self.or_else(|error| {
-            let RequestError::RetryAfter(wait) = error else {
-                return Err(error)
-            };
-            tracing::warn!(retry_after = ?wait.duration(), "telegram limits the edits in the chat, telling the outcome in an alert");
+    ) -> Result<ShownIn, RequestError> {
+        fall_back(self, answer, alert, FloodWaitAnswer::ResultAlert)
+    }
+
+    fn fall_back_to_notification(
+        self,
+        answer: &mut impl HasPayload<Payload = AnswerCallbackQuery>,
+        text: &str,
+    ) -> Result<ShownIn, RequestError> {
+        fall_back(self, answer, text, FloodWaitAnswer::ResultNotification)
+    }
+}
+
+fn fall_back(
+    edited: Result<(), RequestError>,
+    answer: &mut impl HasPayload<Payload = AnswerCallbackQuery>,
+    text: &str,
+    kind: FloodWaitAnswer,
+) -> Result<ShownIn, RequestError> {
+    match edited {
+        Ok(()) => Ok(ShownIn::Message),
+        Err(RequestError::RetryAfter(wait)) => {
+            tracing::warn!(retry_after = ?wait.duration(), answer = %kind,
+                "telegram limits the edits in the chat, telling the outcome in the answer");
+            metrics::FLOOD_WAIT_ANSWERS.record(kind);
             let payload = answer.payload_mut();
-            payload.show_alert = Some(true);
-            payload.text = Some(fit_alert(alert));
-            Ok(())
-        })
+            payload.show_alert = (kind == FloodWaitAnswer::ResultAlert).then_some(true);
+            payload.text = Some(fit_alert(text));
+            Ok(ShownIn::Answer)
+        },
+        Err(error) => Err(error),
     }
 }
 

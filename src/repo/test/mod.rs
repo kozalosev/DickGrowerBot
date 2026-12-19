@@ -13,6 +13,7 @@ mod broadcasts;
 mod deletions;
 mod perks;
 mod mentions;
+mod unshown_battles;
 mod fixtures;
 
 use std::str::FromStr;

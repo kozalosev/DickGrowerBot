@@ -118,16 +118,21 @@ often they come, should a retry for the short ones ever seem worth it.
 
 **The user still learns the outcome.** An edit that ends in a flood wait has nothing to show, so
 the outcome goes into the answer to the query as an alert, `flood::FallBackToAlert`. A PvP
-battle (`CallbackResult::EditMessage`'s `alert`, `commands.pvp.results.alert`) and a confirmed loan
-do this: both have changed the database by then, and the alert is the only place left to say what
-happened. An alert holds 200 UTF-16 units, so `fit_alert` cuts the text to that. Every other
-handler lets the error go, and `trace_updates` answers it.
+battle (`commands.pvp.results.alert`) and a confirmed loan do this: both have changed the database
+by then, and the alert is the only place left to say what happened. An alert holds 200 UTF-16
+units, so `fit_alert` cuts the text to that. Every other handler lets the error go, and
+`trace_updates` answers it. What the next press on a battle's offer does is in `pvp.md`.
 
 **It is neither a failure nor moot.** `trace_updates` finds the wait anywhere in the cause chain
 (`flood::find`) and logs `telegram limits the requests in the chat` at `warn` with `retry_after`,
 instead of `an update failed`; the sender gets `errors.flood_wait` with the seconds, not
 `errors.internal`. `is_failure` leaves it out too, so autometrics counts the handler `ok`. Every
 refusal is still `telegram_request_errors_total{kind="rate_limited"}`.
+
+`flood_wait_answers_total{answer}` counts what was answered instead, and the "Flood-wait answers"
+panel shows it: `result_alert` for an outcome told in an alert, `result_notification` and
+`result_shown_later` for later presses on an unshown battle result, `apology` for
+`errors.flood_wait`.
 
 A paging callback (`answer_and_edit_page`) answers the query alongside the edit, so the apology
 comes too late there and is dropped at `debug`: the page simply stays as it was.

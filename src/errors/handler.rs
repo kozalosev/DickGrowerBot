@@ -20,10 +20,12 @@ use crate::handlers::{FailedReply, reply_html};
 use crate::errors::details::ErrorFields;
 use crate::errors::flat::flat;
 use crate::errors::flood;
+use crate::errors::flood::FloodWaitAnswer;
 use crate::errors::moot::{IgnoreMoot, Moot};
 use crate::errors::unreachable;
 use crate::handlers::checks::is_our_command;
 use crate::domain::objects::BotNames;
+use crate::metrics;
 use crate::repo::Repositories;
 
 type HandlerError = Box<dyn Error + Send + Sync>;
@@ -225,8 +227,10 @@ async fn apologize(bot: &ThrottledBot, update: &Update, apology: Apology) {
         }
         _ => return,
     };
-    if let Err(error) = sent {
-        tracing::debug!(error = flat!(error), "couldn't tell the user that the update wasn't handled");
+    match sent {
+        Ok(()) if matches!(apology, Apology::FloodWait(_)) => metrics::FLOOD_WAIT_ANSWERS.record(FloodWaitAnswer::Apology),
+        Ok(()) => {},
+        Err(error) => tracing::debug!(error = flat!(error), "couldn't tell the user that the update wasn't handled"),
     }
 }
 
@@ -480,6 +484,30 @@ mod test {
         let (_, body) = &calls[0];
         assert_eq!(body["callback_query_id"], "7");
         assert_eq!(body["text"], "У меня что-то сломалось. Попробуйте ещё раз через несколько минут.");
+    }
+
+    #[tokio::test]
+    async fn a_flood_waited_button_press_is_told_how_long_to_wait() {
+        use teloxide::RequestError;
+        use teloxide::types::Seconds;
+        use crate::errors::flood::FloodWaitAnswer;
+        use crate::metrics::FLOOD_WAIT_ANSWERS;
+
+        let api = fake_api().await;
+        let flooded = super::trace_updates(dptree::endpoint(|| async {
+            Err::<(), HandlerError>(RequestError::RetryAfter(Seconds::from_seconds(23)).into())
+        }));
+        let before = FLOOD_WAIT_ANSWERS.count(FloodWaitAnswer::Apology);
+
+        let _ = flooded.dispatch(dptree::deps![callback(), names(), api.bot.clone()]).await;
+
+        let calls = api.calls();
+        assert_eq!(api.methods(), ["AnswerCallbackQuery"]);
+        let (_, body) = &calls[0];
+        assert_eq!(body["text"], "Telegram пока не даёт мне обновить сообщение. Подождите 23 сек. и нажмите снова.");
+        assert_eq!(body["show_alert"], true);
+        let after = FLOOD_WAIT_ANSWERS.count(FloodWaitAnswer::Apology);
+        assert!(after > before, "the apology wasn't counted");
     }
 
     #[tokio::test]

@@ -2,6 +2,8 @@
 paths:
   - "src/handlers/pvp.rs"
   - "src/handlers/utils/locks.rs"
+  - "src/repo/unshown_battles.rs"
+  - "migrations/55_unshown-battle-results.sql"
 ---
 
 ## The bet of an inline offer
@@ -70,3 +72,27 @@ opponent may lose length in between.
 
 A refusal of `/pvp` goes out as a `Notice` and the challenge as an `Application`, as the inline
 offer does. An inline offer can't name anyone: an inline query has no chat to look the opponent up in.
+
+## A result that couldn't be shown
+
+Telegram may refuse to edit the offer with a flood wait after the battle has been fought (see
+`telegram-api.md`). The offer and its button then stay on the message, and the battle lock is gone
+once the handler returns, so the next press would fight **another** battle for the same bet.
+
+So such a result is kept in `Unshown_Battle_Results`, keyed by the message the way
+`Scheduled_Message_Deletions` is: `chat_id` and `message_id`, or `inline_message_id`. The press
+that fought it answers with the result as an alert (`show_alert`). A later press on that message
+fights nothing: it tries the edit again with the stored text. Once the edit goes through, the row
+is deleted; while Telegram still refuses, the press gets the stored result as a notification,
+which disappears by itself.
+
+Only a result that couldn't be shown is stored. One on its message needs nothing, since its button
+is gone.
+
+The message's self-destruction is cancelled only once the result is on the message. Until then
+the message is still an offer and keeps its `Application` schedule. When self-destruction removes
+it (`removed`, `removed_before`, `removed_on_retry`), a trigger on `Scheduled_Message_Deletions`
+deletes its row, as there is no button left to press. A row whose message is never removed stays
+for good: a press may come any time, and the row is what stops it fighting again.
+
+`flood_wait_answers_total` counts the alerts, the notifications and the results shown later.

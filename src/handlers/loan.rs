@@ -165,7 +165,7 @@ pub async fn loan_callback_handler(
                     let updated_text = borrow_result_to_text(borrow_result, &lang_code);
                     bot.edit_message_text(chat_id, message_id, updated_text.clone())
                         .await.ignore_moot()
-                        .fall_back_to_alert(&mut answer, &updated_text)?
+                        .fall_back_to_alert(&mut answer, &updated_text)?;
                 }
                 EditMessageReqParamsKind::Inline { chat_instance, inline_message_id } => {
                     let maybe_chat_id = try_resolve_chat_id(&inline_message_id)
@@ -184,7 +184,7 @@ pub async fn loan_callback_handler(
                     let updated_text = borrow_result_to_text(borrow_result, &lang_code);
                     bot.edit_message_text_inline(inline_message_id, updated_text.clone())
                         .await.ignore_moot()
-                        .fall_back_to_alert(&mut answer, &updated_text)?
+                        .fall_back_to_alert(&mut answer, &updated_text)?;
                 }
             }
         }

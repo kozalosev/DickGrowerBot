@@ -16,6 +16,7 @@ paths:
   - "src/repo/test/pvpstats.rs"
   - "src/repo/test/shrinks.rs"
   - "src/repo/test/stats.rs"
+  - "src/repo/test/unshown_battles.rs"
   - "src/repo/test/users.rs"
   - "src/test_containers.rs"
   - "Taskfile.yml"

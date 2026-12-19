@@ -25,7 +25,7 @@ pub mod info;
 use derive_more::Constructor;
 use reqwest::Url;
 use rust_i18n::t;
-use teloxide::payloads::{AnswerCallbackQuerySetters, EditMessageTextInlineSetters, EditMessageTextSetters, SendMessageSetters};
+use teloxide::payloads::{AnswerCallbackQuerySetters, SendMessageSetters};
 use teloxide::requests::Requester;
 use teloxide::sugar::request::RequestLinkPreviewExt;
 use teloxide::RequestError;
@@ -51,10 +51,7 @@ pub use info::InfoCommands;
 use crate::errors::moot::IgnoreMoot;
 use crate::config::{AppConfig, MessageGroup, ThrottledBot};
 use crate::domain::primitives::LanguageCode;
-use crate::errors::flat::flat;
-use crate::errors::flood::FallBackToAlert;
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, NoCallbackData};
-use crate::handlers::utils::disabled_link_preview;
 use crate::handlers::utils::SelfDestructionService;
 use crate::repo;
 use crate::repo::Repositories;
@@ -91,64 +88,6 @@ pub(crate) fn cq_chat_id(query: &CallbackQuery) -> Option<i64> {
 pub(crate) struct TaggedReply {
     pub text: String,
     pub group: MessageGroup,
-}
-
-pub enum CallbackResult {
-    /// The message takes `text` and `keyboard`. `alert` is the outcome in plain text, shown instead
-    /// when Telegram won't let the message be edited for a while.
-    EditMessage {
-        text: String,
-        keyboard: Option<InlineKeyboardMarkup>,
-        alert: String,
-    },
-    ShowError(String),
-}
-
-impl CallbackResult {
-    pub async fn apply(self, bot: ThrottledBot, callback_query: CallbackQuery) -> anyhow::Result<()> {
-        let mut answer_req = bot.answer_callback_query(callback_query.id);
-        match self {
-            CallbackResult::EditMessage { text, keyboard, alert } => {
-                let edited = if let Some(message) = callback_query.message {
-                    let mut edit_req = bot.edit_message_text(message.chat().id, message.id(), text)
-                        .parse_mode(Html)
-                        .link_preview_options(disabled_link_preview());
-                    edit_req.reply_markup = keyboard;
-                    edit_req.await
-                        .ignore_moot()
-                        .inspect_err(|err| log_failed_edit(err, || tracing::error!(chat_id = %message.chat().id,
-                            message_id = %message.id(), error = flat!(err), "couldn't edit the message")))
-                } else if let Some(inline_message_id) = callback_query.inline_message_id {
-                    let mut edit_req = bot.edit_message_text_inline(&inline_message_id, text)
-                        .parse_mode(Html)
-                        .disable_web_page_preview(true);
-                    edit_req.reply_markup = keyboard;
-                    edit_req.await
-                        .ignore_moot()
-                        .inspect_err(|err| log_failed_edit(err, || tracing::error!(inline_message_id = %inline_message_id,
-                            error = flat!(err), "couldn't edit the inline message")))
-                } else {
-                    Ok(())
-                };
-                edited.fall_back_to_alert(&mut answer_req, &alert)?;
-                answer_req.await.ignore_moot()?;
-            },
-            CallbackResult::ShowError(err) => {
-                answer_req
-                    .text(err)
-                    .show_alert(true)
-                    .await?;
-            }
-        };
-        Ok(())
-    }
-}
-
-/// Logs a failed edit unless it was a flood wait, which the caller still has a way around.
-fn log_failed_edit(error: &RequestError, log: impl FnOnce()) {
-    if !matches!(error, RequestError::RetryAfter(_)) {
-        log()
-    }
 }
 
 pub enum HandlerImplResult<D: CallbackDataWithPrefix = NoCallbackData> {
