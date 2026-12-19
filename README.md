@@ -200,4 +200,3 @@ The reward for playing on days in a row is tunable too; the settings are describ
 ### How to disable a command?
 
 Most of the command can be hidden from both lists: command hints and inline results. To do so, specify an environment variable like `DISABLE_CMD_STATS` (where `STATS` is a command key) with any value.
-Don't forget to pass this variable to the container by adding it to the `docker-compose.yml` file!

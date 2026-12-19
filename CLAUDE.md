@@ -53,19 +53,17 @@ that exists for the tests is marked `#[cfg(test)]` rather than left `pub` — `C
 
 ### Adding a new environment variable
 
-**Reading the variable in `config/` is only the first of five places.** A variable that works locally
-and is silently missing in production has been shipped more than once, because the container passes
-through an explicit list. Every new variable goes into **all** of these:
+**Reading the variable in `config/` is only the first of four places.** A variable that works locally
+and is silently missing in production has been shipped more than once. Every new variable goes into
+**all** of these:
 
 1. `src/config/` — where it is read;
 2. `.env.example` — commented out, with both the `localhost` and the in-Docker form when the value
-   is a host;
-3. `docker-compose.yml` — the `environment:` list of the `DickGrowerBot` service. **Missing it here
-   means the variable never reaches the container**, no matter what `.env` says;
-4. the topic's file in `.claude/rules/` (see below) — what it does and what happens when it is
+   is a host. `docker-compose.yml` takes the whole `.env` through `env_file`, so it needs no change;
+3. the topic's file in `.claude/rules/` (see below) — what it does and what happens when it is
    unset. **Not `README.md`**: it is the
    project's index, and a variable's name, default or tuning advice is not what belongs there;
-5. the server-configs repo — the line in `DickGrowerBot/.env`, committed in plain text there; a secret goes into
+4. the server-configs repo — the line in `DickGrowerBot/.env`, committed in plain text there; a secret goes into
    `DickGrowerBot/.env.secrets.sops` instead, which only the user edits (`make secret-edit DIR=DickGrowerBot`), so
    give them the line. **`.env` lists every variable the bot reads**, a default value
    included; one whose mere presence changes something (a `DISABLE_*` switch) goes in commented
