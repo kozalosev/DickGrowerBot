@@ -26,6 +26,8 @@ pub struct RegularShrinkConfig {
     /// bounds the rows that statement locks and the time it may spend inside `statement_timeout`,
     /// not how much gets cleared: the cleanup repeats until the queue is empty.
     pub expiry_batch_size: Limit,
+    /// Whether a run starts as soon as the bot does, besides the scheduled ones.
+    pub run_on_startup: bool,
     pub broadcast: BroadcastConfig,
 }
 

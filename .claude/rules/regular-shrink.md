@@ -143,7 +143,8 @@ at every start and runs only when `RegularShrinkConfig::is_due` says so — the 
 from a fixed date, modulo the period, so nothing has to be remembered and a restart can't shift the
 schedule. A run takes off what a daily one would; the ramp-up and the grace period are counted in
 days of staleness, not in runs, so neither changes meaning. `REGULAR_SHRINK_RUN_ON_STARTUP` ignores the
-period. The summaries of a run stay deliverable until the next one, since `expire_superseded` only
+period, but not the switch: with the shrink disabled (`REGULAR_SHRINK_RATIO` or
+`REGULAR_SHRINK_INACTIVITY_DAYS` at 0) nothing runs, and a `warn` says so. The summaries of a run stay deliverable until the next one, since `expire_superseded` only
 runs when a run does.
 
 **A player may refuse to be mentioned, and stays on the list.** The summary links each name to the

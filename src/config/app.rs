@@ -77,6 +77,7 @@ impl AppConfig {
             batch_size: env_value!("REGULAR_SHRINK_BATCH_SIZE": Limit, or = 100, at_least = 1),
             batch_delay: env_duration!("REGULAR_SHRINK_BATCH_DELAY"),
             expiry_batch_size: env_value!("REGULAR_SHRINK_EXPIRY_BATCH_SIZE": Limit, or = 5000, at_least = 1),
+            run_on_startup: get_env_value_or_default("REGULAR_SHRINK_RUN_ON_STARTUP", false),
             broadcast: BroadcastConfig {
                 poll_interval: env_duration!("REGULAR_SHRINK_BROADCAST_POLL", or = secs(5), at_least = secs(1)),
                 batch_size: env_value!("REGULAR_SHRINK_BROADCAST_BATCH_SIZE": Limit, or = 200, at_least = 1),

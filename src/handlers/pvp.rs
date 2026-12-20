@@ -887,9 +887,9 @@ mod test {
             ("", None, false),
             ("100", Some(100), false),
             (" 100 ", Some(100), false),
-            ("@kozalo_blog", None, true),
-            ("100 @kozalo_blog", Some(100), true),
-            ("@kozalo_blog 100", Some(100), true),
+            ("@some_player", None, true),
+            ("100 @some_player", Some(100), true),
+            ("@some_player 100", Some(100), true),
             ("  Leonid Kozarin   100 ", Some(100), true),
             ("100 Leonid Kozarin", Some(100), true),
             ("abc", None, true),
@@ -907,7 +907,7 @@ mod test {
             .expect("a bare /pvp must parse");
         assert_eq!(cmd.args(), BattleArgs::default());
 
-        let cmd = BattleCommands::parse("/fight@DickGrowerBot @kozalo_blog 5", "DickGrowerBot")
+        let cmd = BattleCommands::parse("/fight@DickGrowerBot @some_player 5", "DickGrowerBot")
             .expect("an alias with both arguments must parse");
         let args = cmd.args();
         assert_eq!(args.bet, Some(Bet::new(5)));

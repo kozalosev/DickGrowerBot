@@ -10,7 +10,7 @@ use teloxide::RequestError;
 use domain_types::traits::SaturatingInto;
 use crate::cache::Cache;
 use crate::cleanup::CleanupPolicy;
-use crate::config::{get_env_value_or_default, AppConfig, ThrottledBot};
+use crate::config::{AppConfig, ThrottledBot};
 use crate::domain::primitives::AttemptsCount;
 use crate::errors::flat::flat;
 use crate::metrics;
@@ -42,6 +42,9 @@ const SECONDS_PER_DAY: i64 = 24 * 60 * 60;
 pub fn spawn_regular_shrink(repos: Repositories, config: AppConfig) {
     if !config.regular_shrink.enabled() {
         tracing::info!("the regular shrink is disabled (set REGULAR_SHRINK_RATIO and REGULAR_SHRINK_INACTIVITY_DAYS to enable it)");
+        if config.regular_shrink.run_on_startup {
+            tracing::warn!(variable = "REGULAR_SHRINK_RUN_ON_STARTUP", "the variable is set, but the regular shrink is disabled, so nothing runs");
+        }
         return;
     }
     let period_days = config.regular_shrink.period_days;
@@ -60,7 +63,7 @@ pub fn spawn_regular_shrink(repos: Repositories, config: AppConfig) {
         // Puts the feature into effect at once instead of hours later. Re-running the same day is
         // harmless: nothing here touches `updated_at`, so the repeat picks the same victims and
         // aborts on Stale_Dick_Shrinks' primary key, rolling the length change back with it.
-        if get_env_value_or_default("REGULAR_SHRINK_RUN_ON_STARTUP", false) {
+        if config.regular_shrink.run_on_startup {
             tracing::warn!(variable = "REGULAR_SHRINK_RUN_ON_STARTUP", "the variable is set, running the regular shrink right now");
             resilient(run()).await;
         }

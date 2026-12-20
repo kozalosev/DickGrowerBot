@@ -121,12 +121,12 @@ async fn get_banned_skips_expired_bans() {
 async fn a_banned_user_cannot_be_upserted() {
     let db = fresh_db().await;
     let users = repo::Users::new(db.clone());
-    users.create_or_update(USER_ID, NAME, Some(&literal!(Username = "kozalo_blog")))
+    users.create_or_update(USER_ID, NAME, Some(&literal!(Username = "some_player")))
         .await.expect("couldn't create the user");
 
     ban(&db, 90).await;
 
-    users.create_or_update(user_id(UID + 1), NAME, Some(&literal!(Username = "kozalo_blog")))
+    users.create_or_update(user_id(UID + 1), NAME, Some(&literal!(Username = "some_player")))
         .await.expect("a banned holder must not stop another account taking the username");
     let username = sqlx::query_scalar!("SELECT username FROM Users WHERE uid = $1", USER_ID as UserId)
         .fetch_one(&db)
@@ -193,7 +193,7 @@ async fn fill_all_tables(db: &Pool<Postgres>) {
         .await.expect("couldn't create the chat")
         .id;
 
-    sqlx::query!("INSERT INTO Users (uid, name, username) VALUES ($1, $2, 'kozalo_blog')", USER_ID as UserId, NAME)
+    sqlx::query!("INSERT INTO Users (uid, name, username) VALUES ($1, $2, 'some_player')", USER_ID as UserId, NAME)
         .execute(db).await.expect("couldn't create the user");
     sqlx::query!("INSERT INTO Dicks (uid, chat_id, length) VALUES ($1, $2, 5)", USER_ID as UserId, internal_chat_id)
         .execute(db).await.expect("couldn't create the dick");

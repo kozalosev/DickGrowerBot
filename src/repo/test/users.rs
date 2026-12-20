@@ -22,11 +22,11 @@ async fn create_or_update() {
         .expect("couldn't fetch the empty list of members");
     assert_eq!(members.len(), 0);
 
-    let u = users.create_or_update(USER_ID, NAME, Some(&literal!(Username = "Kozalo_Blog"))).await
+    let u = users.create_or_update(USER_ID, NAME, Some(&literal!(Username = "Some_Player"))).await
         .expect("creation failed");
     check_user_with_name(&u, NAME);
     let username = username_of(&db, USER_ID).await;
-    assert_eq!(username.as_deref(), Some("Kozalo_Blog"));
+    assert_eq!(username.as_deref(), Some("Some_Player"));
 
     let members = users.get_all_users().await
         .expect("couldn't fetch the list of members after creation");
@@ -45,14 +45,14 @@ async fn create_or_update() {
     check_member_with_name(&members, NEW_NAME);
 
     let new_holder = user_id(UID + 1);
-    users.create_or_update(USER_ID, NEW_NAME, Some(&literal!(Username = "Kozalo_Blog"))).await
+    users.create_or_update(USER_ID, NEW_NAME, Some(&literal!(Username = "Some_Player"))).await
         .expect("couldn't give the username back");
-    users.create_or_update(new_holder, NAME, Some(&literal!(Username = "kozalo_blog"))).await
+    users.create_or_update(new_holder, NAME, Some(&literal!(Username = "some_player"))).await
         .expect("a username seen on another account must move to it");
     let old = username_of(&db, USER_ID).await;
     let new = username_of(&db, new_holder).await;
     assert_eq!(old, None, "the username must be taken off its previous holder, whatever the case");
-    assert_eq!(new.as_deref(), Some("kozalo_blog"));
+    assert_eq!(new.as_deref(), Some("some_player"));
 }
 
 #[tokio::test]
@@ -199,20 +199,20 @@ async fn find_chat_member_by_username() {
     let chat_id = ChatIdKind::ID(TelegramChatId::new(CHAT_ID));
     let other_chat_id = ChatIdKind::ID(TelegramChatId::new(CHAT_ID - 1));
 
-    users.create_or_update(USER_ID, NAME, Some(&literal!(Username = "Kozalo_Blog")))
+    users.create_or_update(USER_ID, NAME, Some(&literal!(Username = "Some_Player")))
         .await.expect("couldn't create the user");
-    let found = users.find_chat_member_by_username(&chat_id, &literal!(Username = "kozalo_blog"))
+    let found = users.find_chat_member_by_username(&chat_id, &literal!(Username = "some_player"))
         .await.expect("couldn't look the user up");
     assert!(found.is_none(), "not a member without a dick in the chat");
 
     dicks.create_or_grow(USER_ID, &chat_id.clone().into(), LengthChange::signed(0))
         .await.expect("couldn't create a dick");
-    let found = users.find_chat_member_by_username(&chat_id, &literal!(Username = "kozalo_blog"))
+    let found = users.find_chat_member_by_username(&chat_id, &literal!(Username = "some_player"))
         .await.expect("couldn't look the user up")
         .expect("the member must be found whatever the case");
     assert_eq!(found.uid, USER_ID);
 
-    let elsewhere = users.find_chat_member_by_username(&other_chat_id, &literal!(Username = "kozalo_blog"))
+    let elsewhere = users.find_chat_member_by_username(&other_chat_id, &literal!(Username = "some_player"))
         .await.expect("couldn't look the user up in another chat");
     assert!(elsewhere.is_none());
 }
@@ -224,7 +224,7 @@ async fn the_username_column_follows_the_username_rule() {
     users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the user");
 
-    for sample in ["abcd", "k_o_z_a", "Kozalo_Blog2", "abc", "2kozalo", "_kozalo", "kozalo_", "kozalo__blog", "kozalo-blog"] {
+    for sample in ["abcd", "p_l_a_y", "Some_Player2", "abc", "2player", "_player", "player_", "some__player", "some-player"] {
         let stored = sqlx::query!("UPDATE Users SET username = $1 WHERE uid = $2", sample, USER_ID as UserId)
             .execute(&db)
             .await;

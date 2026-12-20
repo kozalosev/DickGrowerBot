@@ -186,14 +186,14 @@ mod test {
     #[test]
     fn a_username_follows_telegrams_rule() {
         assert!(username_validator("DickGrowerBot"));
-        assert!(username_validator("kozalo_blog"));
+        assert!(username_validator("some_player"));
         assert!(username_validator("abcd"), "4 characters is the minimum");
         assert!(!username_validator("abc"), "3 is below it");
         assert!(username_validator(&"a".repeat(32)), "32 characters is the limit");
         assert!(!username_validator(&"a".repeat(33)), "33 is past it");
-        assert!(username_validator("k_o_z_a"), "single underscores between characters are fine");
-        assert!(username_validator("kozalo2"), "a digit may come anywhere but first");
-        for username in ["@kozalo_blog", "kozalo-blog", "kozalo blog", "козало", "2kozalo", "_kozalo", "kozalo_", "kozalo__blog"] {
+        assert!(username_validator("p_l_a_y"), "single underscores between characters are fine");
+        assert!(username_validator("player2"), "a digit may come anywhere but first");
+        for username in ["@some_player", "some-player", "some player", "игрок", "2player", "_player", "player_", "some__player"] {
             assert!(!username_validator(username), "{username} breaks the rule");
         }
     }
