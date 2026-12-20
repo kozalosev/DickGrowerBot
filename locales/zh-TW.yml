@@ -79,6 +79,9 @@ commands:
         lost_win_streak: "<b>%{lost_win_streak}</b> 連勝被終結了。"
       withheld: "<b>%{payout} 公分</b> 從勝利者那裡被扣留以償還貸款。"
     button: "PK！"
+    inline_refusals:
+      not_found: "我不認識用這個使用者名稱的人。只能挑戰已經在某個聊天裡和我玩過的人。檢查一下有沒有拼錯。"
+      same_person: "你不能和自己PK！在賭注後面寫上對手的使用者名稱。"
     errors:
       no_args: "發起PK要下注。想挑戰某位玩家，就再提及他，或回覆他的訊息。"
       not_enough:
@@ -88,6 +91,7 @@ commands:
       same_person: "你不能和自己PK！"
       not_for_you: "這個挑戰不是給你的！"
       unknown_opponent: "我在這個聊天裡不認識 %{username}。只能挑戰在這裡玩過的人。"
+      unknown_player: "我不認識 %{username}"
       invalid_opponent: "只能挑戰玩家，不能挑戰機器人或頻道。"
       battle_already_in_progress: "已經在對戰了！結果稍後就會更新……"
   stats:
@@ -222,6 +226,7 @@ inline:
       top: "取得聊天中最大的老二"
       dick_of_day: "選出今日老二"
       pvp: "賭 %{bet} 公分，發起挑戰！"
+      pvp_targeted: "賭 %{bet} 公分，挑戰 %{username}！"
       stats: "勝利統計"
       loan: "負數？申請貸款！"
       shrinks: "查看最近的縮水"

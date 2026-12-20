@@ -218,6 +218,30 @@ async fn find_chat_member_by_username() {
 }
 
 #[tokio::test]
+async fn find_player_by_username() {
+    let db = fresh_db().await;
+    let repo::Repositories { users, dicks, .. } = repos(&db);
+    let chat_id = ChatIdKind::ID(TelegramChatId::new(CHAT_ID));
+
+    users.create_or_update(USER_ID, NAME, Some(&literal!(Username = "Some_Player")))
+        .await.expect("couldn't create the user");
+    let found = users.find_player_by_username(&literal!(Username = "some_player"))
+        .await.expect("couldn't look the user up");
+    assert!(found.is_none(), "not a player without a dick anywhere");
+
+    dicks.create_or_grow(USER_ID, &chat_id.into(), LengthChange::signed(0))
+        .await.expect("couldn't create a dick");
+    let found = users.find_player_by_username(&literal!(Username = "some_player"))
+        .await.expect("couldn't look the user up")
+        .expect("the player must be found whatever the case");
+    assert_eq!(found.uid, USER_ID);
+
+    let nobody = users.find_player_by_username(&literal!(Username = "somebody"))
+        .await.expect("couldn't look an unknown username up");
+    assert!(nobody.is_none());
+}
+
+#[tokio::test]
 async fn the_username_column_follows_the_username_rule() {
     let db = fresh_db().await;
     let users = repo::Users::new(db.clone());

@@ -77,6 +77,21 @@ repository!(Users,
             .context("couldn't find the member of the chat by the username")
     }
 ,
+    /// The player last seen with this username, ignoring case, in any chat. A player is whoever has
+    /// a dick somewhere.
+    #[autometrics]
+    #[tracing::instrument(skip_all, fields(username = %username))]
+    pub async fn find_player_by_username(&self, username: &Username) -> anyhow::Result<Option<User>> {
+        sqlx::query_as!(User,
+            r#"SELECT uid AS "uid: UserId", name AS "name: DisplayName", created_at FROM Users u
+                WHERE lower(username) = lower($1)
+                    AND EXISTS (SELECT 1 FROM Dicks d WHERE d.uid = u.uid)"#,
+                username as &Username)
+            .fetch_optional(&self.pool)
+            .await
+            .context("couldn't find the player by the username")
+    }
+,
     #[autometrics]
     #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
     pub async fn get_random_active_member(

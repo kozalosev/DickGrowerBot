@@ -142,6 +142,9 @@ commands:
         lost_win_streak: "<b>%{lost_win_streak}</b> 连胜被终结了。"
       withheld: "<b>%{payout} 厘米</b> 从胜利者那里被扣留以偿还贷款。"
     button: "斗鸡！"
+    inline_refusals:
+      not_found: "我不认识用这个用户名的人。只能挑战已经在某个聊天里和我玩过的人。检查一下有没有拼错。"
+      same_person: "你不能和自己斗鸡！在赌注后面写上对手的用户名。"
     errors:
       no_args: "发起斗鸡要下注。想挑战某位玩家，就再提及他，或回复他的消息。"
       not_enough:
@@ -151,6 +154,7 @@ commands:
       same_person: "你不能和自己斗鸡！"
       not_for_you: "这个挑战不是给你的！"
       unknown_opponent: "我在这个聊天里不认识 %{username}。只能挑战在这里玩过的人。"
+      unknown_player: "我不认识 %{username}"
       invalid_opponent: "只能挑战玩家，不能挑战机器人或频道。"
       battle_already_in_progress: "已经在斗鸡！结果立等可取"
   stats:
@@ -235,6 +239,7 @@ inline:
       top: "获取聊天中最大的丁丁"
       dick_of_day: "选举今日丁丁"
       pvp: "赌 %{bet} 厘米，发起挑战！"
+      pvp_targeted: "赌 %{bet} 厘米，挑战 %{username}！"
       stats: "胜利统计"
       loan: "负数？申请贷款！"
       shrinks: "查看最近的缩水"

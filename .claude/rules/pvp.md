@@ -11,7 +11,7 @@ paths:
 An inline query asks for an offer with a number, alone (`@DickGrowerBot 100`) or after `pvp` or
 any of its aliases, in any case (`@DickGrowerBot Pvp 100`, since a phone capitalizes the first
 letter). The command alone (`@DickGrowerBot pvp`) offers `PVP_DEFAULT_BET`. The names come from
-`BattleCommands`, so a new alias works here too. `inline_bet` is the
+`BattleCommands`, so a new alias works here too. `inline_offer` is the
 one parser, for the query and for the chosen result alike. An empty query lists every command, the
 offer at `PVP_DEFAULT_BET` among them.
 
@@ -71,7 +71,41 @@ well as at the press: a challenge they couldn't accept isn't posted, and the ini
 opponent may lose length in between.
 
 A refusal of `/pvp` goes out as a `Notice` and the challenge as an `Application`, as the inline
-offer does. An inline offer can't name anyone: an inline query has no chat to look the opponent up in.
+offer does.
+
+## Challenging one player inline
+
+An inline query may carry an `@username` anywhere among its words (`pvp 100 @user`, `@user 100`,
+`@user` alone for `PVP_DEFAULT_BET`); `inline_offer` parses it with the bet, and two of them name
+nobody. The offer is then targeted like a `/pvp` one: the button carries the opponent's id, the
+title and the text name them by the `@username`, which Telegram links and which notifies them.
+
+**The lookup is weaker than `/pvp`'s**, because an inline query has no chat. The username is looked
+up in `Users.username` across every player, that is, whoever has a dick somewhere
+(`find_player_by_username`), and nothing confirms it: there is no chat to ask `getChatMember` in.
+So it is as fresh as that player's last `/grow`, and a username that has since gone to somebody the
+bot hasn't seen still names its previous holder. Nothing checks that the opponent is in the chat
+the offer is posted to either; if they aren't, nobody can accept and the offer expires.
+
+**A refusal is a button above the empty results**, since an inline answer holds no text: an
+unknown or malformed username (`unknown_player`, the word as typed) or oneself (`same_person`).
+Pressing it opens the bot with `/start pvp-rejected-<reason>`, which explains that refusal
+(`commands.pvp.inline_refusals`). **The press is what counts** as a rejected `/pvp`, `not_found` or
+`same_person`, read off the parameter (`inline_refusal_explanation`), and not as a `/start`. The query itself isn't counted: one is sent on every keystroke, so a username
+being typed would count once per letter.
+
+**The chosen result looks the opponent up again, narrower where it can.** With
+`PVP_CHECK_INLINE_OFFER` on and the chat known (see above), it looks among that chat's members
+(`find_chat_member_by_username`, as `/pvp` does): an opponent who hasn't played there turns the
+posted offer into `unknown_opponent`, counted as `not_found`. So an offer listed for `@x`, who plays
+somewhere, may be taken back the moment it lands in a chat `@x` has never played in; the query
+can't know which chat that will be. It is the same one query either way. Elsewhere the lookup stays
+across all players, and a username that changed hands since the query only loses the opponent's
+check.
+
+`PVP_CHECK_ACCEPTOR_LENGTH` also checks the opponent then: an offer they couldn't accept turns into
+`not_enough.opponent`, counted as `not_enough_acceptor`. The check at the press stays, and it refuses
+someone with no dick in the chat whatever the settings.
 
 ## A result that couldn't be shown
 

@@ -453,7 +453,7 @@ pub trait RejectableOutcome {
 }
 
 /// Why a command was refused. The values of the `reason` label of the rejection counters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, strum_macros::Display)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum_macros::Display, strum_macros::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
 pub enum RejectionReason {
     FeatureDisabled,
@@ -695,7 +695,7 @@ impl ImportCommandCounters {
                 usage.counter(&["finished", &label]);
             }
             for reason in reasons.possible(bot) {
-                rejected.counter(&[&reason.to_string(), &label]);
+                rejected.counter(&[<&str>::from(reason), &label]);
             }
         }
         Self { usage, rejected, reasons }
@@ -712,7 +712,7 @@ impl ImportCommandCounters {
 
     pub fn rejected(&self, reason: RejectionReason, bot: Option<CompetitorBotKind>) {
         debug_assert!(self.reasons.possible(bot).any(|r| r == reason), "{reason} is not a reason of /import here");
-        self.rejected.inc(&[&reason.to_string(), &import_source_label(bot)])
+        self.rejected.inc(&[<&str>::from(reason), &import_source_label(bot)])
     }
 }
 
@@ -726,14 +726,14 @@ impl ImportReasons {
 impl RejectionCounter {
     fn new(command: &'static str, reasons: &'static [RejectionReason]) -> Self {
         for reason in reasons {
-            COMMAND_REJECTIONS.counter(&[command, &reason.to_string()]);
+            COMMAND_REJECTIONS.counter(&[command, <&str>::from(*reason)]);
         }
         Self { command, reasons }
     }
 
     pub fn rejected(&self, reason: RejectionReason) {
         debug_assert!(self.reasons.contains(&reason), "{reason} is not a reason of /{}", self.command);
-        COMMAND_REJECTIONS.inc(&[self.command, &reason.to_string()])
+        COMMAND_REJECTIONS.inc(&[self.command, reason.into()])
     }
 
     /// Counts the outcome if it is a refusal.

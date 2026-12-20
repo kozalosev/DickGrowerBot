@@ -176,7 +176,8 @@ static EXTERNAL_VARIANTS: LazyLock<ExternalVariants> = LazyLock::new(|| External
     ExternalVariant {
         result_id: "pvp",
         builder: |query, lang_code, app_config, name| {
-            pvp::build_inline_keyboard_article_result(DomainUserId::from(&query.from), lang_code, name, app_config.pvp_default_bet)
+            pvp::build_inline_keyboard_article_result(DomainUserId::from(&query.from), lang_code, name,
+                app_config.pvp_default_bet, None)
         }
     }
 ]));

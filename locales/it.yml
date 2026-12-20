@@ -142,6 +142,9 @@ commands:
         lost_win_streak: "La serie di <b>%{lost_win_streak}</b> vittorie di fila è stata persa."
       withheld: "<b>%{payout} cm</b> sono stati trattenuti dal vincitore per pagare il debito."
     button: "Attacca!"
+    inline_refusals:
+      not_found: "Non conosco nessuno con questo username. Si può sfidare solo chi ha già giocato con me in qualche gruppo. Controlla che non ci siano errori di battitura."
+      same_person: "Non puoi sfidarti da solo! Scrivi lo username del tuo avversario dopo la scommessa."
     errors:
       no_args: "Chiama il comando con un numero di centimetri che sei disposto a scommettere. Per sfidare un giocatore in particolare, menzionalo o rispondi a un suo messaggio."
       not_enough:
@@ -151,6 +154,7 @@ commands:
       same_person: "Non puoi sfidarti da solo!"
       not_for_you: "Questa sfida è per qualcun altro!"
       unknown_opponent: "Non conosco %{username} in questo gruppo. Si può sfidare solo chi ha già giocato qui."
+      unknown_player: "Non conosco %{username}"
       invalid_opponent: "Si può sfidare solo un giocatore, non un bot o un canale."
       battle_already_in_progress: "La battaglia è già in corso! Il messaggio verrà aggiornato in un momento…"
   stats:
@@ -235,6 +239,7 @@ inline:
       top: "Mostra i piselli più grandi del gruppo"
       dick_of_day: "Eleggi il Pisello del Giorno"
       pvp: "Sfida per %{bet} cm!"
+      pvp_targeted: "Sfida %{username} per %{bet} cm!"
       stats: "Statistiche"
       loan: "Sei in debito? Chiedi un prestito!"
       shrinks: "Vedi gli accorciamenti recenti"

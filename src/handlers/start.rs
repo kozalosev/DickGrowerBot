@@ -5,7 +5,7 @@ use teloxide::macros::BotCommands;
 use teloxide::types::{Message, ReplyMarkup};
 use crate::errors::unreachable::is_failure;
 use crate::config::ThrottledBot;
-use crate::handlers::{HandlerDeps, HandlerImplResult, HandlerResult, try_activate, PROMO_START_PARAM_PREFIX, reply_html};
+use crate::handlers::{pvp, HandlerDeps, HandlerImplResult, HandlerResult, try_activate, PROMO_START_PARAM_PREFIX, reply_html};
 use crate::{metrics, reply_html_ephemeral};
 use crate::config::MessageGroup::Notice;
 use crate::domain::primitives::{PromoCode, DisplayName};
@@ -48,6 +48,10 @@ pub async fn start_cmd_handler(
                     .expect("promo start param prefix must be present here");
                 let promo_code = decode_promo_code(encoded_promo_code)?;
                 try_activate(repos.promo, &limiter, user, promo_code, &lang_code).await?
+            }
+            StartCommands::Start(param)
+                if let Some(explanation) = pvp::inline_refusal_explanation(&param, &lang_code) => {
+                Some(HandlerImplResult::OnlyText(explanation))
             }
             StartCommands::Start(_) => {
                 metrics::CMD_START_COUNTER.inc();

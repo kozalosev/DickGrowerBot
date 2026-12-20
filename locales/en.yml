@@ -142,6 +142,9 @@ commands:
         lost_win_streak: "The streak of <b>%{lost_win_streak}</b> victories in a row was lost."
       withheld: "<b>%{payout} cm</b> were withheld from the winner to pay off the loan."
     button: "Attack!"
+    inline_refusals:
+      not_found: "I don't know anyone with that username. Only someone who has played with me in some chat can be challenged. Check it for a typo."
+      same_person: "You cannot fight with yourself! Put your opponent's username after the bet."
     errors:
       no_args: "Call the command with a number of centimeters you're willing to bet. To challenge a particular player, mention them or reply to their message as well."
       not_enough:
@@ -151,6 +154,7 @@ commands:
       same_person: "You cannot fight with yourself!"
       not_for_you: "This challenge is for someone else!"
       unknown_opponent: "I don't know %{username} in this chat. Only someone who has played here can be challenged."
+      unknown_player: "I don't know %{username}"
       invalid_opponent: "Only a player can be challenged, not a bot or a channel."
       battle_already_in_progress: "The fight is in progress already! The message will be updated in a moment…"
   stats:
@@ -235,6 +239,7 @@ inline:
       top: "Get the biggest dicks of the chat"
       dick_of_day: "Elect the Dick of a Day"
       pvp: "Challenge for %{bet} cm!"
+      pvp_targeted: "Fight %{username} for %{bet} cm!"
       stats: "Win statistics"
       loan: "Minus? Take a loan!"
       shrinks: "See recent shrinks"
