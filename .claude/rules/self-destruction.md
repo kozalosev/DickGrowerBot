@@ -408,7 +408,7 @@ One race is left open: a press handled between the worker's warning and its `mar
 sees `created`, and puts the page back over the warning. That takes the two to overlap within one
 request, so it gets no guard.
 
-An application answered before it expires is *cancelled* (`loan.rs`, `pvp.rs`): the message has
+An application answered before it expires is *cancelled* (`loan.rs`, `pvp/`): the message has
 stopped being an offer, and its outcome is kept like any other event. A battle's offer is cancelled
 only once its result is on the message; one Telegram wouldn't let the bot edit keeps its schedule.
 Removing a message also deletes its row in `Unshown_Battle_Results`, through a trigger (see

@@ -203,10 +203,21 @@ with a signed number — `LengthChange::value`, a Prometheus gauge — casts at 
 
 ### Feature-oriented handler/repo pairing
 
-Each bot feature is a vertical slice: a file in `handlers/` (e.g. `dick.rs`, `pvp.rs`,
-`loan.rs`, `promo.rs`, `perks.rs`, `dod.rs`, `import.rs`) driving business logic, backed
+Each bot feature is a vertical slice: a file in `handlers/` (e.g. `dick.rs`, `loan.rs`,
+`promo.rs`, `perks.rs`, `dod.rs`, `import.rs`) driving business logic, backed
 by a matching file in `repo/` (`dicks.rs`, `pvpstats.rs`, `loans.rs`, …) that owns the
 SQL. When adding a feature, follow this pairing rather than mixing DB access into handlers.
+
+A feature too big for one file becomes a directory split by purpose, as `handlers/pvp/` is: the
+command, the inline mode, the button press, the fight, and what they share. `mod.rs` only declares
+the modules and re-exports what the rest of the bot uses, so the callers' paths don't change.
+
+**A module's tests go into a `tests.rs` beside it** (`pvp/inline/tests.rs`, declared by
+`#[cfg(test)] mod tests;` at the end of `pvp/inline.rs`) when they should leave the code's file.
+That makes them a *child* module, which reaches private items as an inline `mod test` does; a
+sibling directory like `repo/test/` would see only what is `pub(super)`, and the handlers' unit
+tests exercise private parsers and helpers. `repo/test/` can be a sibling because those tests
+go through the repositories' public methods.
 
 ### Dependency injection
 
