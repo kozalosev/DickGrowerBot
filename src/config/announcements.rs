@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/announcements.rs"]
+mod tests;
+
 use rustc_hash::FxHashMap;
 use std::ops::Not;
 use std::str::FromStr;

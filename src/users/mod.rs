@@ -1,6 +1,10 @@
 #[cfg(test)]
 pub mod mock;
 
+#[cfg(test)]
+#[path = "tests/users.rs"]
+mod tests;
+
 use rustc_hash::FxHashMap;
 use std::time::Duration;
 use prost::Message as _;
@@ -469,6 +473,3 @@ pub(crate) async fn resolve_language_for<C: UserServiceClient>(
     }
     LanguageCode::from_maybe_user(user)
 }
-
-#[cfg(test)]
-mod tests;

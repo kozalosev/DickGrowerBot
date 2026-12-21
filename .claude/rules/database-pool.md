@@ -3,6 +3,7 @@ paths:
   - "src/repo/mod.rs"
   - "src/config/app.rs"
   - "src/observability.rs"
+  - "src/tests/observability.rs"
   - "src/main.rs"
 ---
 

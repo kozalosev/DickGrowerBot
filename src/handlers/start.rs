@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/start.rs"]
+mod tests;
+
 use autometrics::autometrics;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -71,23 +75,4 @@ fn decode_promo_code(promo_code_base64: &str) -> anyhow::Result<PromoCode> {
     let bytes = URL_SAFE_NO_PAD.decode(promo_code_base64)?;
     let promo_code = String::from_utf8(bytes)?;
     Ok(PromoCode::new(promo_code)?)
-}
-
-#[cfg(test)]
-mod tests {
-    use base64::Engine;
-    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-
-    #[test]
-    fn test_encode_decode_promo_code() {
-        let code = "TEST_CODE";
-        let encoded = URL_SAFE_NO_PAD.encode(code);
-
-        let decoded_bytes = URL_SAFE_NO_PAD.decode(encoded.as_bytes())
-            .expect("couldn't decode the encoded promo code");
-        let decoded_str = String::from_utf8(decoded_bytes)
-            .expect("couldn't convert promo code to a string");
-
-        assert_eq!(code, decoded_str);
-    }
 }

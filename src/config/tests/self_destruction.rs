@@ -1,18 +1,5 @@
 use std::collections::BTreeMap;
-use std::time::Duration;
-use crate::config::self_destruction::*;
-use crate::domain::objects::ChatCleanupSettings;
-use crate::domain::primitives::DelayMinutes;
-
-fn enabled(config: SelfDestructionConfig) -> SelfDestructionConfig {
-    SelfDestructionConfig { mode: DeletionMode::Enabled, ..config }
-}
-
-/// A configuration with nothing offered to the chats either, so that `enabled()` answers about
-/// the four delays alone.
-fn offering_nothing(config: SelfDestructionConfig) -> SelfDestructionConfig {
-    SelfDestructionConfig { delay_options: "".parse().expect("an empty list parses"), ..enabled(config) }
-}
+use super::*;
 
 #[test]
 fn zero_delays_are_permanent() {
@@ -65,10 +52,6 @@ fn the_disabled_mode_makes_everything_permanent() {
     };
     assert_eq!(config.delay_for(MessageGroup::Notice), None);
     assert!(!config.enabled());
-}
-
-fn chose(group: MessageGroup, minutes: u32) -> ChatCleanupSettings {
-    ChatCleanupSettings::new([(group, DelayMinutes::new(minutes))].into(), None)
 }
 
 #[test]
@@ -265,4 +248,18 @@ fn an_empty_list_of_inline_groups_is_empty() {
 #[test]
 fn an_unknown_inline_group_is_an_error() {
     assert!("notice,dickpic".parse::<InlineGroups>().is_err());
+}
+
+fn enabled(config: SelfDestructionConfig) -> SelfDestructionConfig {
+    SelfDestructionConfig { mode: DeletionMode::Enabled, ..config }
+}
+
+/// A configuration with nothing offered to the chats either, so that `enabled()` answers about
+/// the four delays alone.
+fn offering_nothing(config: SelfDestructionConfig) -> SelfDestructionConfig {
+    SelfDestructionConfig { delay_options: DelayOptions(Arc::default()), ..enabled(config) }
+}
+
+fn chose(group: MessageGroup, minutes: u32) -> ChatCleanupSettings {
+    ChatCleanupSettings::new([(group, DelayMinutes::new(minutes))].into(), None)
 }

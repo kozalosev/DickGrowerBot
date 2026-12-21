@@ -1,10 +1,12 @@
 ---
 paths:
   - "src/handlers/promo.rs"
+  - "src/handlers/tests/promo.rs"
   - "src/handlers/start.rs"
+  - "src/handlers/tests/start.rs"
   - "src/repo/promo.rs"
-  - "src/rate_limit/mod.rs"
-  - "src/rate_limit/tests.rs"
+  - "src/rate_limit.rs"
+  - "src/tests/rate_limit.rs"
   - "src/domain/primitives/promo.rs"
 ---
 

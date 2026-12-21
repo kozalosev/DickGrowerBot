@@ -1,7 +1,7 @@
 use std::time::Duration;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use crate::domain::primitives::DaysCount;
-use crate::config::shrink::RegularShrinkConfig;
+use super::RegularShrinkConfig;
 
 #[test]
 fn a_daily_period_is_due_every_day() {

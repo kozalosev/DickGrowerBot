@@ -243,6 +243,10 @@ pub(crate) fn banned_until_of(e: &anyhow::Error) -> Option<String> {
 }
 
 pub mod checks {
+    #[cfg(test)]
+    #[path = "../tests/checks.rs"]
+    mod tests;
+
     use autometrics::autometrics;
     use std::ops::Not;
     use std::time::Duration;
@@ -620,7 +624,4 @@ pub mod checks {
             Ok(())
         }
     }
-
-    #[cfg(test)]
-    mod tests;
 }

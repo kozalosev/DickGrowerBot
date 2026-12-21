@@ -4,6 +4,7 @@ paths:
   - "src/help/fa.html"
   - "src/help/it.html"
   - "src/help/mod.rs"
+  - "src/help/tests/help.rs"
   - "src/help/ru.html"
   - "src/help/zh.html"
   - "src/config/help.rs"

@@ -1,6 +1,7 @@
 ---
 paths:
   - "src/distribution.rs"
+  - "src/tests/distribution.rs"
   - "src/main.rs"
 ---
 

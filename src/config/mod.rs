@@ -17,6 +17,3 @@ pub_use_modules!(
     integrations,
     observability,
     cache);
-
-#[cfg(test)]
-mod tests;

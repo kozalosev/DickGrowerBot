@@ -2,8 +2,11 @@
 paths:
   - "src/topics.rs"
   - "src/handlers/topics.rs"
+  - "src/handlers/tests/topics.rs"
   - "src/domain/objects/topics.rs"
+  - "src/domain/objects/tests/topics.rs"
   - "src/handlers/mod.rs"
+  - "src/handlers/tests/checks.rs"
   - "src/main.rs"
 ---
 

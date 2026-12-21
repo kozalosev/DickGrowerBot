@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/incrementor.rs"]
+mod tests;
+
 use std::ops::RangeInclusive;
 use std::str::FromStr;
 use std::sync::Arc;

@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/env.rs"]
+mod tests;
+
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::Display;
@@ -18,7 +22,7 @@ where
         .map_err(|e: E| anyhow!(e))
 }
 
-pub(super) fn get_env_value_or_default<T, E>(key: &str, default: T) -> T
+pub fn get_env_value_or_default<T, E>(key: &str, default: T) -> T
 where
     T: FromStr<Err = E> + Display,
     E: Error + Send + Sync + 'static

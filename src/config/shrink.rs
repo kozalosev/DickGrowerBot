@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/shrink.rs"]
+mod tests;
+
 use std::time::Duration;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeDelta, Utc};
 use crate::domain::primitives::{AttemptsCount, DaysCount, Limit, Ratio};

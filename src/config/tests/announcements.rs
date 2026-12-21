@@ -1,28 +1,6 @@
 use std::io::Write;
 use crate::domain::primitives::{Counter, SupportedLanguage};
-use crate::config::announcements::AnnouncementsConfig;
-
-/// Writes `content` to a uniquely-named temp file and returns the loaded config.
-fn load_from(content: &str) -> AnnouncementsConfig {
-    let path = std::env::temp_dir()
-        .join(format!("dgb-announcements-{}.yml", uuid_like()));
-    let mut file = std::fs::File::create(&path).expect("couldn't create a temp file");
-    file.write_all(content.as_bytes()).expect("couldn't write the temp file");
-    let config = AnnouncementsConfig::load(path.to_str().expect("non-UTF-8 temp path"));
-    let _ = std::fs::remove_file(&path);
-    config
-}
-
-/// A cheap unique-ish suffix so parallel tests don't clobber each other's temp files.
-fn uuid_like() -> u128 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    use std::sync::atomic::AtomicU64;
-
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-    let seq = u128::from(COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    nanos ^ (seq << 100)
-}
+use super::AnnouncementsConfig;
 
 #[test]
 fn valid_file_with_quotes_and_html() {
@@ -240,4 +218,26 @@ texts:
         assert!(config.announcements.contains_key(&EN));
         assert!(config.announcements.contains_key(&RU));
     }
+}
+
+/// Writes `content` to a uniquely-named temp file and returns the loaded config.
+fn load_from(content: &str) -> AnnouncementsConfig {
+    let path = std::env::temp_dir()
+        .join(format!("dgb-announcements-{}.yml", uuid_like()));
+    let mut file = std::fs::File::create(&path).expect("couldn't create a temp file");
+    file.write_all(content.as_bytes()).expect("couldn't write the temp file");
+    let config = AnnouncementsConfig::load(path.to_str().expect("non-UTF-8 temp path"));
+    let _ = std::fs::remove_file(&path);
+    config
+}
+
+/// A cheap unique-ish suffix so parallel tests don't clobber each other's temp files.
+fn uuid_like() -> u128 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::sync::atomic::AtomicU64;
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let seq = u128::from(COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    nanos ^ (seq << 100)
 }

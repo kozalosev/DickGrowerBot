@@ -1,10 +1,12 @@
 ---
 paths:
-  - "src/handlers/support/mod.rs"
-  - "src/handlers/support/tests.rs"
+  - "src/handlers/support.rs"
+  - "src/handlers/tests/support.rs"
   - "src/bans.rs"
+  - "src/tests/bans.rs"
   - "src/repo/users.rs"
   - "src/handlers/mod.rs"
+  - "src/handlers/tests/checks.rs"
   - "src/main.rs"
   - "migrations/34_users-banned-until.sql"
   - "migrations/35_erase-user-function.sql"

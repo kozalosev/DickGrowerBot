@@ -1,18 +1,23 @@
 ---
 paths:
-  - "src/scheduler/deletions/mod.rs"
-  - "src/scheduler/deletions/tests.rs"
+  - "src/scheduler/deletions.rs"
+  - "src/scheduler/tests/deletions.rs"
   - "src/scheduler/mod.rs"
+  - "src/scheduler/tests/scheduler.rs"
   - "src/handlers/utils/self_destruction.rs"
+  - "src/handlers/utils/tests/self_destruction.rs"
   - "src/config/self_destruction.rs"
   - "src/config/tests/self_destruction.rs"
   - "src/cleanup.rs"
-  - "src/handlers/cleanup/mod.rs"
-  - "src/handlers/cleanup/tests.rs"
+  - "src/handlers/cleanup.rs"
+  - "src/handlers/tests/cleanup.rs"
   - "src/domain/objects/cleanup.rs"
+  - "src/domain/objects/tests/cleanup.rs"
   - "src/repo/deletions.rs"
   - "src/telegram_backoff.rs"
+  - "src/tests/telegram_backoff.rs"
   - "src/handlers/rights.rs"
+  - "src/handlers/tests/rights.rs"
   - "migrations/37_create-scheduled-message-deletions-table.sql"
   - "migrations/44_partial-index-deletions-fire-after.sql"
   - "migrations/53_deletions-removed-on-retry.sql"
@@ -133,7 +138,7 @@ language.
 
 **Everything goes through the database**, short-lived groups included: `SelfDestructionService`
 (`handlers/utils/self_destruction.rs`) only writes rows into `Scheduled_Message_Deletions`
-(migration 37), and the worker in `scheduler/deletions/mod.rs` claims what is due and acts on it. The
+(migration 37), and the worker in `scheduler/deletions.rs` claims what is due and acts on it. The
 claim *leases* its batch — one `UPDATE … WHERE id IN (SELECT … FOR UPDATE SKIP LOCKED) RETURNING`
 that pushes `fire_after` `MSG_SELFDESTRUCT_LEASE` out. The lease, not the lock, is what makes the claim
 exclusive: the row's lock lives only as long as that statement, while the requests it leads to take
@@ -411,7 +416,7 @@ One race is left open: a press handled between the worker's warning and its `mar
 sees `created`, and puts the page back over the warning. That takes the two to overlap within one
 request, so it gets no guard.
 
-An application answered before it expires is *cancelled* (`loan/`, `pvp/`): the message has
+An application answered before it expires is *cancelled* (`loan.rs`, `pvp/`): the message has
 stopped being an offer, and its outcome is kept like any other event. A battle's offer is cancelled
 only once its result is on the message; one Telegram wouldn't let the bot edit keeps its schedule.
 Removing a message also deletes its row in `Unshown_Battle_Results`, through a trigger (see
