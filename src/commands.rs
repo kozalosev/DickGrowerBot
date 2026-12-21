@@ -171,7 +171,7 @@ async fn set_commands(
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use crate::handlers::{CleanupCommands, InfoCommands, LanguageCommands, MentionsCommands, SupportCommands};
     use super::{CommandToggles, PublishedCommands};
     use super::MenuScope::{Admins, Group, Private};

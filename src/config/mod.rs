@@ -16,3 +16,6 @@ pub_use_modules!(
     help,
     integrations,
     cache);
+
+#[cfg(test)]
+mod tests;

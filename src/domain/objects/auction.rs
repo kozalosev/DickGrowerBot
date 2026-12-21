@@ -31,7 +31,7 @@ impl AuctionLink {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use domain_types::literal;
     use crate::domain::primitives::{StartParameter, Username};
     use super::AuctionLink;

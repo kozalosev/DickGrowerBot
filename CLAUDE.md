@@ -203,8 +203,8 @@ with a signed number — `LengthChange::value`, a Prometheus gauge — casts at 
 
 ### Feature-oriented handler/repo pairing
 
-Each bot feature is a vertical slice: a file in `handlers/` (e.g. `dick.rs`, `loan.rs`,
-`promo.rs`, `perks.rs`, `dod.rs`, `import.rs`) driving business logic, backed
+Each bot feature is a vertical slice: a module in `handlers/` (e.g. `dick.rs`, `loan/`,
+`promo.rs`, `perks/`, `dod.rs`, `import.rs`) driving business logic, backed
 by a matching file in `repo/` (`dicks.rs`, `pvpstats.rs`, `loans.rs`, …) that owns the
 SQL. When adding a feature, follow this pairing rather than mixing DB access into handlers.
 
@@ -212,12 +212,18 @@ A feature too big for one file becomes a directory split by purpose, as `handler
 command, the inline mode, the button press, the fight, and what they share. `mod.rs` only declares
 the modules and re-exports what the rest of the bot uses, so the callers' paths don't change.
 
-**A module's tests go into a `tests.rs` beside it** (`pvp/inline/tests.rs`, declared by
-`#[cfg(test)] mod tests;` at the end of `pvp/inline.rs`) when they should leave the code's file.
-That makes them a *child* module, which reaches private items as an inline `mod test` does; a
-sibling directory like `repo/test/` would see only what is `pub(super)`, and the handlers' unit
-tests exercise private parsers and helpers. `repo/test/` can be a sibling because those tests
-go through the repositories' public methods.
+**A module's unit tests sit at the end of its file**, in `#[cfg(test)] mod tests { … }`, until they
+outgrow it. Once the block reaches about 150 lines, it moves into a `tests.rs` beside the module:
+`cache/mod.rs` ends with `#[cfg(test)] mod tests;`, and the tests are in `cache/tests.rs`. A module
+that was a `foo.rs` becomes `foo/mod.rs` then, since `self_named_module_files` forbids a `foo.rs`
+beside a `foo/`; a module declared inline, like `checks` in `handlers/mod.rs`, gets
+`handlers/checks/tests.rs`. Below that size, a folder holding one small file costs more to navigate
+than the block costs to scroll past. The module is always named `tests`, and a module has one.
+
+Either way the tests are a *child* module, which reaches private items; most unit tests exercise
+private parsers and helpers. Tests that go through public items only may instead share a sibling
+folder with the modules next to them: `repo/test/` for the repositories, whose tests share fixtures,
+and `config/tests/` for the configuration, one file per module (`config/tests/env.rs`).
 
 ### Dependency injection
 
@@ -292,16 +298,16 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
 
 - **A comment never points against the dependencies.** This one is strict. A module may describe
   what it is and what it depends on; it must **not** name, list or explain the things that depend on
-  it. No `[`crate::handlers::…`]` in `cache.rs`, no "used by the regular shrink" in a repo method, no
+  it. No `[`crate::handlers::…`]` in `cache/mod.rs`, no "used by the regular shrink" in a repo method, no
   roll-call of call sites anywhere.
 
   Two reasons, and the first is enough. Such a comment is a second place to update when the caller
   moves, and nothing makes it fail — it rots silently while the code stays correct. The second: it
-  is not the lower layer's business. `cache.rs` stores flags under keys; that a key happens to
+  is not the lower layer's business. `cache/mod.rs` stores flags under keys; that a key happens to
   describe the bot's rights is knowledge it must not have, in code *or* in prose.
 
   ```rust
-  // ❌ src/cache.rs — the arrow runs backwards
+  // ❌ src/cache/mod.rs — the arrow runs backwards
   //! A key is declared by whoever owns the value it names — `crate::handlers::rights` for the
   //! bot's rights in a chat.
 
@@ -320,13 +326,13 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
   bottom, under the thing it serves.
 
   ```rust
-  // ✅ src/cache.rs
+  // ✅ src/cache/mod.rs
   pub enum Cache { … }          // what the rest of the bot sees
   impl Cache { … }
   trait CacheKey: Display {}    // how it spells its keys
   struct BotAdminKey(…);
   async fn connect_to(…) { … }  // a helper of one call site
-  #[cfg(test)] mod test { … }
+  #[cfg(test)] mod tests;       // the tests, in cache/tests.rs
   ```
 
   Not a rule to follow off a cliff: a type that only makes sense next to its user stays next to it,
@@ -442,7 +448,7 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
   repo layer does this: a query binds `uid as UserId` and sqlx's `Encode` does the converting.
 
   The metrics are the counter-example, and worth knowing before trying to tidy them. `Gauge::set`
-  and `Histogram::observe` (`src/metrics.rs`) take a bare `i64` / `f64`, and the callers name the
+  and `Histogram::observe` (`src/metrics/mod.rs`) take a bare `i64` / `f64`, and the callers name the
   conversion. They cannot do otherwise: `domain_types` implements these traits **only for the pairs
   that lose something**, on the principle that an exact conversion must say `From`. So there is no
   `SaturatingInto<i64> for i64`, and a caller holding a Unix timestamp could not satisfy such a

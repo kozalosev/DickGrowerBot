@@ -39,7 +39,7 @@ impl ChatCleanupSettings {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
 
     fn settings(choices: [(MessageGroup, u32); 2]) -> ChatCleanupSettings {

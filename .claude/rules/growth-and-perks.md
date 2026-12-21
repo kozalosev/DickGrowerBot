@@ -1,12 +1,15 @@
 ---
 paths:
   - "src/handlers/dick.rs"
-  - "src/handlers/perks.rs"
-  - "src/handlers/utils/incrementor.rs"
+  - "src/handlers/perks/mod.rs"
+  - "src/handlers/perks/tests.rs"
+  - "src/handlers/utils/incrementor/mod.rs"
+  - "src/handlers/utils/incrementor/tests.rs"
   - "src/repo/dicks.rs"
   - "src/repo/perks.rs"
   - "src/repo/chats.rs"
   - "src/config/incrementor.rs"
+  - "src/config/tests/incrementor.rs"
   - "migrations/41_create-perk-states-tables.sql"
   - "migrations/48_drop-dicks-timestamp-trigger.sql"
 ---
@@ -43,7 +46,7 @@ evaluated, so two `/grow`s racing for the same dick serialise exactly as they di
 
 ## Perks and the storage they are given
 
-A perk changes a length change: `handlers/perks.rs` holds them, `perks::all` registers them, and
+A perk changes a length change: `handlers/perks/mod.rs` holds them, `perks::all` registers them, and
 each is switched off by a `DISABLE_<NAME>` variable named after it. **A perk is a plugin**, so it
 never gets a column of its own on `Dicks`. It gets `Perk_States` instead (migration 41) — a row per
 `(chat, user, perk)` whose `state` is jsonb the perk alone understands. Nothing validates that blob:

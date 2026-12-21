@@ -37,7 +37,7 @@ impl Page {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::{Limit, Offset, Page};
 
     #[test]

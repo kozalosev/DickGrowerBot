@@ -263,7 +263,7 @@ pub async fn shrink_callback_handler(
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use crate::config::AppConfig;
     use crate::domain::primitives::{Length, LanguageCode, Limit, UserId, DisplayName};
     use crate::repo::RecentShrink;

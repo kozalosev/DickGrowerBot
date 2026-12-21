@@ -45,7 +45,7 @@ fn group_title(chat: &Chat) -> Option<(TelegramChatId, ChatTitle)> {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use serde_json::json;
     use teloxide::dptree;
     use teloxide::dptree::description::Unspecified;

@@ -313,7 +313,7 @@ impl TryFrom<String> for LanguageCallbackData {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use teloxide::types::UserId;
     use crate::domain::primitives::SupportedLanguage;
     use crate::handlers::language::{parse_language_arg, LanguageCallbackData, LanguageScope, LanguageSelection};

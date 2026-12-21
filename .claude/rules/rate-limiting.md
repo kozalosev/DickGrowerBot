@@ -1,6 +1,7 @@
 ---
 paths:
-  - "src/rate_limit.rs"
+  - "src/rate_limit/mod.rs"
+  - "src/rate_limit/tests.rs"
   - "src/config/rate_limit.rs"
   - "src/handlers/mod.rs"
   - "src/handlers/start.rs"

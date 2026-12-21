@@ -202,7 +202,7 @@ impl TryFrom<String> for TopicsCallbackData {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use teloxide::types::{InlineKeyboardButtonKind, UserId};
     use crate::domain::objects::AllowedTopics;
     use crate::domain::primitives::LanguageCode;

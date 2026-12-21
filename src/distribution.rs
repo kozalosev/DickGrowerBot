@@ -49,7 +49,7 @@ pub fn report_backlog(queue: &UpdateQueue, event: WorkerBacklog) {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use serde_json::json;
     use teloxide::types::{ChatId, Update, UserId};
     use super::{queue_of, UpdateQueue};

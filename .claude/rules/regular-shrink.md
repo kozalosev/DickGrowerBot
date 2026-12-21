@@ -1,13 +1,15 @@
 ---
 paths:
   - "src/scheduler/broadcasts.rs"
-  - "src/scheduler/deletions.rs"
+  - "src/scheduler/deletions/mod.rs"
+  - "src/scheduler/deletions/tests.rs"
   - "src/scheduler/mod.rs"
   - "src/scheduler/shrink.rs"
   - "src/repo/shrinks.rs"
   - "src/repo/broadcasts.rs"
   - "src/repo/player_settings.rs"
   - "src/config/shrink.rs"
+  - "src/config/tests/shrink.rs"
   - "src/handlers/shrink.rs"
   - "src/handlers/mentions.rs"
   - "migrations/38_create-scheduled-shrink-broadcasts-table.sql"
@@ -78,7 +80,7 @@ growing. Everything below follows from that.
   use: `claim_due` hands it the row's own `Chats` key, so the predicate is a plain equality that
   lands on `stale_dick_shrinks_idx_chat_created_at` instead of a join to `Chats` with an `OR` across
   `chat_id` and `chat_instance`.
-* **The worker is a copy of `scheduler/deletions.rs`**: claim-with-lease, `for_each_concurrent`,
+* **The worker is a copy of `scheduler/deletions/mod.rs`**: claim-with-lease, `for_each_concurrent`,
   exponential back-off, `finish()` writing the row and the counter together. `UNIQUE (chat_id,
   shrink_date)` makes the enqueue idempotent, so re-running a day can't double-send. The two
   indexes are complements — `(fire_after) WHERE finished_at IS NULL` for the claim,

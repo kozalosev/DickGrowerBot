@@ -237,7 +237,7 @@ pub trait DomainString: DomainType<String> +
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::{ApproxInto, SaturatingInto};
 
     /// Every integer pair `SaturatingInto` leaves out, converted with the `From` that is the

@@ -189,7 +189,7 @@ impl ChatIdKind {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
 
     /// A chat instance is a signed 64-bit number written as a string, so it can read exactly like

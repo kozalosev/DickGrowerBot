@@ -89,7 +89,7 @@ fn is_link_to_hide(link: &str) -> bool {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use crate::domain::primitives::DisplayName;
     use super::{BLOCKED_LINK, LTR_MARK};
 

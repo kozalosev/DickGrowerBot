@@ -1,18 +1,23 @@
 ---
 paths:
   - "src/config/announcements.rs"
+  - "src/config/tests/announcements.rs"
   - "src/config/app.rs"
   - "src/config/bot.rs"
   - "src/config/cache.rs"
   - "src/config/caches.rs"
   - "src/config/env.rs"
+  - "src/config/tests/env.rs"
   - "src/config/help.rs"
   - "src/config/incrementor.rs"
+  - "src/config/tests/incrementor.rs"
   - "src/config/integrations.rs"
   - "src/config/mod.rs"
   - "src/config/rate_limit.rs"
   - "src/config/self_destruction.rs"
+  - "src/config/tests/self_destruction.rs"
   - "src/config/shrink.rs"
+  - "src/config/tests/shrink.rs"
   - "src/config/throttle.rs"
   - "src/config/toggles.rs"
 ---

@@ -120,7 +120,7 @@ impl From<PayoutRatio> for FloatPercentage {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use domain_types::literal;
     use super::Coefficient;
     use super::{FloatPercentage, Percentage, Ratio};

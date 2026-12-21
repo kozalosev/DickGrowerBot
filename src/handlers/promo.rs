@@ -363,7 +363,7 @@ fn get_chats_in_russian(count: AffectedRows) -> String {
 
 
 #[cfg(test)]
-mod test {
+mod tests {
     use teloxide::types::{InlineQuery, InlineQueryId, User, UserId};
     use domain_types::literal;
     use crate::domain::primitives::PromoCode;

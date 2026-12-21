@@ -55,12 +55,15 @@ mod tests {
 
     #[test]
     fn the_failures_that_leave_nothing_to_do_are_moot() {
+        use ApiError::*;
+        use Moot::*;
+
         let cases = [
-            (ApiError::InvalidQueryId, Moot::StaleQuery),
-            (ApiError::MessageNotModified, Moot::NotModified),
-            (ApiError::MessageToEditNotFound, Moot::MessageGone),
-            (ApiError::MessageToDeleteNotFound, Moot::MessageGone),
-            (ApiError::MessageIdInvalid, Moot::MessageGone),
+            (InvalidQueryId, StaleQuery),
+            (MessageNotModified, NotModified),
+            (MessageToEditNotFound, MessageGone),
+            (MessageToDeleteNotFound, MessageGone),
+            (MessageIdInvalid, MessageGone),
         ];
         for (api, moot) in cases {
             assert_eq!(Moot::of(&RequestError::Api(api)), Some(moot));
@@ -69,7 +72,9 @@ mod tests {
 
     #[test]
     fn a_refusal_is_not_moot() {
-        for api in [ApiError::MessageCantBeEdited, ApiError::BotBlocked, ApiError::Unknown("Bad Gateway".to_owned())] {
+        use ApiError::*;
+
+        for api in [MessageCantBeEdited, BotBlocked, Unknown("Bad Gateway".to_owned())] {
             let result: Result<(), _> = Err(RequestError::Api(api));
             assert!(result.ignore_moot().is_err());
         }

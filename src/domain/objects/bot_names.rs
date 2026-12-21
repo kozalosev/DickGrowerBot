@@ -46,7 +46,7 @@ impl Display for BotNames {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use teloxide::macros::BotCommands;
     use domain_types::literal;
     use crate::domain::primitives::Username;

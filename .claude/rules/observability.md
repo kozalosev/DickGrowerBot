@@ -4,11 +4,13 @@ paths:
   - "src/errors/details.rs"
   - "src/errors/flat.rs"
   - "src/errors/flood.rs"
-  - "src/errors/handler.rs"
+  - "src/errors/handler/mod.rs"
+  - "src/errors/handler/tests.rs"
   - "src/errors/mod.rs"
   - "src/errors/moot.rs"
   - "src/errors/unreachable.rs"
-  - "src/metrics.rs"
+  - "src/metrics/mod.rs"
+  - "src/metrics/tests.rs"
   - "src/main.rs"
   - "src/scheduler/mod.rs"
   - "docker-compose.override.yml"
@@ -176,7 +178,7 @@ Aggregate function-level metrics (request rate / error rate / latency histograms
 [`autometrics`](https://docs.rs/autometrics): handlers and query-executing repo methods carry
 `#[autometrics]` (paired with `#[tracing::instrument]`). The exporter is initialized
 in `main.rs` (`autometrics::prometheus_exporter::init()`) and its output is appended to the
-existing `/metrics` endpoint in `src/metrics.rs`, alongside the `axum-prometheus` and custom
+existing `/metrics` endpoint in `src/metrics/mod.rs`, alongside the `axum-prometheus` and custom
 counters — all scraped by Prometheus from the same port `8080` `/metrics` route.
 
 **The running release is the `version` label of autometrics' `build_info`**, which the dashboard

@@ -89,7 +89,7 @@ impl Default for TelegramBackoff {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use std::time::Duration;
     use crate::domain::primitives::RateLimit;
     use super::TelegramBackoff;

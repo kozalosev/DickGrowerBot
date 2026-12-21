@@ -128,7 +128,7 @@ async fn consume(list: &BanList, mut listener: PgListener) {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
     use crate::repo::test::{fresh_db, NAME, USER_ID};
 

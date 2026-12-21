@@ -137,8 +137,8 @@ impl Default for LanguageCode {
 }
 
 #[cfg(test)]
-mod test_from_maybe_string {
-    use crate::domain::primitives::LanguageCode;
+mod tests {
+    use crate::domain::primitives::{LanguageCode, SupportedLanguage};
     use crate::domain::primitives::SupportedLanguage::{EN, RU, IT, FA, ZH};
 
     #[test]
@@ -180,11 +180,6 @@ mod test_from_maybe_string {
             assert_eq!(result.to_supported_language(), EN)
         }
     }
-}
-
-#[cfg(test)]
-mod test_deref {
-    use crate::domain::primitives::SupportedLanguage;
 
     #[test]
     fn a_language_derefs_to_its_code() {

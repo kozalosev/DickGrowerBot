@@ -40,7 +40,7 @@ impl AllowedTopics {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
 
     fn topics(ids: &[u32]) -> AllowedTopics {

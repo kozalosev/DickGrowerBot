@@ -2,7 +2,8 @@
 paths:
   - "src/config/throttle.rs"
   - "src/main.rs"
-  - "src/metrics.rs"
+  - "src/metrics/mod.rs"
+  - "src/metrics/tests.rs"
   - "src/scheduler/broadcasts.rs"
 ---
 

@@ -2,6 +2,7 @@
 paths:
   - "src/users/mock.rs"
   - "src/users/mod.rs"
+  - "src/users/tests.rs"
   - "src/handlers/language.rs"
   - "src/config/integrations.rs"
   - "src/scheduler/broadcasts.rs"

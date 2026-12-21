@@ -217,7 +217,7 @@ fn link_button(key: &str, url: Url, lang_code: &LanguageCode) -> LinkButton {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use rust_i18n::t;
     use teloxide::types::InlineKeyboardButtonKind;
     use crate::domain::objects::AuctionLink;

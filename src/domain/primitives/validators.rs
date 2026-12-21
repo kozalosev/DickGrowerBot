@@ -124,7 +124,7 @@ pub const fn percentage_range_validator_f64(x: &f64) -> bool {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
 
     /// The alphabet came from a regular expression and is matched byte by byte now, so every
@@ -197,5 +197,4 @@ mod test {
             assert!(!username_validator(username), "{username} breaks the rule");
         }
     }
-
 }

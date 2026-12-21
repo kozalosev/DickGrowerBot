@@ -80,7 +80,7 @@ impl Drop for BattleGuard {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
     use crate::config::{CacheConfig, CacheMode};
     use crate::handlers::utils::callbacks::InvalidCallbackData;

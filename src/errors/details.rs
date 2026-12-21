@@ -195,7 +195,7 @@ impl<T: Display> Display for Joined<'_, T> {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use anyhow::Context;
     use crate::domain::primitives::{Count, LengthChange, LoanPayout, UserId};
     use crate::errors::flat::Flatten;

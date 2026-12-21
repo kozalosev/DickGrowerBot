@@ -3,7 +3,8 @@ paths:
   - "src/handlers/promo.rs"
   - "src/handlers/start.rs"
   - "src/repo/promo.rs"
-  - "src/rate_limit.rs"
+  - "src/rate_limit/mod.rs"
+  - "src/rate_limit/tests.rs"
   - "src/domain/primitives/promo.rs"
 ---
 

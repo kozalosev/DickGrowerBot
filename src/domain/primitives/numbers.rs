@@ -67,7 +67,7 @@ impl CharCount {
 }
 
 #[cfg(test)]
-mod deserialize_tests {
+mod tests {
     use super::{Counter, DaysCount};
 
     #[test]

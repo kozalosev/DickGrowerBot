@@ -1,6 +1,7 @@
 ---
 paths:
-  - "src/handlers/support.rs"
+  - "src/handlers/support/mod.rs"
+  - "src/handlers/support/tests.rs"
   - "src/bans.rs"
   - "src/repo/users.rs"
   - "src/handlers/mod.rs"

@@ -1,18 +1,20 @@
 ---
 paths:
-  - "src/cache.rs"
+  - "src/cache/mod.rs"
+  - "src/cache/tests.rs"
   - "src/dialogue.rs"
   - "src/config/cache.rs"
   - "src/config/caches.rs"
   - "src/handlers/utils/locks.rs"
-  - "src/rate_limit.rs"
+  - "src/rate_limit/mod.rs"
+  - "src/rate_limit/tests.rs"
   - "docker-compose.override.yml"
   - "docker-compose.yml"
 ---
 
 ## The store of short-lived values
 
-Everything the bot keeps briefly lives in `src/cache.rs`, which is the one place that keeps
+Everything the bot keeps briefly lives in `src/cache/mod.rs`, which is the one place that keeps
 anything: the three per-chat settings (`topics.rs`, `cleanup.rs`, the chat language in
 `users/mod.rs`), the users fetched from user-service, what is known about the bot's rights in a
 chat, the PVP locks (`handlers/utils/locks.rs`) and the dialogue states (`dialogue.rs`).
@@ -66,7 +68,7 @@ off the code, not a guarantee — nothing caps a handler's total time — so the
 than something snug. Generosity is cheap here: the restart after a death that leaves a lock behind
 takes longer anyway.
 
-**How long a value lives is not configured in `cache.rs`.** A lifetime belongs to the value, not to
+**How long a value lives is not configured in `cache/mod.rs`.** A lifetime belongs to the value, not to
 the store: what makes a chat's language worth keeping for an hour says nothing about a lock that is
 worth keeping for seconds. So every write takes one, and the numbers live together in `CachesConfig`
 (`config/caches.rs`) with one variable each.
@@ -76,7 +78,7 @@ the work again, so a server that is down, slow or simply absent costs only the w
 saved. Every failure is logged and swallowed: `Cache` returns no errors and never panics.
 
 **A `Backend::Redis` that starts failing falls back for real, not just to a faster miss.** The first
-failed call trips `RedisHealth::degraded` (`src/cache.rs`), and every call after that is routed by
+failed call trips `RedisHealth::degraded` (`src/cache/mod.rs`), and every call after that is routed by
 `Backend::route` straight to `RedisState::fallback` — a local store `Backend::Redis` always carries
 — without even attempting Redis. Only the map itself is built up front and free; its sweeper starts
 lazily, on that same first trip, so a Redis that never fails never pays for a background task that

@@ -1,11 +1,13 @@
 ---
 paths:
-  - "src/metrics.rs"
+  - "src/metrics/mod.rs"
+  - "src/metrics/tests.rs"
   - "src/handlers/info/mod.rs"
   - "src/handlers/privacy/mod.rs"
   - "src/handlers/utils/callbacks.rs"
   - "src/handlers/utils/command_filter.rs"
-  - "src/handlers/utils/incrementor.rs"
+  - "src/handlers/utils/incrementor/mod.rs"
+  - "src/handlers/utils/incrementor/tests.rs"
   - "src/handlers/utils/locks.rs"
   - "src/handlers/utils/mod.rs"
   - "src/handlers/utils/self_destruction.rs"

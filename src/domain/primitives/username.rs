@@ -30,7 +30,7 @@ fn strip_at_sign(mut value: String) -> String {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use domain_types::literal;
     use super::Username;
 

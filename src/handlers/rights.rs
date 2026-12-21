@@ -118,7 +118,7 @@ fn right_to_remember(upd: &ChatMemberUpdated) -> Option<bool> {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
 
     /// Builds the update out of the JSON Telegram itself would have sent: `ChatMemberUpdated` has
@@ -266,5 +266,4 @@ mod test {
         let upd = updated(private(), member(), admin(true));
         assert_eq!(right_to_remember(&upd), None);
     }
-
 }

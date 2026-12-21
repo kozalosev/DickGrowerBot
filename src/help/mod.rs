@@ -78,7 +78,7 @@ pub fn render_help_messages(context: Context) -> Result<HelpContainer, tinytempl
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use domain_types::literal;
     use crate::domain::primitives::{LanguageCode, Percentage, Username};
     use crate::help::{render_help_messages, Context};

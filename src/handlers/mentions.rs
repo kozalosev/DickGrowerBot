@@ -146,7 +146,7 @@ impl TryFrom<String> for MentionsCallbackData {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
     use super::MentionsCallbackData;
 

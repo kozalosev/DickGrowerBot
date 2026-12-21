@@ -51,7 +51,7 @@ impl<E: Error + ?Sized> Flatten for E {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use anyhow::Context;
     use super::Flatten;
 
