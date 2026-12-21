@@ -12,25 +12,10 @@ use tracing_subscriber::filter::{filter_fn, FilterExt, Targets};
 use tracing_subscriber::layer::Context;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
-use domain_types::literal;
-use crate::config::{env_duration, secs};
-use crate::config::get_env_value_or_default;
+use crate::config::{ObservabilityConfig, SpanBatchConfig, LOGS_ENDPOINT_VAR, TRACES_ENDPOINT_VAR};
 use crate::domain::primitives::{Coefficient, Ratio};
 
 pub const SERVICE_NAME: &str = env!("CARGO_PKG_NAME");
-
-const TRACES_ENDPOINT_VAR: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
-const LOGS_ENDPOINT_VAR: &str = "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT";
-const SPAN_FILTER_VAR: &str = "OTEL_SPAN_FILTER";
-const SAMPLE_RATIO_VAR: &str = "OTEL_TRACES_SAMPLE_RATIO";
-
-/// How much of what is written ever becomes a span, before the sampler is even asked.
-///
-/// `sqlx` is off because it logs every finished query, and a query is the leaf of nearly every span
-/// here: at `trace` one broadcast tick alone turns a few hundred sends into tens of thousands of
-/// events. The bot's own per-item spans sit at `debug` for the same reason, so raising this to
-/// `debug` is what brings them back while a scheduler is being looked into.
-const DEFAULT_SPAN_FILTER: &str = "info,h2=off,hyper=off,tower=off,teloxide=info,reqwest=info,sqlx=off";
 
 /// Records of these crates are never exported. The exporter logs while it sends, and those records
 /// would be sent again — a loop that feeds itself. They still go to the console.
@@ -70,17 +55,8 @@ impl Telemetry {
 /// pipeline by `tracing_subscriber`'s built-in `tracing-log` feature, installed inside `try_init`,
 /// so they end up in the same output as our own events.
 ///
-/// Configuration via environment variables:
-/// - `RUST_LOG`: verbosity of the console and of the exported records;
-/// - `OTEL_EXPORTER_OTLP_ENDPOINT`: where the spans go, over gRPC. Unset => spans are not exported;
-/// - `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`: where the log records go, over HTTP (the full URL, e.g.
-///   `http://victoria-logs:9428/insert/opentelemetry/v1/logs`). Unset => the console only;
-/// - `OTEL_SPAN_FILTER`: verbosity of the spans, which `RUST_LOG` does not reach — see
-///   [`DEFAULT_SPAN_FILTER`];
-/// - `OTEL_TRACES_SAMPLE_RATIO`: the share of traces kept — see [`sampler`];
-/// - `OTEL_BSP_QUEUE_SIZE`, `OTEL_BSP_BATCH_SIZE`, `OTEL_BSP_DELAY`: how the spans are batched.
-///
-/// The spans have a verbosity of their own because the two answer different questions: `RUST_LOG`
+/// `RUST_LOG` sets the verbosity of the console and of the exported records; the rest is
+/// [`ObservabilityConfig`]. The spans have a verbosity of their own because the two answer different questions: `RUST_LOG`
 /// is what a human reads, and the filter is how much of the program's shape is worth keeping.
 ///
 /// The two signals need two endpoints because they usually live in different places and speak
@@ -91,8 +67,8 @@ impl Telemetry {
 /// An exported record also carries the fields of every span it was written inside, from the root
 /// down, so a value a log message keeps out of its text is searchable all the same. The nearer
 /// span wins where two of them name the same field.
-pub fn init_tracing() -> Result<Telemetry, Box<dyn Error>> {
-    let tracer_provider = build_tracer_provider()?;
+pub fn init_tracing(config: &ObservabilityConfig) -> Result<Telemetry, Box<dyn Error>> {
+    let tracer_provider = build_tracer_provider(config)?;
     let spans_exported = tracer_provider.is_some();
     if let Some(provider) = &tracer_provider {
         global::set_tracer_provider(provider.clone());
@@ -102,8 +78,7 @@ pub fn init_tracing() -> Result<Telemetry, Box<dyn Error>> {
     // The span layer has a verbosity of its own: RUST_LOG governs what a human reads, and this
     // governs how much of it becomes a span at all.
     let telemetry_layer = tracer_provider.as_ref().map(|provider| {
-        let filter = EnvFilter::new(get_env_value_or_default(
-            SPAN_FILTER_VAR, DEFAULT_SPAN_FILTER.to_owned()));
+        let filter = EnvFilter::new(&config.span_filter);
         tracing_opentelemetry::layer()
             .with_tracer(provider.tracer(SERVICE_NAME))
             // A span's thread and source location are five attributes apiece that nothing here
@@ -114,7 +89,7 @@ pub fn init_tracing() -> Result<Telemetry, Box<dyn Error>> {
             .with_filter(filter)
     });
 
-    let logger_provider = endpoint(LOGS_ENDPOINT_VAR)
+    let logger_provider = config.logs_endpoint.clone()
         .map(build_logger_provider)
         .transpose()?;
     let logs_layer = logger_provider.as_ref().map(|provider| {
@@ -181,8 +156,8 @@ pub fn install_panic_hook() {
 /// The provider, or nothing when there is nowhere to send spans. Nothing means the layer is left
 /// off the subscriber entirely, so a bot without a collector doesn't pay to build spans that only
 /// get dropped.
-fn build_tracer_provider() -> Result<Option<SdkTracerProvider>, Box<dyn Error>> {
-    let Some(endpoint) = endpoint(TRACES_ENDPOINT_VAR) else {
+fn build_tracer_provider(config: &ObservabilityConfig) -> Result<Option<SdkTracerProvider>, Box<dyn Error>> {
+    let Some(endpoint) = config.traces_endpoint.clone() else {
         return Ok(None);
     };
 
@@ -191,19 +166,18 @@ fn build_tracer_provider() -> Result<Option<SdkTracerProvider>, Box<dyn Error>> 
         .with_endpoint(endpoint)
         .with_compression(Compression::Gzip)
         .build()?;
-    // The stock queue of 2048 is smaller than a single broadcast tick, so the spans of a busy
-    // minute are dropped before the exporter thread ever wakes up to send them.
+    let SpanBatchConfig { queue_size, batch_size, delay } = config.span_batch;
     let batch = BatchConfigBuilder::default()
-        .with_max_queue_size(get_env_value_or_default("OTEL_BSP_QUEUE_SIZE", 8192))
-        .with_max_export_batch_size(get_env_value_or_default("OTEL_BSP_BATCH_SIZE", 2048))
-        .with_scheduled_delay(env_duration!("OTEL_BSP_DELAY", or = secs(2), at_least = secs(1)))
+        .with_max_queue_size(queue_size.value().into())
+        .with_max_export_batch_size(batch_size.value().into())
+        .with_scheduled_delay(delay)
         .build();
     let processor = BatchSpanProcessor::builder(otlp_exporter)
         .with_batch_config(batch)
         .build();
     Ok(Some(SdkTracerProvider::builder()
         .with_span_processor(processor)
-        .with_sampler(sampler())
+        .with_sampler(sampler(config.sample_ratio))
         .with_resource(resource())
         .build()))
 }
@@ -214,9 +188,7 @@ fn build_tracer_provider() -> Result<Option<SdkTracerProvider>, Box<dyn Error>> 
 /// arrives with holes in it. That also means the unit being sampled is a whole trace: for the
 /// schedulers, whose root span is one tick of the loop, it is the tick that is kept or dropped.
 ///
-/// The default keeps everything, so setting nothing changes nothing.
-fn sampler() -> Sampler {
-    let ratio = get_env_value_or_default(SAMPLE_RATIO_VAR, literal!(Ratio = 1.0));
+fn sampler(ratio: Ratio) -> Sampler {
     Sampler::ParentBased(Box::new(Sampler::TraceIdRatioBased(ratio.as_f64())))
 }
 
@@ -261,10 +233,6 @@ fn build_logs_bridge(
     OpenTelemetryTracingBridge::builder(provider)
         .with_tracing_span_attributes(TracingSpanAttributes::all())
         .build()
-}
-
-fn endpoint(variable: &str) -> Option<String> {
-    std::env::var(variable).ok().filter(|value| !value.is_empty())
 }
 
 /// Identifies this service in both signals, so a trace and a log record can be told apart from

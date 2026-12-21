@@ -1,6 +1,7 @@
 ---
 paths:
   - "src/observability.rs"
+  - "src/config/observability.rs"
   - "src/errors/details.rs"
   - "src/errors/flat.rs"
   - "src/errors/flood.rs"
@@ -20,7 +21,8 @@ paths:
 ## Observability / tracing
 
 Logging and tracing go through `tracing` (initialized in `src/observability.rs` via
-`observability::init_tracing()` in `main.rs`). The bot logs with `tracing::{info,warn,error,debug}!`
+`observability::init_tracing()` in `main.rs`, with the settings below read by
+`config::ObservabilityConfig`; only `RUST_LOG` is read by `tracing_subscriber` itself). The bot logs with `tracing::{info,warn,error,debug}!`
 only; the `log::*` records of the libraries (teloxide, sqlx, reqwest) are captured by the
 `tracing-log` bridge, so everything shares one pipeline.
 

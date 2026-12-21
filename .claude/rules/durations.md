@@ -13,6 +13,7 @@ paths:
   - "src/config/tests/incrementor.rs"
   - "src/config/integrations.rs"
   - "src/config/mod.rs"
+  - "src/config/observability.rs"
   - "src/config/rate_limit.rs"
   - "src/config/self_destruction.rs"
   - "src/config/tests/self_destruction.rs"

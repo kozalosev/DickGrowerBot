@@ -66,7 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     dotenvy::dotenv()?;
 
-    let telemetry = observability::init_tracing()?;
+    let telemetry = observability::init_tracing(&config::ObservabilityConfig::from_env())?;
     observability::install_panic_hook();
     AutometricsSettings::builder()
         .service_name(observability::SERVICE_NAME)

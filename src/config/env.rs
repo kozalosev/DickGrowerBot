@@ -18,7 +18,7 @@ where
         .map_err(|e: E| anyhow!(e))
 }
 
-pub fn get_env_value_or_default<T, E>(key: &str, default: T) -> T
+pub(super) fn get_env_value_or_default<T, E>(key: &str, default: T) -> T
 where
     T: FromStr<Err = E> + Display,
     E: Error + Send + Sync + 'static
