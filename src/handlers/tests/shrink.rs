@@ -21,6 +21,7 @@ fn the_recent_view_mentions_nobody() {
 }
 
 /// A page is fetched with one row more than it shows, and that row only says there is another.
+/// Without it, the page is the last.
 #[test]
 fn the_extra_row_means_another_page_and_is_not_shown() {
     let rows = [shrink(1, "Alice", false), shrink(2, "Bob", false), shrink(3, "Carol", false)];
@@ -28,12 +29,8 @@ fn the_extra_row_means_another_page_and_is_not_shown() {
     assert!(page.has_more_pages);
     assert!(page.lines.contains("Bob"));
     assert!(!page.lines.contains("Carol"));
-}
 
-#[test]
-fn a_page_without_the_extra_row_is_the_last() {
-    let rows = [shrink(1, "Alice", false), shrink(2, "Bob", false)];
-    let page = render_page(&rows, &config(2), &lang(), ShrinkView::Recent);
+    let page = render_page(&rows[..2], &config(2), &lang(), ShrinkView::Recent);
     assert!(!page.has_more_pages);
 }
 

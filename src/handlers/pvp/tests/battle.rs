@@ -16,9 +16,11 @@ const BET: Bet = Bet::new(50);
 
 #[tokio::test]
 async fn the_winner_takes_the_bet_from_the_loser() {
+    let db = fresh_db().await;
+    seed_players(&db, 100, 100).await;
     for (winner, loser, expected) in [(UID, OPPONENT_UID, (150, 50)), (OPPONENT_UID, UID, (50, 150))] {
-        let db = fresh_db().await;
-        seed_players(&db, 100, 100).await;
+        set_length(&db, UID, CHAT_ID, 100).await;
+        set_length(&db, OPPONENT_UID, CHAT_ID, 100).await;
 
         let result = fight(&params(&db, Default::default()), user_id(winner), user_id(loser), &opponent(), BET)
             .await.expect("couldn't fight");
@@ -38,22 +40,17 @@ async fn an_initiator_short_of_the_bet_ends_the_offer() {
     assert_eq!(lengths(&db).await, (10, 100));
 }
 
+/// With the check, an acceptor short of the bet leaves the offer open for someone else. Without it,
+/// the acceptor may go below zero, so the battle is fought either way, and the bet only changes
+/// hands.
 #[tokio::test]
-async fn an_acceptor_short_of_the_bet_leaves_the_offer_open() {
+async fn an_acceptor_short_of_the_bet_fights_only_without_the_check() {
     let db = fresh_db().await;
     seed_players(&db, 100, 10).await;
 
     let outcome = attack(&db, checking_the_acceptor()).await;
     assert!(matches!(outcome, BattleOutcome::AcceptorShort(_)));
     assert_eq!(lengths(&db).await, (100, 10));
-}
-
-/// Without the check the acceptor may go below zero, so the battle is fought either way, and the
-/// bet only changes hands.
-#[tokio::test]
-async fn without_the_check_a_short_acceptor_still_fights() {
-    let db = fresh_db().await;
-    seed_players(&db, 100, 10).await;
 
     let outcome = attack(&db, Default::default()).await;
     assert!(matches!(outcome, BattleOutcome::Fought(_)));

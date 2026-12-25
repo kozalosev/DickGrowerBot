@@ -8,38 +8,22 @@ use domain_types::literal;
 
 const VICTIM_UID: i64 = UID + 1;
 
-#[tokio::test]
-async fn a_player_who_said_nothing_is_mentioned() {
-    let db = fresh_db().await;
-    let repos = repos(&db);
-    let chat_id = chat_with_a_victim(&repos, &db).await;
-
-    assert!(victim_is_mentioned(&repos, chat_id).await);
-}
-
-#[tokio::test]
-async fn the_choice_for_every_chat_applies_where_nothing_else_was_chosen() {
-    let db = fresh_db().await;
-    let repos = repos(&db);
-    let chat_id = chat_with_a_victim(&repos, &db).await;
-
-    repos.users.set_shrink_mentions_enabled(user_id(VICTIM_UID), false)
-        .await.expect("couldn't set the mentions");
-    assert!(!victim_is_mentioned(&repos, chat_id).await);
-
-    let enabled = repos.users.get_shrink_mentions_enabled(user_id(VICTIM_UID))
-        .await.expect("couldn't read the mentions");
-    assert!(!enabled);
-}
-
+/// A player who said nothing is mentioned. The choice for every chat applies where nothing else
+/// was chosen, and the choice for one chat wins over it.
 #[tokio::test]
 async fn the_choice_for_one_chat_wins_over_the_one_for_every_chat() {
     let db = fresh_db().await;
     let repos = repos(&db);
     let chat_id = chat_with_a_victim(&repos, &db).await;
+    assert!(victim_is_mentioned(&repos, chat_id).await);
 
     repos.users.set_shrink_mentions_enabled(user_id(VICTIM_UID), false)
         .await.expect("couldn't set the mentions");
+    assert!(!victim_is_mentioned(&repos, chat_id).await);
+    let enabled = repos.users.get_shrink_mentions_enabled(user_id(VICTIM_UID))
+        .await.expect("couldn't read the mentions");
+    assert!(!enabled);
+
     // Off for every chat, so the toggle turns this chat back on.
     let toggled = repos.player_settings.toggle_shrink_mentions_enabled(&CHAT_ID_KIND, user_id(VICTIM_UID))
         .await.expect("couldn't toggle the mentions");

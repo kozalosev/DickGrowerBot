@@ -14,8 +14,9 @@ use super::{build_pagination_keyboard, grow_impl, top_impl, FromRefs, Top};
 const GROWTH: i16 = 4;
 const OTHER_NAME: &str = "other";
 
+/// The first growth of the day is an event; a second one is sent away until tomorrow.
 #[tokio::test]
-async fn the_first_growth_of_the_day_is_an_event() {
+async fn a_dick_grows_once_a_day() {
     let db = fresh_db().await;
 
     let reply = grow(&db).await;
@@ -23,12 +24,6 @@ async fn the_first_growth_of_the_day_is_an_event() {
     let grown = t!("commands.grow.direction.grown", locale = "en");
     let result = t!("commands.grow.result", locale = "en", event = grown, incr = GROWTH, length = GROWTH);
     assert!(reply.text.starts_with(result.as_ref()), "{} isn't a growth", reply.text);
-}
-
-#[tokio::test]
-async fn a_second_growth_is_told_to_come_back_tomorrow() {
-    let db = fresh_db().await;
-    grow(&db).await;
 
     let reply = grow(&db).await;
     assert_eq!(reply.group, MessageGroup::Notice);
@@ -120,21 +115,16 @@ async fn an_inactive_player_is_marked_and_explained() {
 }
 
 #[test]
-fn the_first_page_leads_only_forward() {
-    let keyboard = build_pagination_keyboard(Page::first(), true);
-    assert_eq!(callbacks(keyboard), ["top:page:1"]);
-}
-
-#[test]
-fn the_last_page_leads_only_back() {
-    let keyboard = build_pagination_keyboard(Page::new(2), false);
-    assert_eq!(callbacks(keyboard), ["top:page:1"]);
-}
-
-#[test]
-fn a_middle_page_leads_both_ways() {
-    let keyboard = build_pagination_keyboard(Page::new(2), true);
-    assert_eq!(callbacks(keyboard), ["top:page:1", "top:page:3"]);
+fn the_pagination_leads_only_to_the_pages_that_exist() {
+    let cases = [
+        ("first", Page::first(), true, vec!["top:page:1"]),
+        ("last", Page::new(2), false, vec!["top:page:1"]),
+        ("middle", Page::new(2), true, vec!["top:page:1", "top:page:3"]),
+    ];
+    for (case, page, has_more_pages, expected) in cases {
+        let keyboard = build_pagination_keyboard(page, has_more_pages);
+        assert_eq!(callbacks(keyboard), expected, "{case}");
+    }
 }
 
 async fn grow(db: &Pool<Postgres>) -> crate::handlers::TaggedReply {

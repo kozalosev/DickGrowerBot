@@ -21,8 +21,10 @@ async fn a_chat_without_players_has_no_candidates() {
     assert_eq!(reply.text, no_candidates);
 }
 
+/// The first election of the day grows its winner; any later one names that winner and grows
+/// nobody.
 #[tokio::test]
-async fn the_winner_gets_the_bonus() {
+async fn the_winner_gets_the_bonus_once_a_day() {
     let db = fresh_db().await;
     create_user(&db).await;
     create_dick(&db).await;
@@ -32,15 +34,6 @@ async fn the_winner_gets_the_bonus() {
     let result = t!("commands.dod.result", locale = "en",
         uid = USER_ID, name = name().escaped(), growth = BONUS, length = BONUS);
     assert!(reply.text.starts_with(result.as_ref()), "{} doesn't announce the winner", reply.text);
-}
-
-/// The second election of the day names the first winner and grows nobody.
-#[tokio::test]
-async fn a_second_election_names_the_first_winner() {
-    let db = fresh_db().await;
-    create_user(&db).await;
-    create_dick(&db).await;
-    elect(&db).await;
 
     let reply = elect(&db).await;
     assert_eq!(reply.group, MessageGroup::Notice);
