@@ -45,6 +45,8 @@ static CONTAINER: SharedContainer = SharedContainer::new(
         &["PostgreSQL init process complete; ready for start up.",
           "PostgreSQL init process complete; ready for start up."])
     .with_settle_millis(300)
+    // A throwaway database needs no durability, and Docker Desktop makes every flush to disk slow.
+    .with_cmd(&["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"])
     .with_env(&[("POSTGRES_USER", POSTGRES_USER),
                 ("POSTGRES_PASSWORD", POSTGRES_PASSWORD),
                 ("POSTGRES_DB", POSTGRES_DB)]);
@@ -60,7 +62,7 @@ pub async fn fresh_db() -> Pool<Postgres> {
         async { POSTGRES.get_or_init(SharedPostgres::start).await.create_database().await })
         .await
         .expect("the shared Postgres task failed");
-    connect_and_migrate(url).await
+    connect(url).await
 }
 
 /// One Postgres for the whole binary, reused across runs, with a database per test.
@@ -94,7 +96,8 @@ impl SharedPostgres {
                 .execute(&pool)
                 .await.unwrap_or_else(|e| panic!("couldn't run `{stmt}`: {e}"));
         }
-        let template = connect_and_migrate(db_url(port, TEMPLATE_DB)).await;
+        let template = repo::establish_database_connection(&test_config(db_url(port, TEMPLATE_DB)))
+            .await.expect("couldn't migrate the template database");
         // `CREATE DATABASE ... TEMPLATE` refuses to run while anyone is connected to the template.
         template.close().await;
 
@@ -134,18 +137,22 @@ fn db_url(port: u16, database: &str) -> Url {
         .expect("invalid database URL")
 }
 
-async fn connect_and_migrate(url: Url) -> Pool<Postgres> {
+/// A copy of the template is migrated already, so a test only connects to it.
+async fn connect(url: Url) -> Pool<Postgres> {
+    repo::connect(&test_config(url))
+        .await.expect("couldn't establish a database connection")
+}
+
+fn test_config(url: Url) -> DatabaseConfig {
     // A test drives its database from one task, so a couple of connections is plenty. The cap
     // matters because every test in the binary holds a pool of its own at the same time.
     // A generous wait for a connection, unlike production's: a test that queues here is queueing
     // behind the whole suite's containers starting up, not behind a user watching a spinner.
-    let conf = DatabaseConfig {
+    DatabaseConfig {
         url,
         max_connections: 2,
         min_connections: 1,
         acquire_timeout: Duration::from_mins(1),
-    };
-    repo::establish_database_connection(&conf)
-        .await.expect("couldn't establish a database connection")
+    }
 }
 

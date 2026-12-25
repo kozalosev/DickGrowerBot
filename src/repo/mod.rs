@@ -81,7 +81,10 @@ impl Repositories {
 
 pub async fn establish_database_connection(config: &DatabaseConfig) -> Result<Pool<Postgres>, anyhow::Error> {
     migrate(config).await?;
+    connect(config).await
+}
 
+async fn connect(config: &DatabaseConfig) -> Result<Pool<Postgres>, anyhow::Error> {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .after_connect(|_conn: &mut sqlx::PgConnection, _meta| Box::pin(async move {
             crate::metrics::DB_POOL_CONNECTIONS_OPENED.inc();
