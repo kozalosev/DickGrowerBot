@@ -64,7 +64,10 @@ and needs neither step.
 
 A bot, a channel's post and an anonymous administrator (a message with `sender_chat`) are refused
 with `invalid_opponent`; text where the opponent would be that names nobody gets the usage,
-`no_args`. Both count as `invalid_argument`. Naming oneself is `same_person`.
+`no_args`. An integer that can't be a bet, negative or above `Bet::MAX` (`/pvp -5`,
+`/pvp 4294967296`), is still the bet and not a name, and gets `bet_out_of_range` with the range,
+before any opponent is looked up. All three count as `invalid_argument`. Naming oneself is
+`same_person`.
 
 **With `PVP_CHECK_ACCEPTOR_LENGTH` on, the opponent is checked when the challenge is posted**, as
 well as at the press: a challenge they couldn't accept isn't posted, and the initiator gets

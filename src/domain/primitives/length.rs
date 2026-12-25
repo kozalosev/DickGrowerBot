@@ -73,6 +73,8 @@ impl Add<SignedLengthChange> for LengthChange {
 }
 
 impl Bet {
+    pub const MAX: Bet = Bet::new(u32::MAX);
+
     pub fn as_length_change_for_winner(&self) -> LengthChange {
         LengthChange::Increment(LengthIncrement::new(self.0.into()))
     }

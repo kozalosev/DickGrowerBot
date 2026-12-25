@@ -4,6 +4,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use domain_types::traits::SaturatingInto;
 use sqlx::{Pool, Postgres};
+use teloxide::types::User as TeloxideUser;
 use crate::domain::primitives::{DaysCount, Length, LengthChange, Limit, Offset, UserId};
 use crate::domain::primitives::chat::{ChatIdPartiality, TelegramChatId, TelegramMessageId};
 use crate::repo;
@@ -24,6 +25,20 @@ pub const INACTIVITY_DAYS: DaysCount = DaysCount::new(7);
 /// Such a value is not known while the code is compiled, so `literal!` does not fit.
 pub fn user_id(value: i64) -> UserId {
     UserId::new(value.saturating_into())
+}
+
+/// The user Telegram would send for [`USER_ID`] or anyone else, with nothing but an id and a name.
+pub fn telegram_user(uid: UserId, first_name: &str) -> TeloxideUser {
+    TeloxideUser {
+        id: uid.into(),
+        is_bot: false,
+        first_name: first_name.to_owned(),
+        last_name: None,
+        username: None,
+        language_code: None,
+        is_premium: false,
+        added_to_attachment_menu: false,
+    }
 }
 
 pub fn increment_of(value: i64) -> LengthChange {
@@ -155,4 +170,11 @@ pub async fn bonus_attempts_of(db: &Pool<Postgres>, uid: i64, internal_chat_id: 
         .fetch_one(db)
         .await
         .expect("couldn't read bonus_attempts")
+}
+
+/// Bans [`USER_ID`] for `days` days, the way an operator does.
+pub async fn ban(db: &Pool<Postgres>, days: i32) {
+    sqlx::query!("SELECT ban_user($1, $2)", USER_ID as UserId, days)
+        .execute(db)
+        .await.expect("couldn't ban the user");
 }

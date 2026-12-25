@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/dick.rs"]
+mod tests;
+
 use autometrics::autometrics;
 
 use anyhow::anyhow;

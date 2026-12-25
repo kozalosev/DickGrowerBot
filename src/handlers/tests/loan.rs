@@ -6,14 +6,15 @@ use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPr
 use domain_types::traits::SaturatingInto;
 use rust_i18n::t;
 use sqlx::{Pool, Postgres};
-use teloxide::types::{ChatId, User};
+use teloxide::types::ChatId;
 use crate::config::{AppConfig, FeatureToggles};
 use crate::domain::primitives::LanguageCode;
 use crate::domain::primitives::chat::ChatIdPartiality;
 use crate::handlers::{FromRefs, HandlerImplResult};
 use crate::handlers::loan::loan_impl;
 use crate::repo;
-use crate::repo::test::{create_dick, create_user, fresh_db, repos, set_length, CHAT_ID, CHAT_ID_KIND, UID, USER_ID};
+use crate::repo::test::{create_dick, create_user, fresh_db, repos, set_length, telegram_user};
+use crate::repo::test::{CHAT_ID, CHAT_ID_KIND, NAME, UID, USER_ID};
 
 #[tokio::test]
 async fn a_second_loan_shows_the_debt() {
@@ -109,16 +110,7 @@ fn test_serialize() {
 }
 
 async fn call_loan(db: &Pool<Postgres>, config: AppConfig) -> HandlerImplResult<LoanCallbackData> {
-    let user = User {
-        id: UserId(USER_ID.value()),
-        is_bot: false,
-        first_name: "test".to_owned(),
-        last_name: None,
-        username: None,
-        language_code: None,
-        is_premium: false,
-        added_to_attachment_menu: false,
-    };
+    let user = telegram_user(USER_ID, NAME);
     let chat_id = ChatIdPartiality::from(ChatId(CHAT_ID));
     let lang_code = LanguageCode::new("en".to_owned());
     loan_impl(&repos(db), FromRefs(&user, &chat_id), config, &lang_code)
