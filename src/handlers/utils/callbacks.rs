@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/callbacks.rs"]
+mod tests;
+
 use std::future::IntoFuture;
 use std::str::{FromStr, Split};
 use anyhow::Context;

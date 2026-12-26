@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 use axum::{Json, Router};
-use serde_json::Value;
+use serde_json::{json, Value};
 use teloxide::Bot;
 use crate::config::{ThrottleConfig, ThrottledBot};
 
@@ -19,6 +19,11 @@ pub struct FakeApi {
 impl FakeApi {
     /// Serves every request with what `answer` returns for its method, such as `"DeleteMessage"`.
     pub async fn start(answer: impl Fn(&str) -> Value + Clone + Send + Sync + 'static) -> Self {
+        Self::answering(move |method, _| answer(method)).await
+    }
+
+    /// The same, with the answer chosen by the request's body too.
+    pub async fn answering(answer: impl Fn(&str, &Value) -> Value + Clone + Send + Sync + 'static) -> Self {
         let calls = Calls::default();
         let recorded = Arc::clone(&calls);
         let app = Router::new().fallback(move |request: axum::extract::Request| {
@@ -30,8 +35,9 @@ impl FakeApi {
                     .await.expect("couldn't read the request body");
                 let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
                 let method = path.rsplit('/').next().unwrap_or_default().to_owned();
+                let answer = answer(&method, &body);
                 recorded.lock().expect("the calls are poisoned").push((path, body));
-                Json(answer(&method))
+                Json(answer)
             }
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -62,4 +68,17 @@ impl Drop for FakeApi {
     fn drop(&mut self) {
         self.server.abort()
     }
+}
+
+/// A member of a chat as `getChatAdministrators` and `getChatMember` describe an administrator who
+/// may delete messages.
+pub fn administrator(id: u64, is_bot: bool) -> Value {
+    json!({
+        "status": "administrator",
+        "user": { "id": id, "is_bot": is_bot, "first_name": "admin" },
+        "can_be_edited": false, "is_anonymous": false, "can_manage_chat": true, "can_delete_messages": true,
+        "can_manage_video_chats": true, "can_restrict_members": true, "can_promote_members": false,
+        "can_change_info": true, "can_invite_users": true, "can_post_stories": false, "can_edit_stories": false,
+        "can_delete_stories": false,
+    })
 }

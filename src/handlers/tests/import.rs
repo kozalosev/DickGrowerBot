@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 use sqlx::{Pool, Postgres};
 use crate::domain::primitives::UserId as DomainUserId;
 use crate::domain::primitives::chat::ChatIdKind;
-use crate::fake_telegram::FakeApi;
+use crate::fake_telegram::{administrator, FakeApi};
 use crate::repo::test::{fresh_db, increment_of, repos};
 use super::*;
 
@@ -185,7 +185,7 @@ async fn check(
     admins: Vec<u64>,
     replies: bool,
 ) -> Result<CompetitorBotKind, CheckRejection> {
-    let admins: Vec<Value> = admins.into_iter().map(admin).collect();
+    let admins: Vec<Value> = admins.into_iter().map(|id| administrator(id, id == BOT_ID)).collect();
     let api = FakeApi::start(move |_| json!({ "ok": true, "result": admins })).await;
     let msg = command(supergroup, replies.then(|| leaderboard_from(kraft())));
     let leaderboard = replied_leaderboard(&msg);
@@ -250,15 +250,4 @@ fn supergroup_chat() -> Value {
 
 fn kraft() -> Value {
     json!({ "id": 5000000001_u64, "is_bot": true, "first_name": "Kraft", "username": "kraft28_bot" })
-}
-
-fn admin(id: u64) -> Value {
-    json!({
-        "status": "administrator",
-        "user": { "id": id, "is_bot": id == BOT_ID, "first_name": "admin" },
-        "can_be_edited": false, "is_anonymous": false, "can_manage_chat": true, "can_delete_messages": true,
-        "can_manage_video_chats": true, "can_restrict_members": true, "can_promote_members": false,
-        "can_change_info": true, "can_invite_users": true, "can_post_stories": false, "can_edit_stories": false,
-        "can_delete_stories": false,
-    })
 }

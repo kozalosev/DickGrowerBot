@@ -207,6 +207,7 @@ async fn support_chat_usable(bot: &ThrottledBot, chat_id: TelegramChatId, me: &M
         .ok_or(Unusable::CannotPost)
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 enum Relayed {
     Sent,
     TooOften,

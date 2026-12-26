@@ -236,6 +236,45 @@ async fn an_unset_chat_asks_nothing() {
     assert!(api.methods().is_empty());
 }
 
+/// A request goes to the support chat with its author's name and text escaped, as a reply to the
+/// ticket it follows up; the same author is turned away for a minute after, anybody else is not.
+#[tokio::test]
+async fn a_request_reaches_the_support_chat_at_most_once_a_minute_unless_disabled() {
+    let api = fake_api(true).await;
+    let support = SupportService::new(Some(TelegramChatId::new(SUPPORT_CHAT)));
+    let lang_code = LanguageCode::new("uk".to_owned());
+    let bob = author(USER_ID, "<b>Bob</b>");
+    let ticket = Some(SupportTicket(MessageId(TICKET_ID)));
+
+    let relayed = support.relay(&api.bot, &bob, &lang_code, "a <script>", ticket)
+        .await.expect("couldn't relay the request");
+    assert_eq!(relayed, Relayed::Sent);
+    let calls = api.calls();
+    let [(_, body)] = calls.as_slice() else {
+        panic!("one request was expected: {:?}", api.methods())
+    };
+    assert_eq!(body["chat_id"], SUPPORT_CHAT);
+    assert_eq!(body["reply_parameters"]["message_id"], TICKET_ID);
+    let name = "\u{200e}&lt;b&gt;Bob&lt;/b&gt;\u{200e}";
+    let header = format!("🆘 <a href=\"tg://user?id={USER_ID}\">{name}</a>\n<code>{USER_ID}</code> · uk");
+    let expected = format!("{header}\n\na &lt;script&gt;");
+    assert_eq!(body["text"], expected);
+
+    let again = support.relay(&api.bot, &bob, &lang_code, "again", None)
+        .await.expect("couldn't relay the request");
+    assert_eq!(again, Relayed::TooOften);
+    let another = support.relay(&api.bot, &author(USER_ID + 1, "Carol"), &lang_code, "hi", None)
+        .await.expect("couldn't relay the request");
+    assert_eq!(another, Relayed::Sent);
+    assert_eq!(api.methods(), ["SendMessage", "SendMessage"]);
+
+    let disabled = SupportService::new(None)
+        .relay(&api.bot, &bob, &lang_code, "hi", None)
+        .await.expect("couldn't relay the request");
+    assert_eq!(disabled, Relayed::Disabled);
+    assert_eq!(api.methods().len(), 2, "nothing is sent while support is off");
+}
+
 fn reply_message() -> Value {
     json!({
         "message_id": 20,
@@ -400,4 +439,9 @@ fn me() -> Me {
         "supports_inline_queries": true, "can_connect_to_business_account": false,
         "has_main_web_app": false
     })).expect("couldn't build the bot's own user")
+}
+
+fn author(id: i64, name: &str) -> TelegramUser {
+    serde_json::from_value(json!({ "id": id, "is_bot": false, "first_name": name }))
+        .expect("couldn't build the author")
 }

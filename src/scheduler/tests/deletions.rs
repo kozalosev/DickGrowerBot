@@ -299,6 +299,108 @@ async fn act_on_inline_answered(
     act(deletion, inline_groups, edit, None).await
 }
 
+/// A run claims what is due and leaves each row in the state Telegram's answer means: a success or a
+/// message already gone ends it, a failure worth repeating spends an attempt until none are left, and
+/// a flood wait only moves it.
+#[tokio::test]
+async fn each_answer_to_a_deletion_leaves_its_row_in_the_state_it_means() {
+    let db = fresh_db().await;
+    let rows = [
+        (1, 0, json!({ "ok": true, "result": true })),
+        (2, 0, refusal(400, "Bad Request: message to delete not found")),
+        (3, 0, refusal(500, "Internal Server Error")),
+        (4, 1, refusal(500, "Internal Server Error")),
+        (5, 0, json!({ "ok": false, "error_code": 429, "description": "Too Many Requests: retry after 30",
+                       "parameters": { "retry_after": 30 } })),
+        (6, 0, refusal(403, "Forbidden: bot was kicked from the supergroup chat")),
+    ];
+    for (message_id, attempts, _) in &rows {
+        sqlx::query!(
+            "INSERT INTO Scheduled_Message_Deletions (chat_id, message_id, message_kind, message_group, lang_code,
+                                                      fire_after, attempts)
+                VALUES ($1, $2, 'reply', 'report', 'en', now() - interval '1 second', $3)",
+            CHAT_ID, message_id, attempts)
+            .execute(&db).await.expect("couldn't schedule the deletion");
+    }
+    let answers: Vec<_> = rows.iter().map(|(id, _, answer)| (*id, answer.clone())).collect();
+    let api = FakeApi::answering(move |_, body| answers.iter()
+        .find(|(id, _)| body["message_id"] == *id)
+        .map(|(_, answer)| answer.clone())
+        .expect("a deletion of a scheduled message")).await;
+    let repos = repos(&db);
+    let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
+    let cleanup = CleanupPolicy::new(repos.chats.clone(), cache.clone(), Duration::from_hours(1));
+    let config = SelfDestructionConfig {
+        mode: DeletionMode::Enabled,
+        report: Duration::from_mins(2),
+        batch_size: Limit::new(10),
+        concurrency: Limit::new(3),
+        lease: Duration::from_mins(1),
+        retry_delay: Duration::from_mins(1),
+        max_retry_delay: Duration::from_mins(10),
+        max_attempts: AttemptsCount::new(2),
+        ..Default::default()
+    };
+    run_pending_deletions(&api.bot, &Pacer::new(RateLimit::new(0)), &repos, &cache, &cleanup, &config,
+                          Duration::from_hours(1))
+        .await.expect("couldn't run the deletions");
+
+    let states = sqlx::query!(
+        r#"SELECT state::text AS "state!", attempts FROM Scheduled_Message_Deletions ORDER BY message_id"#)
+        .fetch_all(&db).await.expect("couldn't read the deletions")
+        .into_iter()
+        .map(|row| (row.state, row.attempts))
+        .collect::<Vec<_>>();
+    let state = |state: &str, attempts| (state.to_owned(), attempts);
+    assert_eq!(states, [
+        state("removed", 0),
+        state("removed_before", 0),
+        state("created", 1),
+        state("failed", 2),
+        state("created", 0),
+        state("failed", 0),
+    ]);
+    assert_eq!(api.methods().len(), rows.len());
+}
+
+/// A message older than Telegram lets the bot delete is finished as expired without a request, and
+/// a finished row is removed only once it has been kept for the retention.
+#[tokio::test]
+async fn an_old_message_expires_and_a_finished_row_is_kept_for_the_retention() {
+    let db = fresh_db().await;
+    let ago = |hours| Utc::now() - Duration::from_hours(hours);
+    let rows = [
+        (1, DeletionState::Created, ago(49), None),
+        (2, DeletionState::Created, ago(0), None),
+        (3, DeletionState::Removed, ago(72), Some(ago(72))),
+        (4, DeletionState::Removed, ago(72), Some(ago(1))),
+    ];
+    for (message_id, state, created_at, finished_at) in rows {
+        sqlx::query!(
+            "INSERT INTO Scheduled_Message_Deletions (chat_id, message_id, message_kind, message_group, lang_code,
+                                                      fire_after, state, created_at, finished_at)
+                VALUES ($1, $2, 'reply', 'report', 'en', now() + interval '1 hour', $3, $4, $5)",
+            CHAT_ID, message_id, state as DeletionState, created_at, finished_at)
+            .execute(&db).await.expect("couldn't schedule the deletion");
+    }
+    let repos = repos(&db);
+    let config = SelfDestructionConfig { expiry_batch_size: Limit::new(10), ..Default::default() };
+
+    expire_stale(&repos, &config).await;
+    clean_finished_deletions(&repos, Duration::from_hours(24))
+        .await.expect("couldn't clean the finished deletions up");
+
+    let left = sqlx::query!(
+        r#"SELECT message_id AS "message_id!", state::text AS "state!" FROM Scheduled_Message_Deletions
+            ORDER BY message_id"#)
+        .fetch_all(&db).await.expect("couldn't read the deletions")
+        .into_iter()
+        .map(|row| (row.message_id, row.state))
+        .collect::<Vec<_>>();
+    let row = |id, state: &str| (id, state.to_owned());
+    assert_eq!(left, [row(1, "expired"), row(2, "created"), row(4, "removed")]);
+}
+
 /// Runs a user's command in [`CHAT_ID`] through [`Cleaner::act`] against an API that refuses
 /// every deletion, with `known` as what the cache knows about the bot's right there.
 async fn act_on_command(known: Option<bool>) -> (Outcome, FakeApi, Cache) {
@@ -400,4 +502,8 @@ fn warning_text() -> String {
 
 fn placeholder_text() -> String {
     t!("self_destruction.placeholder", locale = "en").into_owned()
+}
+
+fn refusal(code: u16, description: &str) -> serde_json::Value {
+    json!({ "ok": false, "error_code": code, "description": description })
 }
