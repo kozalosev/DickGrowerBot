@@ -1,7 +1,23 @@
+use domain_types::literal;
+use rust_i18n::t;
+use serde_json::{json, Value};
+use sqlx::{Pool, Postgres};
+use teloxide::types::{InlineKeyboardButtonKind, Message};
 use teloxide::utils::command::BotCommands;
-use crate::domain::primitives::{Bet, LanguageCode};
+use crate::config::BattlesFeatureToggles;
+use crate::domain::primitives::{Bet, DisplayName, LanguageCode, UserId, Username};
+use crate::fake_telegram::FakeApi;
 use crate::handlers::HandlerImplResult;
-use super::{BattleArgs, BattleCommands, BetOutOfRange, OpponentRefusal};
+use crate::repo::test::{create_dick, create_user, create_user_and_dick_2, fresh_db, repos, set_length};
+use crate::repo::test::{telegram_user, user_id, CHAT_ID, CHAT_ID_KIND, NAME, UID, USER_ID};
+use super::super::battle::BattleParams;
+use super::super::shared::UserInfo;
+use super::{prepare_challenge, pvp_impl_start, BattleArgs, BattleCommands, BetOutOfRange, ChallengeError};
+use super::OpponentRefusal;
+
+const OPPONENT_UID: i64 = UID + 1;
+const OPPONENT_NAME: &str = "opponent";
+const DEFAULT_BET: Bet = Bet::new(10);
 
 #[test]
 fn a_bet_and_an_opponent_come_in_either_order() {
@@ -84,6 +100,210 @@ fn a_battle_command_parses_without_arguments_too() {
     assert!(args.names_someone);
 }
 
+/// A text mention and a reply carry the user itself, so Telegram is not asked about them. The
+/// opening message of a forum topic is no reply.
+#[tokio::test]
+async fn an_opponent_comes_from_a_text_mention_or_a_reply() {
+    let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
+    let db = fresh_db().await;
+    let carol = || Some(reply_from(user(778, "Carol")));
+    let bob = json!([text_mention(8, 3, 777)]);
+    let cases = [
+        ("text mention", message("/pvp 20 Bob", bob, None), Ok((Bet::new(20), Some(user_id(777))))),
+        ("reply", message("/pvp 20", json!([]), carol()), Ok((Bet::new(20), Some(user_id(778))))),
+        ("reply without a bet", message("/pvp", json!([]), carol()), Ok((DEFAULT_BET, Some(user_id(778))))),
+        ("forum topic", message("/pvp 20", json!([]), Some(topic_opening())), Ok((Bet::new(20), None))),
+    ];
+    for (case, msg, expected) in cases {
+        assert_eq!(challenge(&api, &db, &msg).await, expected, "{case}");
+    }
+    assert!(api.methods().is_empty(), "{:?}", api.methods());
+}
+
+/// The bot knows a username only from the last time it saw its holder, so Telegram is asked
+/// whether the member still holds it.
+#[tokio::test]
+async fn a_username_names_a_player_only_while_telegram_confirms_it() {
+    use OpponentRefusal::*;
+
+    let db = fresh_db().await;
+    create_user_and_dick_2(&db, &CHAT_ID_KIND.into(), OPPONENT_NAME).await;
+    repos(&db).users.create_or_update(user_id(OPPONENT_UID), OPPONENT_NAME, Some(&literal!(Username = "some_player")))
+        .await.expect("couldn't give the opponent a username");
+    let user_not_found = json!({ "ok": false, "error_code": 400, "description": "Bad Request: user not found" });
+    let unknown = || Err(Unknown(literal!(Username = "some_player")));
+    let cases = [
+        ("confirmed", member("member", "Some_Player"), Ok((DEFAULT_BET, Some(user_id(OPPONENT_UID))))),
+        ("renamed", member("member", "another_player"), unknown()),
+        ("gone", member("left", "some_player"), unknown()),
+        ("unknown to Telegram", user_not_found, unknown()),
+    ];
+    for (case, answer, expected) in cases {
+        let api = FakeApi::start(move |_| answer.clone()).await;
+        let msg = message("/pvp @some_player", json!([mention(5, 12)]), None);
+        assert_eq!(challenge(&api, &db, &msg).await, expected, "{case}");
+        assert_eq!(api.methods(), ["GetChatMember"], "{case}");
+    }
+
+    let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
+    let msg = message("/pvp @nobody_here", json!([mention(5, 12)]), None);
+    assert_eq!(challenge(&api, &db, &msg).await, Err(Unknown(literal!(Username = "nobody_here"))));
+    assert!(api.methods().is_empty(), "a username nobody in the chat holds needs no request");
+}
+
+#[tokio::test]
+async fn who_cannot_be_challenged_is_refused() {
+    use OpponentRefusal::*;
+
+    let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
+    let db = fresh_db().await;
+    let bot = json!({ "id": 779, "is_bot": true, "first_name": "Some bot" });
+    let channel_post = json!({
+        "message_id": 4, "date": 1675229100, "chat": chat(),
+        "from": { "id": 136817688, "is_bot": true, "first_name": "Channel" },
+        "sender_chat": { "id": -1001234567890_i64, "type": "channel", "title": "channel" },
+        "text": "a post",
+    });
+    let cases = [
+        ("nothing", message("/pvp", json!([]), None), NoBet),
+        ("a name of nobody", message("/pvp 20 Bob", json!([]), None), Unnamed),
+        ("a bot", message("/pvp 20", json!([]), Some(reply_from(bot))), Invalid),
+        ("a channel", message("/pvp 20", json!([]), Some(channel_post)), Invalid),
+        ("oneself", message("/pvp 20", json!([]), Some(reply_from(user(UID, NAME)))), SamePerson),
+        ("a bet out of range", message("/pvp -5 @some_player", json!([mention(8, 12)]), None), BetOutOfRange),
+    ];
+    for (case, msg, refusal) in cases {
+        assert_eq!(challenge(&api, &db, &msg).await, Err(refusal), "{case}");
+    }
+    assert!(api.methods().is_empty(), "{:?}", api.methods());
+}
+
+#[tokio::test]
+async fn a_challenge_is_posted_only_when_both_can_pay_the_bet() {
+    let db = fresh_db().await;
+    create_user(&db).await;
+    create_dick(&db).await;
+    create_user_and_dick_2(&db, &CHAT_ID_KIND.into(), OPPONENT_NAME).await;
+    let checking = BattlesFeatureToggles { check_acceptor_length: true, ..Default::default() };
+
+    set_length(&db, UID, CHAT_ID, 10).await;
+    let answer = start(&db, checking).await;
+    assert_eq!(answer.text(), t!("commands.pvp.errors.not_enough.initiator", locale = "en"));
+
+    set_length(&db, UID, CHAT_ID, 100).await;
+    set_length(&db, OPPONENT_UID, CHAT_ID, 10).await;
+    let answer = start(&db, checking).await;
+    assert_eq!(answer.text(), t!("commands.pvp.errors.not_enough.opponent", locale = "en"));
+
+    let answer = start(&db, Default::default()).await;
+    let start_text = t!("commands.pvp.results.start_targeted", locale = "en",
+        name = DisplayName::new(NAME.to_owned()).escaped(), opponent = opponent().mention(), bet = 50);
+    assert_eq!(answer.text(), start_text);
+    assert_eq!(button_data(&answer), format!("pvp:{UID}:50:{}:{OPPONENT_UID}", timestamp_of(&answer)));
+}
+
 fn parse(args: &str) -> BattleArgs {
     args.parse().expect("the arguments are never refused")
+}
+
+/// What `/pvp` makes of the message: the bet and the opponent's id, or the refusal.
+async fn challenge(
+    api: &FakeApi,
+    db: &Pool<Postgres>,
+    msg: &Message,
+) -> Result<(Bet, Option<UserId>), OpponentRefusal> {
+    let text = msg.text().expect("the message has a text");
+    let args = BattleCommands::parse(text, "DickGrowerBot")
+        .expect("couldn't parse the command")
+        .args();
+    let initiator = telegram_user(USER_ID, NAME);
+    match prepare_challenge(&api.bot, &repos(db), msg, &initiator, &args, DEFAULT_BET).await {
+        Ok((bet, opponent)) => Ok((bet, opponent.map(|opponent| opponent.uid))),
+        Err(ChallengeError::Refused(refusal)) => Err(refusal),
+        Err(ChallengeError::Failed(e)) => panic!("the challenge failed: {e:#}"),
+    }
+}
+
+async fn start(db: &Pool<Postgres>, features: BattlesFeatureToggles) -> HandlerImplResult<super::BattleCallbackData> {
+    let params = BattleParams {
+        repos: repos(db),
+        features,
+        chat_id: CHAT_ID_KIND.into(),
+        lang_code: LanguageCode::new("en".to_owned()),
+    };
+    let initiator = UserInfo { uid: USER_ID, name: DisplayName::new(NAME.to_owned()) };
+    pvp_impl_start(params, initiator, Bet::new(50), Some(opponent()))
+        .await.expect("couldn't start the challenge")
+}
+
+fn opponent() -> UserInfo {
+    UserInfo { uid: user_id(OPPONENT_UID), name: DisplayName::new(OPPONENT_NAME.to_owned()) }
+}
+
+fn button_data(answer: &HandlerImplResult<super::BattleCallbackData>) -> String {
+    let keyboard = answer.keyboard().expect("the challenge has a button");
+    match &keyboard.inline_keyboard[0][0].kind {
+        InlineKeyboardButtonKind::CallbackData(data) => data.clone(),
+        kind => panic!("not a callback button: {kind:?}"),
+    }
+}
+
+/// The part of the button that changes with the time it was made.
+fn timestamp_of(answer: &HandlerImplResult<super::BattleCallbackData>) -> String {
+    button_data(answer).split(':').nth(3).expect("the button has a timestamp").to_owned()
+}
+
+/// A message in the test chat from the test user. Built from JSON because a `Message` has far
+/// more fields than a test wants to name.
+fn message(text: &str, entities: Value, reply_to_message: Option<Value>) -> Message {
+    let mut msg = json!({
+        "message_id": 5,
+        "date": 1675229140,
+        "chat": chat(),
+        "from": user(UID, NAME),
+        "text": text,
+        "entities": entities,
+    });
+    if let Some(reply) = reply_to_message {
+        msg["reply_to_message"] = reply;
+    }
+    serde_json::from_value(msg).expect("couldn't build the message")
+}
+
+fn chat() -> Value {
+    json!({ "id": CHAT_ID, "type": "group", "title": "chat" })
+}
+
+fn user(id: i64, first_name: &str) -> Value {
+    json!({ "id": id, "is_bot": false, "first_name": first_name })
+}
+
+fn reply_from(from: Value) -> Value {
+    json!({ "message_id": 4, "date": 1675229100, "chat": chat(), "from": from, "text": "hi" })
+}
+
+fn topic_opening() -> Value {
+    json!({
+        "message_id": 1, "date": 1675229000, "chat": chat(), "from": user(778, "Carol"),
+        "forum_topic_created": { "name": "games", "icon_color": 7322096 },
+    })
+}
+
+fn mention(offset: usize, length: usize) -> Value {
+    json!({ "type": "mention", "offset": offset, "length": length })
+}
+
+fn text_mention(offset: usize, length: usize, uid: i64) -> Value {
+    json!({ "type": "text_mention", "offset": offset, "length": length, "user": user(uid, "Bob") })
+}
+
+/// The answer to `getChatMember` for the opponent.
+fn member(status: &str, username: &str) -> Value {
+    json!({
+        "ok": true,
+        "result": {
+            "status": status,
+            "user": { "id": OPPONENT_UID, "is_bot": false, "first_name": OPPONENT_NAME, "username": username },
+        },
+    })
 }

@@ -147,6 +147,7 @@ enum NamedOpponent {
 }
 
 /// Why a command can't be turned into a challenge.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 enum OpponentRefusal {
     /// Neither a bet nor an opponent.
     NoBet,

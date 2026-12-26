@@ -44,6 +44,7 @@ pub enum ImportCommands {
 
 struct ParseResult(CompetitorBotKind, String);
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 enum CheckRejection {
     NotAdmin,
     BotNotAdmin,

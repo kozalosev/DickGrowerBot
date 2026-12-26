@@ -261,6 +261,7 @@ impl<'a> OfferTexts<'a> {
 }
 
 /// Why a posted inline offer can't stand.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 enum PostedOfferRefusal {
     InitiatorShort,
     OpponentShort,
@@ -300,6 +301,7 @@ enum InlineOfferError {
 }
 
 /// Why an inline query can't become an offer for the player it names.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 enum InlineRefusal {
     /// No player the bot knows has this username, or it isn't one.
     Unknown(String),
