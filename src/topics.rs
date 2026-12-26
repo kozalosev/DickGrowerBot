@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/topics.rs"]
+mod tests;
+
 use std::time::Duration;
 use derive_more::Constructor;
 use crate::cache::{Cache, CacheKey};

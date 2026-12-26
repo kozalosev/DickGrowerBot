@@ -22,6 +22,10 @@ pub mod rights;
 pub mod titles;
 pub mod info;
 
+#[cfg(test)]
+#[path = "tests/handlers.rs"]
+mod tests;
+
 use derive_more::Constructor;
 use reqwest::Url;
 use rust_i18n::t;

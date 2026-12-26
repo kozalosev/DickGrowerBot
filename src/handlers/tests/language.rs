@@ -1,10 +1,18 @@
-use teloxide::types::UserId;
-use crate::domain::primitives::SupportedLanguage;
+use std::time::Duration;
+use rust_i18n::t;
+use teloxide::types::{InlineKeyboardButtonKind, UserId};
+use crate::cache::Cache;
+use crate::config::{CacheConfig, CacheMode, IntegrationsConfig};
+use crate::domain::primitives::{LanguageCode, SupportedLanguage};
+use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TelegramChatId};
+use crate::handlers::language::{apply_chat_language, apply_user_language, build_language_keyboard};
 use crate::handlers::language::{parse_language_arg, LanguageCallbackData, LanguageScope, LanguageSelection};
 use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
+use crate::repo::Chats;
+use crate::repo::test::{fresh_db, CHAT_ID};
 use crate::users::mock::UserServiceClientMock;
 use crate::users::generated::{User as ServiceUser, user::Options};
-use crate::users::{UserService, UserServiceClient};
+use crate::users::{init_language_service, UserService, UserServiceClient, LanguageService};
 
 #[test]
 fn test_parse_language_arg() {
@@ -61,4 +69,73 @@ async fn test_set_language_registered_and_unregistered() {
     // An unregistered user must not be created.
     assert!(mock.set_language(unregistered, "ru").await.is_err());
     assert!(mock.get(unregistered).await.expect("get must succeed").is_none());
+}
+
+/// A chat's language answers in itself and is what the chat sees from then on; clearing it answers
+/// in the language the caller saw.
+#[tokio::test]
+async fn a_chat_language_is_set_and_cleared() {
+    let db = fresh_db().await;
+    let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
+    let integrations = IntegrationsConfig { webhook_url: None, user_service: None };
+    let service = init_language_service(&integrations, Duration::from_mins(1),
+        Chats::new(db.clone(), Default::default()), cache, false).await;
+    let chat = ChatIdPartiality::Specific(ChatIdKind::ID(TelegramChatId::new(CHAT_ID)));
+    let english = LanguageCode::new("en".to_owned());
+
+    let text = apply_chat_language(&service, &chat, Some(SupportedLanguage::RU), &english)
+        .await.expect("couldn't set the language");
+    assert_eq!(text, t!("commands.language.chat.success", locale = "ru"));
+    assert_eq!(service.chat_language(&chat.kind()).await, Some(SupportedLanguage::RU));
+
+    let text = apply_chat_language(&service, &chat, None, &english)
+        .await.expect("couldn't clear the language");
+    assert_eq!(text, t!("commands.language.chat.reset", locale = "en"));
+    assert_eq!(service.chat_language(&chat.kind()).await, None);
+}
+
+/// Only a user the user-service knows gets a personal language, and the answer is in it.
+#[tokio::test]
+async fn a_personal_language_is_only_for_a_registered_user() {
+    let mock = UserServiceClientMock::new();
+    if let UserService::Connected(client) = &mock {
+        client.insert(UserId(1), ServiceUser {
+            id: 42, name: Some("tester".to_owned()), options: Some(Options::default()), is_premium: false,
+        });
+    }
+    let db = fresh_db().await;
+    let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
+    let service = LanguageService::with_mocked_user_service(mock, Chats::new(db, Default::default()), cache);
+    let english = LanguageCode::new("en".to_owned());
+
+    let text = apply_user_language(&service, UserId(1), SupportedLanguage::IT, &english)
+        .await.expect("couldn't set the language");
+    assert_eq!(text, t!("commands.language.success", locale = "it"));
+    let text = apply_user_language(&service, UserId(2), SupportedLanguage::IT, &english)
+        .await.expect("couldn't answer an unknown user");
+    assert_eq!(text, t!("commands.language.not_registered", locale = "en"));
+}
+
+/// Every supported language is a button of the caller's; only the chat's picker can hand the choice
+/// back to each user.
+#[test]
+fn only_the_chat_picker_offers_auto() {
+    let english = LanguageCode::new("en".to_owned());
+    for (scope, auto) in [(LanguageScope::User, false), (LanguageScope::Chat, true)] {
+        let selections: Vec<String> = build_language_keyboard(scope, UserId(7), &english)
+            .inline_keyboard.into_iter()
+            .flatten()
+            .map(|button| match button.kind {
+                InlineKeyboardButtonKind::CallbackData(data) => data,
+                kind => panic!("not a callback button: {kind:?}"),
+            })
+            .map(|data| {
+                let parsed = LanguageCallbackData::from_data_string(&data).expect("couldn't parse the button");
+                assert!(parsed.scope == scope && parsed.uid == UserId(7), "{data}");
+                parsed.selection.to_string()
+            })
+            .collect();
+        assert_eq!(selections.len(), SupportedLanguage::ALL.len() + usize::from(auto), "{scope:?}");
+        assert_eq!(selections.contains(&"auto".to_owned()), auto, "{scope:?}");
+    }
 }

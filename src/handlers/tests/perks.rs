@@ -224,6 +224,33 @@ async fn a_dick_of_the_day_award_is_not_a_day_of_playing() {
     assert!(outcome.state.is_none(), "an award must not advance the streak");
 }
 
+/// A blob that doesn't read as a streak, from an older shape or from nobody, starts the streak over
+/// rather than failing the growth.
+#[tokio::test]
+async fn a_stored_streak_that_cant_be_read_starts_over() {
+    let db = fresh_db().await;
+    let mut conn = db.acquire().await.expect("couldn't acquire a connection");
+    let dick_id = DickId(USER_ID, CHAT_ID_KIND);
+    let unreadable = serde_json::json!({ "days": 7 });
+    let intent = ChangeIntent { current_length: Length::new(0), base_increment: LengthIncrement::new(10).into() };
+
+    let outcome = streak_perk().apply(PerkContext { state: Some(&unreadable), ..ctx(&mut conn, &dick_id, intent) })
+        .await.expect("couldn't apply the perk");
+    assert_eq!(outcome.change.0.value(), 0);
+    assert_eq!(outcome.state.expect("the streak must be remembered"), stored(1, 1, today()));
+}
+
+/// `/stats` shows the current streak and the longest one, and nothing for a streak it can't read.
+#[test]
+fn the_stats_show_the_streak_and_its_record() {
+    let perk = streak_perk();
+    let line = perk.stats_line(Some(&stored(3, 5, today())), &LANG_CODE);
+    let expected = rust_i18n::t!("commands.stats.streak", locale = "en", current = 3, max = 5);
+    assert_eq!(line.as_deref(), Some(expected.as_ref()));
+    assert_eq!(perk.stats_line(Some(&serde_json::json!({ "days": 7 })), &LANG_CODE), None);
+    assert_eq!(perk.stats_line(None, &LANG_CODE), None);
+}
+
 #[test]
 fn the_streak_is_off_without_grades() {
     let without_grades = StreakPerk {

@@ -374,6 +374,12 @@ impl<C: UserServiceClient> LanguageService<C> {
                 })
         }).await
     }
+
+    /// A service over the given user-service, with nothing else switched on.
+    #[cfg(test)]
+    pub fn with_mocked_user_service(users: UserService<C>, chats: Chats, cache: Cache) -> Self {
+        Self { users, chats, cache, chat_ttl: Duration::from_mins(1), chats_merging: false }
+    }
 }
 
 /// Builds the [`LanguageService`], connecting to the user-service when it's configured. Falls back

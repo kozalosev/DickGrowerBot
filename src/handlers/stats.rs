@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/stats.rs"]
+mod tests;
+
 use autometrics::autometrics;
 use anyhow::anyhow;
 use rust_i18n::t;

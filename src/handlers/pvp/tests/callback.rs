@@ -8,7 +8,7 @@ use crate::metrics::FLOOD_WAIT_ANSWERS;
 use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
 use crate::repo::test::fresh_db;
 use super::super::battle::BattleOutcome;
-use super::{replay_unshown_result, show_battle_outcome};
+use super::{offer_message, replay_unshown_result, show_battle_outcome};
 
 #[tokio::test]
 async fn a_result_telegram_wont_show_is_remembered_and_told_in_an_alert() {
@@ -91,6 +91,39 @@ async fn a_later_press_shows_the_result_and_forgets_it() {
     assert_eq!(remembered, None);
     let after = FLOOD_WAIT_ANSWERS.count(FloodWaitAnswer::ResultShownLater);
     assert!(after > before, "the late result wasn't counted");
+}
+
+/// A battle that wasn't fought leaves nothing to show again: a short initiator takes the offer down,
+/// a short acceptor only hears why, and the offer stays for somebody else.
+#[tokio::test]
+async fn a_battle_that_wasnt_fought_is_never_remembered() {
+    let unshown_battles = UnshownBattleResults::new(fresh_db().await);
+    assert_eq!(offer_message(&query()), Some(target()));
+
+    let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
+    let outcome = BattleOutcome::InitiatorShort("the initiator is short".to_owned());
+    let shown = show_battle_outcome(&api.bot, &query(), &unshown_battles, Some(&target()), outcome)
+        .await.expect("couldn't show the outcome");
+    assert_eq!(shown, ShownIn::Message);
+    let edit = api.calls().into_iter()
+        .find(|(path, _)| path.ends_with("EditMessageText"))
+        .map(|(_, body)| body)
+        .expect("the offer wasn't edited");
+    assert_eq!(edit["text"], "the initiator is short");
+
+    let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
+    let outcome = BattleOutcome::AcceptorShort("you are short".to_owned());
+    let shown = show_battle_outcome(&api.bot, &query(), &unshown_battles, Some(&target()), outcome)
+        .await.expect("couldn't show the outcome");
+    assert_eq!(shown, ShownIn::Answer);
+    assert_eq!(api.methods(), ["AnswerCallbackQuery"]);
+    let answer = answer_body(&api);
+    assert_eq!(answer["text"], "you are short");
+    assert_eq!(answer["show_alert"], true);
+
+    let remembered = unshown_battles.get(&target())
+        .await.expect("couldn't read the unshown result");
+    assert_eq!(remembered, None);
 }
 
 const INLINE_MESSAGE_ID: &str = "BAAAAAAAAAAAAAAAAAAAAAAAAAA";
