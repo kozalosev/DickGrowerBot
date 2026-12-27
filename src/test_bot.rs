@@ -21,7 +21,8 @@ use crate::handlers::SupportService;
 use crate::handlers::utils::{inline_message_id_of, Incrementor, SelfDestructionService};
 use crate::handlers::utils::locks::BattleLocks;
 use crate::rate_limit::RateLimiter;
-use crate::repo::test::{fresh_db, repos, NAME, UID};
+use crate::repo::Repositories;
+use crate::repo::test::{fresh_db, NAME, UID};
 use crate::topics::TopicPolicy;
 use crate::{help, users};
 
@@ -60,7 +61,7 @@ impl TestBot {
         app_config.incrementor = IncrementorConfig { growth_range: 1..=1, ..app_config.incrementor };
         let db = fresh_db().await;
         let api = FakeApi::answering(telegram).await;
-        let repos = repos(&db);
+        let repos = Repositories::new(&db, &app_config, Default::default());
         let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
         let ttl = Duration::from_hours(1);
         let integrations = IntegrationsConfig { webhook_url: None, user_service: None };

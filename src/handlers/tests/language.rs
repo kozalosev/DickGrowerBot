@@ -9,7 +9,8 @@ use crate::handlers::language::{apply_chat_language, apply_user_language, build_
 use crate::handlers::language::{parse_language_arg, LanguageCallbackData, LanguageScope, LanguageSelection};
 use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
 use crate::repo::Chats;
-use crate::repo::test::{fresh_db, CHAT_ID};
+use crate::repo::test::{fresh_db, CHAT_ID, UID};
+use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
 use crate::users::mock::UserServiceClientMock;
 use crate::users::generated::{User as ServiceUser, user::Options};
 use crate::users::{init_language_service, UserService, UserServiceClient, LanguageService};
@@ -92,6 +93,21 @@ async fn a_chat_language_is_set_and_cleared() {
         .await.expect("couldn't clear the language");
     assert_eq!(text, t!("commands.language.chat.reset", locale = "en"));
     assert_eq!(service.chat_language(&chat.kind()).await, None);
+}
+
+/// A press under the picker in a group sets the language of that group.
+#[tokio::test]
+async fn the_picker_sets_the_language_of_the_group_it_is_in() {
+    let bot = TestBot::start(Default::default()).await;
+
+    let answer = bot.send(test_bot::press(Chat::Group, &format!("lang:c:{UID}:ru"))).await;
+    assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
+    let success = t!("commands.language.chat.success", locale = "ru");
+    assert_eq!(answer[0].1["text"], success.as_ref());
+    let stored = sqlx::query_scalar!("SELECT settings->>'language' FROM Chats WHERE chat_id = $1", GROUP_ID)
+        .fetch_one(&bot.db)
+        .await.expect("the chat wasn't stored");
+    assert_eq!(stored.as_deref(), Some("ru"));
 }
 
 /// Only a user the user-service knows gets a personal language, and the answer is in it.

@@ -51,6 +51,22 @@ The same gap hides dead code, since an unused function only warns on the non-tes
 that exists for the tests is marked `#[cfg(test)]` rather than left `pub` — `Cache::get_json` and
 `CacheConfig::redis` are the two of those.
 
+### New code comes with tests
+
+**Every new path gets a reasonable test in the same change**: a new branch of a handler, a query,
+a parser, a worker's outcome. Test what a user or Telegram can really send, and check what the
+path is for (the reply, the stored row, the request to Telegram), not only that it ran. A test
+that would still pass with the code broken tests nothing: break the code once and watch the
+test fail.
+
+Some paths aren't worth a test: wiring and startup (`main.rs`, registering the metrics), a
+fallback that only logs, a case the types or the bot itself rule out. Leave such a path
+untested only on purpose, and tell the user which paths and why when presenting the change.
+
+Where a test goes is in *Feature-oriented handler/repo pairing* below. `test_bot::TestBot` drives
+a whole update through the dispatcher (see `dispatcher.md`), and `repo/test/` holds the
+repositories' fixtures.
+
 ### Adding a new environment variable
 
 **Reading the variable in `config/` is only the first of four places.** A variable that works locally

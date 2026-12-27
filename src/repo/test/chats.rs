@@ -1,3 +1,4 @@
+use serde_json::json;
 use sqlx::{Pool, Postgres};
 use crate::domain::enums::MessageGroup;
 use crate::domain::primitives::{DaysCount, DelayMinutes, LengthChange, Limit, Offset, SupportedLanguage};
@@ -280,6 +281,44 @@ async fn allowed_topics_and_language_are_independent() {
     chats.allow_all_topics(&partiality)
         .await.expect("couldn't allow all the topics again");
     assert_settings(&chats, &kind, Some(SupportedLanguage::RU), &[], None, "dropping the restriction").await;
+}
+
+/// A row edited by hand keeps whatever of it still makes sense: an entry the bot can't read is
+/// skipped, and a setting that isn't an object at all is read as the default.
+#[tokio::test]
+async fn a_hand_edited_setting_keeps_what_still_reads() {
+    let db = fresh_db().await;
+    let chats = repo::Chats::new(db.clone(), Default::default());
+    let kind = ChatIdKind::ID(TelegramChatId::new(CHAT_ID));
+    let settings = json!({
+        "topics": {"42": true, "general": true},
+        "cleanup": {"notice": 5, "sometimes": 3, "report": "soon", "event": -1, "inline": "yes"},
+    });
+    sqlx::query!("INSERT INTO Chats (chat_id, settings) VALUES ($1, $2)", CHAT_ID, settings)
+        .execute(&db)
+        .await.expect("couldn't create the chat");
+
+    let topics = chats.get_allowed_topics(&kind)
+        .await.expect("couldn't read the topics");
+    assert_eq!(topics.count(), 1);
+    assert!(topics.allows(TopicId::new(42)));
+    let cleanup = chats.get_cleanup_settings(&kind)
+        .await.expect("couldn't read the cleanup settings");
+    assert_eq!(cleanup.get(MessageGroup::Notice), Some(DelayMinutes::new(5)));
+    assert_eq!(cleanup.get(MessageGroup::Report), None);
+    assert_eq!(cleanup.get(MessageGroup::Event), None);
+    assert_eq!(cleanup.compresses_inline(), None);
+
+    let settings = json!({"topics": [42], "cleanup": 5});
+    sqlx::query!("UPDATE Chats SET settings = $2 WHERE chat_id = $1", CHAT_ID, settings)
+        .execute(&db)
+        .await.expect("couldn't edit the chat");
+    let topics = chats.get_allowed_topics(&kind)
+        .await.expect("couldn't read the topics");
+    assert!(topics.is_unrestricted());
+    let cleanup = chats.get_cleanup_settings(&kind)
+        .await.expect("couldn't read the cleanup settings");
+    assert!(cleanup.is_default());
 }
 
 #[tokio::test]

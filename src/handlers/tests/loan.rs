@@ -15,7 +15,7 @@ use crate::handlers::loan::loan_impl;
 use crate::repo;
 use crate::repo::test::{create_dick, create_user, fresh_db, repos, set_length, telegram_user};
 use crate::repo::test::{CHAT_ID, CHAT_ID_KIND, NAME, UID, USER_ID};
-use crate::test_bot::{self, Chat, TestBot};
+use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
 
 /// There is nothing to lend to a player who isn't in debt.
 #[tokio::test]
@@ -27,6 +27,38 @@ async fn a_player_with_a_positive_length_gets_no_loan() {
     let answer = bot.send(test_bot::message(Chat::Group, "/loan")).await;
     let refusal = t!("commands.loan.errors.positive_length", locale = "en").into_owned();
     assert_eq!(test_bot::texts(&answer), [refusal]);
+}
+
+/// A loan offered in an inline message is taken for the chat the message is in, and a refusal
+/// edits the message, since the bot can't delete it.
+#[tokio::test]
+async fn a_loan_offered_inline_is_taken_or_refused_in_its_message() {
+    let config = AppConfig { loan_payout_ratio: literal!(PayoutRatio = 0.1), ..AppConfig::default() };
+    let bot = TestBot::start(config).await;
+    bot.send(test_bot::message(Chat::Group, "/grow")).await;
+    set_length(&bot.db, UID, GROUP_ID, -10).await;
+    sqlx::query!("UPDATE Chats SET chat_instance = 'some-instance' WHERE chat_id = $1", GROUP_ID)
+        .execute(&bot.db)
+        .await.expect("couldn't anchor the chat");
+
+    let offer = bot.send(test_bot::chosen_inline_result("loan")).await;
+    let buttons = &offer[0].1["reply_markup"]["inline_keyboard"][0];
+    let data = |i: usize| buttons[i]["callback_data"].as_str().expect("a button without data").to_owned();
+    let (confirm, refuse) = (data(0), data(1));
+
+    let answer = bot.send(test_bot::inline_press(&confirm)).await;
+    assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
+    let success = t!("commands.loan.callback.success", locale = "en");
+    assert_eq!(answer[0].1["text"], success.as_ref());
+    let debt = sqlx::query_scalar!("SELECT debt FROM Loans WHERE uid = $1", UID)
+        .fetch_one(&bot.db)
+        .await.expect("no loan was taken");
+    assert_eq!(debt, 10);
+
+    let answer = bot.send(test_bot::inline_press(&refuse)).await;
+    assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
+    let refused = t!("commands.loan.callback.refused", locale = "en");
+    assert_eq!(answer[0].1["text"], refused.as_ref());
 }
 
 #[tokio::test]
