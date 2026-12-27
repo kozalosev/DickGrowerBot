@@ -10,6 +10,7 @@ use crate::domain::primitives::Username;
 
 /// Every username the bot answers to, the one `getMe` returns first.
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct BotNames(Arc<[Username]>);
 
 impl BotNames {

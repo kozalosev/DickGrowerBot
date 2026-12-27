@@ -1,16 +1,19 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use domain_types::literal;
+use itertools::Itertools;
+use rust_i18n::t;
 use sqlx::{Pool, Postgres};
 use crate::config::IncrementorConfig;
 use crate::domain::objects::DickOfDayResult;
-use crate::domain::primitives::{Debt, DaysCount, LanguageCode, LengthChange, PayoutRatio, PerkName, Ratio};
+use crate::domain::primitives::{Debt, DaysCount, LanguageCode, LengthChange, PayoutRatio, PerkId, PerkName, PerkNote};
+use crate::domain::primitives::{Ratio, SignedLengthChange};
 use crate::handlers::perks::{AnyPerk, LoanPayoutPerk};
 use crate::handlers::utils::{AdditionalChange, Incrementor, Perk, PerkContext, PerkOutcome};
 use crate::repo;
 use crate::repo::GrowthTx;
 use crate::repo::test::{create_dick, create_user, fresh_db, move_growths_to_yesterday, set_length, CHAT_ID, CHAT_ID_KIND, UID, USER_ID};
-use super::get_base_increment;
+use super::{get_base_increment, Increment, PerkEffect};
 
 #[test]
 fn test_gen_increment() {
@@ -52,6 +55,49 @@ async fn test_incrementor() {
     test_perks_cannot_cancel_dod(&incr, &dicks).await;
     test_perk_with_overflow(&incr, &dicks).await;
     test_failing_perk(&incr, &dicks).await;
+}
+
+/// Only the perks that are on get an id, the one stored for their name, and a restart finds the
+/// same ids.
+#[tokio::test]
+async fn the_perks_that_are_on_are_registered_under_their_stored_ids() {
+    let db = fresh_db().await;
+    let perk_states = repo::PerkStates::new(db.clone());
+    let perks = || vec![TestPerk::Add(1), TestPerk::Off, TestPerk::Add(2)];
+
+    let first = Incrementor::new(IncrementorConfig::default(), &perk_states, perks())
+        .await.expect("couldn't set up the perks");
+    let stored = sqlx::query!(
+            r#"SELECT name AS "name: PerkName", id AS "id: PerkId" FROM Perks
+                WHERE name IN ('add-perk-1', 'add-perk-2') ORDER BY name"#)
+        .fetch_all(&db)
+        .await.expect("couldn't read the perks")
+        .into_iter()
+        .map(|row| (row.name, row.id))
+        .collect::<Vec<_>>();
+    assert_eq!(registered(&first), stored);
+
+    let restarted = Incrementor::new(IncrementorConfig::default(), &perk_states, perks())
+        .await.expect("couldn't set up the perks again");
+    assert_eq!(registered(&restarted), stored);
+}
+
+/// The answer names each perk that changed the growth, with its note, and says nothing of the perks
+/// when none did.
+#[test]
+fn the_answer_names_the_perks_that_changed_the_growth() {
+    let base = LengthChange::signed(3);
+    assert_eq!(Increment::of_base(base).perks_part_of_answer("en"), "");
+
+    let effect = PerkEffect { change: SignedLengthChange::new(2), note: Some(PerkNote::new("4 days".to_owned())) };
+    let increment = Increment {
+        base,
+        by_perks: [(literal!(PerkName = "streak"), effect)].into_iter().collect(),
+        total: LengthChange::signed(5),
+    };
+    let expected = format!("\n\n{}:\n— {} (+2, 4 days)",
+        t!("titles.perks.top_line", locale = "en"), t!("titles.perks.streak.name", locale = "en"));
+    assert_eq!(increment.perks_part_of_answer("en"), expected);
 }
 
 #[tokio::test]
@@ -158,6 +204,14 @@ async fn debt_of(loans: &repo::Loans) -> Debt {
         .await.expect("couldn't fetch the loan")
         .expect("the loan must be present")
         .debt
+}
+
+/// The perks of the incrementor with their ids, by name.
+fn registered(incr: &Incrementor<TestPerk>) -> Vec<(PerkName, PerkId)> {
+    incr.perks.iter()
+        .map(|registered| (registered.perk.name(), registered.id))
+        .sorted()
+        .collect()
 }
 
 fn incrementor<P>(db: &Pool<Postgres>, config: IncrementorConfig) -> Incrementor<P> {
@@ -306,6 +360,8 @@ enum TestPerk {
     CancelFirst { times: usize, calls: Arc<AtomicUsize> },
     /// Runs a query that fails, which poisons a Postgres transaction unless it is rolled back.
     Failing,
+    /// Switched off by its own settings.
+    Off,
 }
 
 impl TestPerk {
@@ -321,6 +377,7 @@ impl Perk for TestPerk {
             Self::Add(value) => PerkName::of(format!("add-perk-{value}")).expect("a valid perk name"),
             Self::CancelFirst { times, .. } => PerkName::of(format!("cancel-first-{times}")).expect("a valid perk name"),
             Self::Failing => literal!(PerkName = "failing"),
+            Self::Off => literal!(PerkName = "off"),
         }
     }
 
@@ -329,7 +386,7 @@ impl Perk for TestPerk {
             Self::Add(value) => *value,
             Self::CancelFirst { times, calls } if calls.fetch_add(1, Ordering::SeqCst) < *times =>
                 -ctx.intent.base_increment.value(),
-            Self::CancelFirst { .. } => 0,
+            Self::CancelFirst { .. } | Self::Off => 0,
             Self::Failing => {
                 sqlx::query("SELECT * FROM there_is_no_such_table")
                     .execute(ctx.conn)
@@ -338,5 +395,9 @@ impl Perk for TestPerk {
             },
         };
         Ok(AdditionalChange(LengthChange::signed(change)).into())
+    }
+
+    fn enabled(&self) -> bool {
+        !matches!(self, Self::Off)
     }
 }
