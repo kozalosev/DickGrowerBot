@@ -41,7 +41,7 @@ jobs:
       - name: Test and measure the coverage
         run: >-
           cargo llvm-cov --workspace --codecov --output-path codecov.json
-          --ignore-filename-regex '[/\\]tests?[/\\]|test_containers\.rs$|fake_telegram\.rs$'
+          --ignore-filename-regex '[/\\]tests?[/\\]|test_containers\.rs$|fake_telegram\.rs$|test_bot\.rs$'
 
       # A push, with the token, is measured for its branch, and Codecov ties the report to the pull
       # request by its commit. A fork's pull request gets no secrets and uploads without the token,

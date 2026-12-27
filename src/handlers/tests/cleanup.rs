@@ -1,8 +1,13 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
+use rust_i18n::t;
+use serde_json::json;
 use teloxide::types::{InlineKeyboardButtonKind, UserId};
-use super::*;
+use crate::config::AppConfig;
 use crate::handlers::utils::callbacks::build_callback_query;
+use crate::repo::test::UID;
+use crate::test_bot::{self, Chat, TestBot, BOT_ID, GROUP_ID};
+use super::*;
 
 /// The buttons of every picker already sent carry this exact layout, so it is a contract with
 /// the past, not an implementation detail — a `Display` that renders it differently would
@@ -163,6 +168,45 @@ fn test_callback_data_round_trip() {
         assert_eq!(parsed.uid, UserId(12345));
         assert_eq!(parsed.action, action);
     }
+}
+
+/// Where the bot may not delete the members' commands, a delay is set only once the admin has
+/// confirmed it, since the answers would go while the commands stayed.
+#[tokio::test]
+async fn a_delay_the_commands_cant_follow_is_set_only_when_confirmed() {
+    let app_config = AppConfig { self_destruction: config(), ..AppConfig::default() };
+    let bot = TestBot::answering(app_config, |method, body| match method {
+        "GetChatMember" if body["user_id"] == BOT_ID => json!({ "ok": true, "result": {
+            "status": "member",
+            "user": { "id": BOT_ID, "is_bot": true, "first_name": "Bot" },
+        }}),
+        _ => test_bot::answer(method, body),
+    }).await;
+    let press = |action| {
+        let data = CleanupCallbackData { uid: UserId(UID.try_into().expect("a positive id")), action };
+        test_bot::press(Chat::Group, &data.to_data_string())
+    };
+    let five = DelayMinutes::new(5);
+
+    let answer = bot.send(press(CleanupAction::Set(MessageGroup::Report, five))).await;
+    let warning = t!("commands.cleanup.warning.no_rights", locale = "en",
+        group = group_name(MessageGroup::Report, &english()));
+    assert_eq!(test_bot::methods(&answer), ["GetChatMember", "EditMessageText", "AnswerCallbackQuery"]);
+    assert_eq!(answer[1].1["text"], warning.as_ref());
+    assert_eq!(stored_report_delay(&bot).await, None, "the delay was set before it was confirmed");
+
+    bot.send(press(CleanupAction::SetConfirmed(MessageGroup::Report, five))).await;
+    assert_eq!(stored_report_delay(&bot).await, Some(5));
+}
+
+/// The minutes the group chose for its reports, if it chose any.
+async fn stored_report_delay(bot: &TestBot) -> Option<i64> {
+    sqlx::query_scalar!(
+            r#"SELECT (settings -> 'cleanup' ->> 'report')::int8 AS "minutes" FROM Chats WHERE chat_id = $1"#,
+            GROUP_ID)
+        .fetch_optional(&bot.db)
+        .await.expect("couldn't read the settings")
+        .flatten()
 }
 
 /// The payloads a keyboard offers, in order. Language-independent, unlike the labels.

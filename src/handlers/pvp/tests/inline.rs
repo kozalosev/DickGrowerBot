@@ -1,11 +1,14 @@
+use std::time::Duration;
 use domain_types::literal;
+use rust_i18n::t;
 use sqlx::{Pool, Postgres};
 use teloxide::types::InlineQueryResultsButtonKind;
-use crate::config::BattlesFeatureToggles;
+use crate::config::{AppConfig, BattlesFeatureToggles, FeatureToggles};
 use crate::domain::primitives::{Bet, LanguageCode, StartParameter, UserId, Username};
 use crate::domain::primitives::chat::{ChatIdKind, TelegramChatId};
 use crate::repo::test::{fresh_db, increment_of, repos, set_length, telegram_user, user_id};
 use crate::repo::test::{CHAT_ID, CHAT_ID_KIND, NAME, UID, USER_ID};
+use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
 use super::{check_posted_offer, find_inline_opponent, inline_offer, inline_refusal_explanation};
 use super::{InlineOffer, InlineOfferError, InlineRefusal, PostedOfferRefusal};
 
@@ -161,6 +164,57 @@ async fn a_posted_offer_is_checked_only_in_a_chat_the_bot_can_tell() {
 
 /// The initiator, `@test_player`, and the opponent, `@some_player`, in the test chat; the stranger,
 /// `@stranger_player`, in another chat only.
+/// A posted offer its initiator is short of turns into the notice why, and goes away as one; an offer
+/// they can afford stays as posted and goes away as an offer.
+#[tokio::test]
+async fn a_posted_offer_stays_only_if_the_initiator_can_afford_it() {
+    let features = FeatureToggles {
+        pvp: BattlesFeatureToggles { check_inline_offer: true, ..Default::default() },
+        ..FeatureToggles::default()
+    };
+    let mut config = AppConfig { features, ..AppConfig::default() };
+    config.self_destruction.inline_groups = "notice,application".parse().expect("couldn't parse the groups");
+    config.self_destruction.notice = Duration::from_mins(1);
+    config.self_destruction.application = Duration::from_mins(5);
+    let bot = TestBot::start(config).await;
+    bot.send(test_bot::message(Chat::Group, "/grow")).await;
+
+    let answer = bot.send(test_bot::chosen_inline_result_for("pvp", "pvp 5")).await;
+    assert_eq!(test_bot::methods(&answer), ["EditMessageText"]);
+    let refusal = t!("commands.pvp.errors.not_enough.initiator", locale = "en");
+    assert_eq!(answer[0].1["text"], refusal.as_ref());
+    assert_eq!(scheduled_groups(&bot.db).await, ["notice"]);
+
+    sqlx::query!("DELETE FROM Scheduled_Message_Deletions")
+        .execute(&bot.db)
+        .await.expect("couldn't forget the refused offer");
+    set_length(&bot.db, UID, GROUP_ID, 10).await;
+    let answer = bot.send(test_bot::chosen_inline_result_for("pvp", "pvp 5")).await;
+    assert!(answer.is_empty(), "{answer:?}");
+    assert_eq!(scheduled_groups(&bot.db).await, ["application"]);
+}
+
+/// An offer to one player says whom it is for, in the list and in the message.
+#[tokio::test]
+async fn an_offer_to_one_player_names_them() {
+    let bot = TestBot::start(AppConfig::default()).await;
+    seed_players(&bot.db).await;
+
+    let answer = bot.send(test_bot::inline_query_for("pvp 5 @stranger_player")).await;
+    let offer = &answer[0].1["results"][0];
+    let title = t!("inline.results.titles.pvp_targeted", locale = "en", username = "@stranger_player", bet = 5);
+    assert_eq!(offer["title"], title.as_ref());
+    let text = offer["input_message_content"]["message_text"].as_str().expect("an offer without text");
+    assert!(text.contains("@stranger_player"), "{text}");
+}
+
+/// The groups of the messages scheduled to go away.
+async fn scheduled_groups(db: &Pool<Postgres>) -> Vec<String> {
+    sqlx::query_scalar!(r#"SELECT message_group::text AS "group!" FROM Scheduled_Message_Deletions ORDER BY id"#)
+        .fetch_all(db)
+        .await.expect("couldn't read the scheduled deletions")
+}
+
 async fn seed_players(db: &Pool<Postgres>) {
     let players = [
         (UID, CHAT_ID, NAME, literal!(Username = "test_player")),

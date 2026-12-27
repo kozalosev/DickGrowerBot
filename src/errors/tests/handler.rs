@@ -1,7 +1,9 @@
 use std::io::Write;
 use std::ops::ControlFlow;
 use serde_json::json;
+use crate::config::AppConfig;
 use crate::fake_telegram::FakeApi;
+use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use teloxide::dispatching::UpdateHandler;
@@ -18,6 +20,24 @@ use crate::errors::details::{DetailedContext, Details};
 use super::HandlerError;
 
 /// An answer that leaves nothing to do is counted apart from the requests that were wrong.
+/// A chat that has kicked the bot is marked unreachable, and the update ends there, with no apology
+/// sent to a chat that would refuse it too.
+#[tokio::test]
+async fn a_chat_that_refuses_the_bot_is_marked_unreachable() {
+    let bot = TestBot::answering(AppConfig::default(), |method, body| match method {
+        "SendMessage" => json!({ "ok": false, "error_code": 403,
+            "description": "Forbidden: bot was kicked from the supergroup chat" }),
+        _ => test_bot::answer(method, body),
+    }).await;
+
+    let answer = bot.send(test_bot::message(Chat::Group, "/grow")).await;
+    assert_eq!(test_bot::methods(&answer), ["SendMessage"], "something was sent after the refusal");
+    let unreachable = sqlx::query_scalar!("SELECT is_unreachable FROM Chats WHERE chat_id = $1", GROUP_ID)
+        .fetch_one(&bot.db)
+        .await.expect("the chat wasn't stored");
+    assert!(unreachable);
+}
+
 #[test]
 fn a_moot_answer_is_not_counted_as_an_api_error() {
     use teloxide::{ApiError, RequestError};

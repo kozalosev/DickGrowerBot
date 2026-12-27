@@ -5,6 +5,7 @@ paths:
   - "src/main.rs"
   - "src/dispatcher.rs"
   - "src/tests/dispatcher.rs"
+  - "src/test_bot.rs"
 ---
 
 ## The tree and what it is handed
@@ -16,13 +17,19 @@ update and the bot. `main.rs` builds the services, fills the struct and gives bo
 failing. A handler that asks for something the map lacks is caught when the dispatcher is built:
 it runs `dptree::type_check` and panics.
 
-**`dispatcher::tests` runs real updates through the tree**, over a fresh database and `FakeApi`, so
-the order of the branches is tested and not only each gate on its own: a banned user's command and
-press, a command and a press in a forbidden topic, a game command in a private chat, an inline
-query and a chosen result, a late command and one over the rate limit. Their group is a supergroup,
-since only a supergroup's id is carried by an inline message's. The first test runs the same `type_check`, so a missing service fails `cargo test` rather
-than the deploy. An update for them is read from JSON text: from a `serde_json::Value` it comes out
-as `UpdateKind::Error`, which every branch passes by.
+**`test_bot::TestBot` is the whole bot in a test**: the tree and every service `main.rs` builds,
+over a fresh database and `FakeApi`. `send` runs one update through the tree and returns the
+requests it made to Telegram. `TestBot::answering` lets a test say what Telegram answers, a refusal
+say, falling back on `test_bot::answer` for the rest. The module also builds the updates. Its
+group is a supergroup, since only a supergroup's id is carried by an inline message's, and a legacy
+group is there for what only those have (the setup message). An update is read from JSON text:
+from a `serde_json::Value` it comes out as `UpdateKind::Error`, which every branch passes by. A
+handler's own tests use it too, where what matters is the path from the update to the answer.
+
+**`dispatcher::tests` tests the order of the branches**, not only each gate on its own: a banned
+user's command and press, a command and a press in a forbidden topic, a game command in a private
+chat, an inline query and a chosen result, a late command and one over the rate limit. The first
+test runs the same `type_check`, so a missing service fails `cargo test` rather than the deploy.
 
 ## Which updates wait for which
 

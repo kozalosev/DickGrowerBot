@@ -1,14 +1,67 @@
+use std::time::Duration;
+use domain_types::literal;
+use rust_i18n::t;
 use serde_json::{json, Value};
+use sqlx::{Pool, Postgres};
 use teloxide::types::CallbackQueryId;
+use crate::config::AppConfig;
+use crate::domain::primitives::{Bet, Percentage};
+use crate::domain::primitives::chat::{ChatIdKind, TelegramChatId};
 use crate::domain::primitives::chat::InlineMessageId;
 use crate::errors::flood::{FloodWaitAnswer, ShownIn};
 use crate::fake_telegram::FakeApi;
-use crate::handlers::utils::callbacks::build_callback_query;
+use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
 use crate::metrics::FLOOD_WAIT_ANSWERS;
 use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
-use crate::repo::test::fresh_db;
+use crate::handlers::utils::inline_message_id_of;
+use crate::repo::test::{fresh_db, increment_of, repos, set_length, user_id, UID};
+use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
+use super::super::shared::BattleCallbackData;
 use super::super::battle::BattleOutcome;
 use super::{offer_message, replay_unshown_result, show_battle_outcome};
+
+/// A press on one's own offer, or on an offer to someone else, is refused with the reason. The
+/// opponent's press fights the battle, shows it with the fighters' stats on the message and keeps
+/// the message for good.
+#[tokio::test]
+async fn only_the_one_an_offer_is_for_may_fight_it() {
+    let mut config = AppConfig::default();
+    config.features.pvp.show_stats = true;
+    config.self_destruction.inline_groups = "application".parse().expect("couldn't parse the groups");
+    config.self_destruction.application = Duration::from_mins(5);
+    let bot = TestBot::start(config).await;
+    bot.send(test_bot::message(Chat::Group, "/grow")).await;
+    seed_initiator(&bot.db).await;
+    let offer = |initiator: i64, opponent: Option<i64>| {
+        BattleCallbackData::new(user_id(initiator), Bet::new(1), opponent.map(user_id)).to_data_string()
+    };
+
+    let cases = [
+        ("one's own", offer(UID, None), "commands.pvp.errors.same_person"),
+        ("someone else's", offer(INITIATOR, Some(UID + 2)), "commands.pvp.errors.not_for_you"),
+    ];
+    for (case, data, key) in cases {
+        let answer = bot.send(test_bot::inline_press(&data)).await;
+        assert_eq!(test_bot::alerts(&answer), [t!(key, locale = "en").into_owned()], "{case}");
+    }
+
+    schedule_offer(&bot.db).await;
+    let answer = bot.send(test_bot::inline_press(&offer(INITIATOR, Some(UID)))).await;
+    assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
+    let stats = t!("commands.pvp.results.stats.text", locale = "en",
+        winner_win_rate = literal!(Percentage = 100), loser_win_rate = literal!(Percentage = 0),
+        winner_win_streak = 1, winner_win_streak_max = 1);
+    let result = answer[0].1["text"].as_str().expect("a result without text");
+    assert!(result.contains(stats.as_ref()), "{result}");
+    let total: i64 = sqlx::query_scalar!(r#"SELECT sum(length)::int8 AS "total!" FROM Dicks"#)
+        .fetch_one(&bot.db)
+        .await.expect("couldn't sum the lengths");
+    assert_eq!(total, 11, "the bet went nowhere or came from nowhere");
+    let scheduled: i64 = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM Scheduled_Message_Deletions"#)
+        .fetch_one(&bot.db)
+        .await.expect("couldn't count the deletions");
+    assert_eq!(scheduled, 0, "the fought offer is still going away");
+}
 
 #[tokio::test]
 async fn a_result_telegram_wont_show_is_remembered_and_told_in_an_alert() {
@@ -127,6 +180,29 @@ async fn a_battle_that_wasnt_fought_is_never_remembered() {
 }
 
 const INLINE_MESSAGE_ID: &str = "BAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+/// Who offers the battle, with 10 cm in the group.
+const INITIATOR: i64 = UID + 1;
+
+async fn seed_initiator(db: &Pool<Postgres>) {
+    let repos = repos(db);
+    let chat_id = ChatIdKind::ID(TelegramChatId::new(GROUP_ID));
+    repos.users.create_or_update(user_id(INITIATOR), "initiator", None)
+        .await.expect("couldn't create the initiator");
+    repos.dicks.create_or_grow(user_id(INITIATOR), &chat_id.into(), increment_of(0))
+        .await.expect("couldn't create the initiator's dick");
+    set_length(db, INITIATOR, GROUP_ID, 10).await;
+}
+
+/// The offer's message, posted in the group, waiting to go away.
+async fn schedule_offer(db: &Pool<Postgres>) {
+    sqlx::query!(
+            "INSERT INTO Scheduled_Message_Deletions (inline_message_id, message_kind, message_group, lang_code, fire_after)
+                VALUES ($1, 'inline', 'application', 'en', now() + interval '5 minutes')",
+            inline_message_id_of(GROUP_ID))
+        .execute(db)
+        .await.expect("couldn't schedule the offer");
+}
 
 fn flood_waited_edits(method: &str) -> Value {
     match method {

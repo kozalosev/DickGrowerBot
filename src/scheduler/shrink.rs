@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/shrink.rs"]
+mod tests;
+
 use std::time::Duration;
 use autometrics::autometrics;
 use crate::config::AppConfig;

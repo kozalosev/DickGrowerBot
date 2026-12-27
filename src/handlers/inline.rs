@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/inline.rs"]
+mod tests;
+
 use autometrics::autometrics;
 use rustc_hash::FxHashSet;
 use std::fmt::Debug;

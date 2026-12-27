@@ -31,6 +31,8 @@ mod telegram_backoff;
 mod test_containers;
 #[cfg(test)]
 mod fake_telegram;
+#[cfg(test)]
+mod test_bot;
 
 use std::net::SocketAddr;
 use anyhow::Context;

@@ -18,6 +18,10 @@
 //! play on `chat_id`, inline play on `chat_instance` — before anyone has had the chance to pair
 //! the two ids up.
 
+#[cfg(test)]
+#[path = "tests/setup.rs"]
+mod tests;
+
 use anyhow::anyhow;
 use autometrics::autometrics;
 use derive_more::Display;

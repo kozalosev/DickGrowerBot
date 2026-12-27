@@ -1,11 +1,95 @@
-use super::*;
+use chrono::Utc;
 use serde_json::{Value, json};
+use teloxide::types::Update;
+use crate::config::AppConfig;
 use crate::fake_telegram::FakeApi;
+use crate::repo::test::NAME;
+use crate::test_bot::{self, Chat, TestBot};
+use super::*;
 
 const SUPPORT_CHAT: i64 = -1001234567890;
 const BOT_ID: u64 = 777;
 const USER_ID: i64 = 123;
 const TICKET_ID: i32 = 10;
+
+/// `/support` asks for the request, and asks again for anything but text. The request goes to the
+/// support chat, and the next one within a minute is refused. A command in its place cancels it.
+/// Without a support chat the command is refused.
+#[tokio::test]
+async fn a_request_goes_through_the_dialogue_to_the_support_chat() {
+    let bot = TestBot::start(AppConfig {
+        support_chat_id: Some(TelegramChatId::new(SUPPORT_CHAT)),
+        ..AppConfig::default()
+    }).await;
+
+    let request = t!("commands.support.request", locale = "en").to_string();
+    let answer = bot.send(test_bot::message(Chat::Private, "/support")).await;
+    assert_eq!(test_bot::texts(&answer), std::slice::from_ref(&request));
+    let answer = bot.send(sticker()).await;
+    assert_eq!(test_bot::texts(&answer), [request]);
+    let answer = bot.send(test_bot::message(Chat::Private, "it doesn't grow")).await;
+    let [(_, relayed), (_, reply)] = answer.as_slice() else {
+        panic!("not a relay and a reply: {answer:?}")
+    };
+    assert_eq!(relayed["chat_id"], SUPPORT_CHAT);
+    assert!(relayed["text"].as_str().is_some_and(|text| text.contains("it doesn't grow")), "{relayed}");
+    assert_eq!(reply["text"], t!("commands.support.sent", locale = "en").as_ref());
+
+    let answer = bot.send(test_bot::message(Chat::Private, "/support it still doesn't")).await;
+    assert_eq!(test_bot::texts(&answer), [t!("commands.support.too_often", locale = "en").to_string()]);
+
+    bot.send(test_bot::message(Chat::Private, "/support")).await;
+    let answer = bot.send(test_bot::message(Chat::Private, "/grow")).await;
+    assert_eq!(test_bot::texts(&answer), [t!("commands.support.cancelled", locale = "en").to_string()]);
+
+    let bot = TestBot::start(AppConfig::default()).await;
+    let answer = bot.send(test_bot::message(Chat::Private, "/support")).await;
+    assert_eq!(test_bot::texts(&answer), [t!("errors.feature_disabled", locale = "en").to_string()]);
+}
+
+/// The button under an answer asks for the user's reply, which goes to the support chat under the
+/// ticket it answers.
+#[tokio::test]
+async fn a_reply_to_an_answer_goes_under_its_ticket() {
+    let bot = TestBot::start(AppConfig {
+        support_chat_id: Some(TelegramChatId::new(SUPPORT_CHAT)),
+        ..AppConfig::default()
+    }).await;
+
+    let answer = bot.send(test_bot::press(Chat::Private, &format!("support:{TICKET_ID}"))).await;
+    assert_eq!(test_bot::methods(&answer), ["AnswerCallbackQuery", "SendMessage"]);
+    assert_eq!(test_bot::texts(&answer), [t!("commands.support.request", locale = "en").to_string()]);
+
+    let answer = bot.send(test_bot::message(Chat::Private, "thanks, it grows now")).await;
+    let [(_, relayed), (_, reply)] = answer.as_slice() else {
+        panic!("not a relay and a reply: {answer:?}")
+    };
+    assert_eq!(relayed["chat_id"], SUPPORT_CHAT);
+    assert_eq!(relayed["reply_parameters"]["message_id"], TICKET_ID);
+    assert_eq!(reply["text"], t!("commands.support.sent", locale = "en").as_ref());
+}
+
+/// An answer to a ticket in the support chat is copied to its author, with a button to reply.
+#[tokio::test]
+async fn an_answer_in_the_support_chat_reaches_the_user() {
+    let bot = TestBot::start(AppConfig {
+        support_chat_id: Some(TelegramChatId::new(SUPPORT_CHAT)),
+        ..AppConfig::default()
+    }).await;
+    let mut answer = reply_message();
+    answer["date"] = json!(Utc::now().timestamp());
+    answer["reply_to_message"]["from"]["id"] = json!(test_bot::BOT_ID);
+
+    let calls = bot.send(test_bot::update(json!({ "message": answer }))).await;
+    let [(_, copied)] = calls.as_slice() else {
+        panic!("not a single copy: {calls:?}")
+    };
+    assert_eq!(test_bot::methods(&calls), ["CopyMessage"]);
+    assert_eq!(copied["chat_id"], USER_ID);
+    assert_eq!(copied["from_chat_id"], SUPPORT_CHAT);
+    let button = &copied["reply_markup"]["inline_keyboard"][0][0];
+    assert_eq!(button["callback_data"], format!("support:{TICKET_ID}"));
+}
 
 #[test]
 fn routes_text_and_photo_replies_to_the_user() {
@@ -273,6 +357,17 @@ async fn a_request_reaches_the_support_chat_at_most_once_a_minute_unless_disable
         .await.expect("couldn't relay the request");
     assert_eq!(disabled, Relayed::Disabled);
     assert_eq!(api.methods().len(), 2, "nothing is sent while support is off");
+}
+
+/// A sticker from the player in the private chat: a message with no text.
+fn sticker() -> Update {
+    let mut message = test_bot::message_json(Chat::Private, "", Utc::now(), NAME);
+    message.as_object_mut().expect("a message is an object").remove("text");
+    message["sticker"] = json!({
+        "file_id": "sticker", "file_unique_id": "sticker", "type": "regular",
+        "width": 512, "height": 512, "is_animated": false, "is_video": false,
+    });
+    test_bot::update(json!({ "message": message }))
 }
 
 fn reply_message() -> Value {

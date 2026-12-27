@@ -1,0 +1,290 @@
+//! The whole bot over a fresh database and a fake Telegram: the dispatcher's tree, every service
+//! it is handed, and the updates to send through it.
+
+use std::time::Duration;
+use chrono::{DateTime, Utc};
+use serde_json::{json, Value};
+use sqlx::{Pool, Postgres};
+use teloxide::dptree::di::DependencyMap;
+use teloxide::types::{Me, Update, UpdateKind};
+use crate::bans::BanList;
+use crate::cache::Cache;
+use crate::cleanup::CleanupPolicy;
+use crate::config::{AppConfig, CacheConfig, CacheMode, IncrementorConfig, IntegrationsConfig};
+use crate::dialogue::CachedDialogueStorage;
+use crate::dispatcher::{schema, Dependencies};
+use crate::domain::objects::BotNames;
+use crate::domain::primitives::Username;
+use crate::fake_telegram::{administrator, FakeApi};
+use crate::handlers;
+use crate::handlers::SupportService;
+use crate::handlers::utils::{inline_message_id_of, Incrementor, SelfDestructionService};
+use crate::handlers::utils::locks::BattleLocks;
+use crate::rate_limit::RateLimiter;
+use crate::repo::test::{fresh_db, repos, NAME, UID};
+use crate::topics::TopicPolicy;
+use crate::{help, users};
+
+pub const BOT_ID: u64 = 1;
+/// A supergroup, since only its id is carried by an inline message's.
+pub const GROUP_ID: i64 = -1001234567890;
+pub const FORUM_TOPIC: u32 = 3;
+/// A basic group, which Telegram never encodes in an inline message's id.
+pub const LEGACY_GROUP_ID: i64 = -4012345678;
+
+/// The tree with the services a test can reach, over a fresh database and a fake Telegram.
+pub struct TestBot {
+    pub api: FakeApi,
+    pub db: Pool<Postgres>,
+    pub deps: DependencyMap,
+    pub services: Services,
+}
+
+/// The services a test changes behind the tree's back.
+pub struct Services {
+    pub ban_list: BanList,
+    pub topic_policy: TopicPolicy,
+}
+
+impl TestBot {
+    pub async fn start(app_config: AppConfig) -> Self {
+        Self::answering(app_config, answer).await
+    }
+
+    /// The bot, with Telegram answering as `telegram` says. [`answer`] is the usual one, to fall
+    /// back on.
+    pub async fn answering(
+        mut app_config: AppConfig,
+        telegram: impl Fn(&str, &Value) -> Value + Clone + Send + Sync + 'static,
+    ) -> Self {
+        app_config.incrementor = IncrementorConfig { growth_range: 1..=1, ..app_config.incrementor };
+        let db = fresh_db().await;
+        let api = FakeApi::answering(telegram).await;
+        let repos = repos(&db);
+        let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
+        let ttl = Duration::from_hours(1);
+        let integrations = IntegrationsConfig { webhook_url: None, user_service: None };
+        let language_service = users::init_language_service(&integrations, ttl, repos.chats.clone(), cache.clone(), false).await;
+        let ban_list = BanList::load(repos.users.clone()).await;
+        let topic_policy = TopicPolicy::new(repos.chats.clone(), cache.clone(), ttl);
+        let cleanup_policy = CleanupPolicy::new(repos.chats.clone(), cache.clone(), ttl);
+        let incrementor = Incrementor::new(app_config.incrementor.clone(), &repos.perk_states, handlers::perks::all(&app_config))
+            .await.expect("couldn't set up the perks");
+        let help_container = help::render_help_messages(help_context())
+            .expect("couldn't render the help");
+        let me = me();
+        let self_destruction = SelfDestructionService::new(app_config.self_destruction.clone(),
+                                                           repos.deletions.clone(), cleanup_policy.clone(),
+                                                           cache.clone(), me.user.id, ttl);
+        let services = Services { ban_list: ban_list.clone(), topic_policy: topic_policy.clone() };
+        let deps = Dependencies {
+            me,
+            bot_names: BotNames::new(Username::new("DickGrowerBot".to_owned()).expect("a valid username"), []),
+            repos,
+            incrementor,
+            help_container,
+            battle_locker: BattleLocks::new(&cache, ttl),
+            language_service,
+            self_destruction,
+            support_service: SupportService::new(app_config.support_chat_id),
+            ban_list,
+            topic_policy,
+            cleanup_policy,
+            rate_limiter: RateLimiter::new(&cache, app_config.rate_limit),
+            promo_dialogues: CachedDialogueStorage::new(&cache, "promo", ttl),
+            support_dialogues: CachedDialogueStorage::new(&cache, "support", ttl),
+            cache,
+            app_config,
+        };
+        Self { api, db, deps: deps.into_map(), services }
+    }
+
+    /// Runs the update through the tree and returns the requests it made to Telegram.
+    pub async fn send(&self, update: Update) -> Vec<(String, Value)> {
+        let before = self.api.calls().len();
+        let mut deps = self.deps.clone();
+        deps.insert(update);
+        deps.insert(self.api.bot.clone());
+        let outcome = schema().dispatch(deps).await;
+        assert!(outcome.is_break(), "no branch took the update");
+        self.api.calls().split_off(before)
+    }
+}
+
+/// What Telegram answers: a sent or copied message comes back as one, the player and the bot are the
+/// chat's administrators, and anything else succeeds.
+pub fn answer(method: &str, body: &Value) -> Value {
+    match method {
+        "SendMessage" => json!({ "ok": true, "result": {
+            "message_id": 100,
+            "date": Utc::now().timestamp(),
+            "chat": { "id": body["chat_id"], "type": "supergroup", "title": "Test" },
+            "text": body["text"],
+        }}),
+        "CopyMessage" => json!({ "ok": true, "result": { "message_id": 101 } }),
+        "GetChatAdministrators" => json!({ "ok": true, "result": [
+            administrator(UID.try_into().expect("a positive id"), false),
+            administrator(BOT_ID, true),
+        ]}),
+        "GetChatMember" => json!({ "ok": true, "result": administrator(UID.try_into().expect("a positive id"), false) }),
+        _ => json!({ "ok": true, "result": true }),
+    }
+}
+
+/// The methods called, in order.
+pub fn methods(calls: &[(String, Value)]) -> Vec<&str> {
+    calls.iter()
+        .map(|(path, _)| path.rsplit('/').next().unwrap_or_default())
+        .collect()
+}
+
+/// The texts of the messages sent.
+pub fn texts(calls: &[(String, Value)]) -> Vec<String> {
+    calls.iter()
+        .filter(|(path, _)| path.ends_with("SendMessage"))
+        .map(|(_, body)| body["text"].as_str().expect("a message without text").to_owned())
+        .collect()
+}
+
+/// The texts of the alerts the presses were answered with.
+pub fn alerts(calls: &[(String, Value)]) -> Vec<String> {
+    calls.iter()
+        .filter(|(path, body)| path.ends_with("AnswerCallbackQuery") && body["show_alert"] == true)
+        .map(|(_, body)| body["text"].as_str().expect("an alert without text").to_owned())
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+pub enum Chat {
+    Private,
+    Group,
+    /// A topic of a forum.
+    Forum,
+    LegacyGroup,
+}
+
+pub fn message(chat: Chat, text: &str) -> Update {
+    message_at(chat, text, Utc::now())
+}
+
+pub fn message_from(chat: Chat, text: &str, first_name: &str) -> Update {
+    update(json!({ "message": message_json(chat, text, Utc::now(), first_name) }))
+}
+
+pub fn message_at(chat: Chat, text: &str, date: DateTime<Utc>) -> Update {
+    update(json!({ "message": message_json(chat, text, date, NAME) }))
+}
+
+pub fn message_json(chat: Chat, text: &str, date: DateTime<Utc>, first_name: &str) -> Value {
+    let mut message = json!({
+        "message_id": 1,
+        "date": date.timestamp(),
+        "from": from(first_name),
+        "text": text,
+    });
+    message["chat"] = match chat {
+        Chat::Private => json!({ "id": UID, "type": "private", "first_name": first_name }),
+        Chat::Group => json!({ "id": GROUP_ID, "type": "supergroup", "title": "Test", "is_forum": false }),
+        Chat::Forum => json!({ "id": GROUP_ID, "type": "supergroup", "title": "Test", "is_forum": true }),
+        Chat::LegacyGroup => json!({ "id": LEGACY_GROUP_ID, "type": "group", "title": "Test" }),
+    };
+    if let Chat::Forum = chat {
+        message["message_thread_id"] = json!(FORUM_TOPIC);
+        message["is_topic_message"] = json!(true);
+    }
+    message
+}
+
+pub fn inline_query() -> Update {
+    inline_query_for("")
+}
+
+pub fn inline_query_for(query: &str) -> Update {
+    update(json!({ "inline_query": {
+        "id": "1",
+        "from": from(NAME),
+        "query": query,
+        "offset": "",
+        "chat_type": "supergroup",
+    }}))
+}
+
+/// A press on a button under one of the bot's messages.
+pub fn press(chat: Chat, data: &str) -> Update {
+    let mut message = message_json(chat, "a message with buttons", Utc::now(), NAME);
+    message["from"] = json!({ "id": BOT_ID, "is_bot": true, "first_name": "Bot", "username": "DickGrowerBot" });
+    update(json!({ "callback_query": {
+        "id": "1",
+        "from": from(NAME),
+        "chat_instance": "some-instance",
+        "data": data,
+        "message": message,
+    }}))
+}
+
+/// A press on a button under a message the bot posted through inline mode, in the group.
+pub fn inline_press(data: &str) -> Update {
+    update(json!({ "callback_query": {
+        "id": "1",
+        "from": from(NAME),
+        "chat_instance": "some-instance",
+        "data": data,
+        "inline_message_id": inline_message_id_of(GROUP_ID),
+    }}))
+}
+
+pub fn chosen_inline_result(result_id: &str) -> Update {
+    chosen_inline_result_for(result_id, "")
+}
+
+/// The result posted to the group, out of the answer to `query`.
+pub fn chosen_inline_result_for(result_id: &str, query: &str) -> Update {
+    update(json!({ "chosen_inline_result": {
+        "result_id": result_id,
+        "from": from(NAME),
+        "query": query,
+        "inline_message_id": inline_message_id_of(GROUP_ID),
+    }}))
+}
+
+pub fn from(first_name: &str) -> Value {
+    json!({ "id": UID, "is_bot": false, "first_name": first_name, "username": "some_player", "language_code": "en" })
+}
+
+/// The update, read from text: from a `Value`, an update comes out as `UpdateKind::Error`.
+pub fn update(mut update: Value) -> Update {
+    update["update_id"] = json!(1);
+    let update: Update = serde_json::from_str(&update.to_string()).expect("couldn't build the update");
+    assert!(!matches!(update.kind, UpdateKind::Error(_)), "{:?}", update.kind);
+    update
+}
+
+/// A help with every optional paragraph left out.
+fn help_context() -> help::Context {
+    let username = |name: &str| Username::new(name.to_owned()).expect("a valid username");
+    help::Context {
+        grow_min: "1".to_owned(),
+        grow_max: "1".to_owned(),
+        competitor_bots: String::new(),
+        admin_channel_ru: username("some_channel"),
+        admin_channel_en: username("some_channel"),
+        admin_chat_ru: username("some_chat"),
+        admin_chat_en: username("some_chat"),
+        git_repo: "https://example.com/repo".to_owned(),
+        support_enabled: false,
+        cleanup_enabled: false,
+        shrink_enabled: false,
+        auction_bot: None,
+        help_pussies_percentage: Default::default(),
+        streak_bonus_grades: String::new(),
+    }
+}
+
+fn me() -> Me {
+    serde_json::from_value(json!({
+        "id": BOT_ID, "is_bot": true, "first_name": "Bot", "username": "DickGrowerBot",
+        "can_join_groups": true, "can_read_all_group_messages": false,
+        "supports_inline_queries": true, "can_connect_to_business_account": false,
+        "has_main_web_app": false
+    })).expect("couldn't build the bot's own user")
+}

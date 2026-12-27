@@ -15,6 +15,19 @@ use crate::handlers::loan::loan_impl;
 use crate::repo;
 use crate::repo::test::{create_dick, create_user, fresh_db, repos, set_length, telegram_user};
 use crate::repo::test::{CHAT_ID, CHAT_ID_KIND, NAME, UID, USER_ID};
+use crate::test_bot::{self, Chat, TestBot};
+
+/// There is nothing to lend to a player who isn't in debt.
+#[tokio::test]
+async fn a_player_with_a_positive_length_gets_no_loan() {
+    let config = AppConfig { loan_payout_ratio: literal!(PayoutRatio = 0.1), ..AppConfig::default() };
+    let bot = TestBot::start(config).await;
+    bot.send(test_bot::message(Chat::Group, "/grow")).await;
+
+    let answer = bot.send(test_bot::message(Chat::Group, "/loan")).await;
+    let refusal = t!("commands.loan.errors.positive_length", locale = "en").into_owned();
+    assert_eq!(test_bot::texts(&answer), [refusal]);
+}
 
 #[tokio::test]
 async fn a_second_loan_shows_the_debt() {

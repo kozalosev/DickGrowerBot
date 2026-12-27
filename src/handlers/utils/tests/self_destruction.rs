@@ -130,6 +130,26 @@ async fn a_page_turn_puts_off_the_deletion_until_the_warning() {
         [("reply".to_owned(), 600), ("command".to_owned(), 600 + WARNING_SECS)]);
 }
 
+/// A page turned on an inline message puts its deletion off just the same.
+#[tokio::test]
+async fn a_page_turn_puts_off_an_inline_message_too() {
+    let db = fresh_db().await;
+    let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
+    let config = SelfDestructionConfig { reading_speed_cpm: 60, ..config(DeletionMode::Enabled) };
+    let service = service(&db, &cache, config);
+    let chat = ChatIdKind::ID(TelegramChatId::new(SUPERGROUP_ID));
+    let inline_message_id = tghack::inline_message_id_of(SUPERGROUP_ID);
+    service.schedule_inline(InlineMessageId::new(inline_message_id.clone()), Some(chat.clone()),
+        MessageGroup::Report, CharCount::new(0), &lang()).await;
+    assert_eq!(inline_seconds(&db).await, [REPORT_SECS]);
+
+    let mut press = build_callback_query("top:page:1".to_owned());
+    press.inline_message_id = Some(inline_message_id);
+    let turn = service.extend_page(&press, &chat, MessageGroup::Report, CharCount::new(600)).await;
+    assert_eq!(turn, PageTurn::Allowed);
+    assert_eq!(inline_seconds(&db).await, [600]);
+}
+
 /// An application that has been answered is worth keeping, so its deletion is called off.
 #[tokio::test]
 async fn an_answered_application_is_kept() {
@@ -182,6 +202,14 @@ async fn scheduled_in(db: &Pool<Postgres>, chat_id: i64) -> Vec<(String, i64)> {
         .into_iter()
         .map(|row| (row.kind, row.seconds))
         .collect()
+}
+
+/// How many seconds after it was scheduled each inline message goes.
+async fn inline_seconds(db: &Pool<Postgres>) -> Vec<i64> {
+    sqlx::query_scalar!(
+        r#"SELECT round(EXTRACT(EPOCH FROM fire_after - created_at))::bigint AS "seconds!"
+            FROM Scheduled_Message_Deletions WHERE inline_message_id IS NOT NULL"#)
+        .fetch_all(db).await.expect("couldn't read the scheduled deletions")
 }
 
 /// A command of a player and the bot's answer to it, which replies to the command.

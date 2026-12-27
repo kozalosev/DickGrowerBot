@@ -1,12 +1,16 @@
+use chrono::Utc;
 use serde_json::{json, Value};
 use sqlx::{Pool, Postgres};
+use teloxide::types::Update;
+use crate::config::AppConfig;
 use crate::domain::primitives::UserId as DomainUserId;
 use crate::domain::primitives::chat::ChatIdKind;
 use crate::fake_telegram::{administrator, FakeApi};
-use crate::repo::test::{fresh_db, increment_of, repos};
+use crate::repo::test::{fresh_db, increment_of, repos, NAME};
+use crate::test_bot::{self, Chat, TestBot};
 use super::*;
 
-const SUPERGROUP_ID: i64 = -1001847508954;
+const SUPERGROUP_ID: i64 = test_bot::GROUP_ID;
 const CALLER_ID: u64 = 1253681278;
 const BOT_ID: u64 = 6000000001;
 const LEADERBOARD: &str = "Рейтинг гравців:\n\n1. Alice — 97 см\n2. Carol — 3 см";
@@ -145,6 +149,66 @@ async fn an_import_brings_each_found_player_once() {
     assert_eq!(length_of(&db, 1).await, 97);
 }
 
+/// The answer lists who was imported and whose name nobody has here, and an import repeated lists
+/// them as already there.
+#[tokio::test]
+async fn the_answer_tells_who_was_imported_and_who_wasnt_found() {
+    let bot = TestBot::start(AppConfig::default()).await;
+    seed_member(&bot.db, 1, "Alice").await;
+    let line = |key: &str, name: &str| {
+        let key = format!("commands.import.result.line.{key}");
+        t!(&key, locale = "en", name = DisplayName::from(name).escaped(), length = 97).into_owned()
+    };
+    let title = |key: &str| {
+        let key = format!("commands.import.result.titles.{key}");
+        t!(&key, locale = "en").into_owned()
+    };
+    let not_found = format!("{}\n{}", title("not_found"),
+        t!("commands.import.result.line.not_found", locale = "en", name = DisplayName::from("Carol").escaped()));
+
+    let answer = bot.send(import_replying_to(LEADERBOARD)).await;
+    let imported = format!("{}\n{}\n\n{not_found}", title("imported"), line("imported", "Alice"));
+    assert_eq!(test_bot::texts(&answer), [imported]);
+
+    let answer = bot.send(import_replying_to(LEADERBOARD)).await;
+    let already_present = format!("{}\n{}\n\n{not_found}", title("already_present"), line("already_present", "Alice"));
+    assert_eq!(test_bot::texts(&answer), [already_present]);
+}
+
+/// An import that can't be carried out says why: there's nothing to import, a line can't be read, a
+/// name fits two members, or the chat has too many players for an import.
+#[tokio::test]
+async fn an_import_that_cant_be_carried_out_says_why() {
+    let bot = TestBot::start(AppConfig::default()).await;
+    seed_member(&bot.db, 1, "Alice").await;
+    seed_member(&bot.db, 2, "Alice").await;
+
+    let not_reply = t!("commands.import.errors.not_reply", locale = "en", competitor_bots = COMPETITOR_BOTS.as_str());
+    let answer = bot.send(test_bot::message(Chat::Group, "/import")).await;
+    assert_eq!(test_bot::texts(&answer), [not_reply.to_string()], "not a reply");
+
+    let nothing = t!("commands.import.errors.nothing_found", locale = "en");
+    let answer = bot.send(import_replying_to("Рейтинг гравців:\n\nNo entries yet")).await;
+    assert_eq!(test_bot::texts(&answer), [nothing.to_string()], "no entries");
+
+    let invalid_line = t!("commands.import.errors.invalid_lines.line", locale = "en", line = "something else");
+    let invalid = t!("commands.import.errors.invalid_lines.template", locale = "en", invalid_lines = invalid_line);
+    let answer = bot.send(import_replying_to("Рейтинг гравців:\n\n1. Alice — 97 см\nsomething else")).await;
+    assert_eq!(test_bot::texts(&answer), [invalid.to_string()], "an unreadable line");
+
+    let ambiguous = t!("commands.import.errors.ambiguous_names", locale = "en",
+        names = DisplayName::from("Alice").escaped());
+    let answer = bot.send(import_replying_to(LEADERBOARD)).await;
+    assert_eq!(test_bot::texts(&answer), [ambiguous.to_string()], "a name two members have");
+
+    for uid in 3..=u64::try_from(MAX_MEMBERS_FOR_IMPORT + 1).expect("a small number") {
+        seed_member(&bot.db, uid, "Player").await;
+    }
+    let too_many = t!("commands.import.errors.too_many_members", locale = "en");
+    let answer = bot.send(import_replying_to(LEADERBOARD)).await;
+    assert_eq!(test_bot::texts(&answer), [too_many.to_string()], "too many players");
+}
+
 /// Only a competitor's own message counts: not a forward of it, not a person named like the bot.
 #[test]
 fn only_a_reply_to_a_competitors_own_leaderboard_is_read() {
@@ -238,6 +302,15 @@ fn command(supergroup: bool, reply: Option<Value>) -> Message {
         msg["reply_to_message"] = reply;
     }
     serde_json::from_value(msg).expect("couldn't build the message")
+}
+
+/// `/import` from the player, in reply to the competitor's leaderboard with the given text.
+fn import_replying_to(leaderboard: &str) -> Update {
+    let mut reply = leaderboard_from(kraft());
+    reply["text"] = json!(leaderboard);
+    let mut message = test_bot::message_json(Chat::Group, "/import", Utc::now(), NAME);
+    message["reply_to_message"] = reply;
+    test_bot::update(json!({ "message": message }))
 }
 
 fn leaderboard_from(from: Value) -> Value {
