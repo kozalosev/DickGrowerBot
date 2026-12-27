@@ -32,7 +32,7 @@ use crate::domain::objects::BotNames;
 use crate::metrics;
 use crate::repo::Repositories;
 
-type HandlerError = Box<dyn Error + Send + Sync>;
+pub type HandlerError = Box<dyn Error + Send + Sync>;
 
 /// Runs every update inside a span of its own, the root of its trace, with the ids of the update as
 /// fields, so every record written while it is handled carries them and the trace id. A failure is

@@ -7,7 +7,7 @@ paths:
   - "src/handlers/tests/checks.rs"
   - "src/handlers/start.rs"
   - "src/handlers/tests/start.rs"
-  - "src/main.rs"
+  - "src/dispatcher.rs"
 ---
 
 ## Optional: rate limiting

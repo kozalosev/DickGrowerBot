@@ -7,7 +7,7 @@ paths:
   - "src/repo/users.rs"
   - "src/handlers/mod.rs"
   - "src/handlers/tests/checks.rs"
-  - "src/main.rs"
+  - "src/dispatcher.rs"
   - "migrations/34_users-banned-until.sql"
   - "migrations/35_erase-user-function.sql"
   - "migrations/36_forbid-updates-of-banned-users.sql"
@@ -95,7 +95,7 @@ both call sites turn back into the `errors.banned` notice.
 banned holder would otherwise make the innocent new one fail. The trigger compares the rows as jsonb
 without `username`, so a column added later is guarded without touching it.
 
-`checks::reject_banned_users()` sits in the middle of the dispatcher tree in `main.rs`. The order
+`checks::reject_banned_users()` sits in the middle of the dispatcher tree in `dispatcher.rs`. The order
 there is load-bearing: **nothing above the gate may write a row for its sender.** Only `/help`,
 `/privacy` and `/support` qualify. `/start` does not — a promo deeplink activates a code — and
 neither does `/language`, which writes to user-service. The gate is an `Update`-level filter rather

@@ -7,7 +7,7 @@ paths:
   - "src/domain/objects/tests/topics.rs"
   - "src/handlers/mod.rs"
   - "src/handlers/tests/checks.rs"
-  - "src/main.rs"
+  - "src/dispatcher.rs"
 ---
 
 ## Optional: restricting the bot to forum topics
@@ -34,8 +34,8 @@ write nothing for the sender — the property the ban gate's ordering depends on
 `/topics` is registered *above* the gate, so a chat can't lock itself out of its own setting. That
 placement is the whole exemption: the gate needs no special case for it, and the branch matches
 every form of the command (`@username` suffix included) because `filter_bot_command` knows the
-bot's names. Moving the branch below the gate would silently break this — `checks::test` pins it
-down.
+bot's names. Moving the branch below the gate would silently break this — `dispatcher::tests` pins
+it down.
 
 Four things keep the gate narrow: only real forums (`utils::is_forum` — a supergroup linked to a
 channel puts a `message_thread_id` on discussion-thread messages too); only commands, not every

@@ -61,8 +61,9 @@ use crate::repo;
 use crate::repo::Repositories;
 use crate::users::LanguageResolver;
 
+pub const BAN_DATE_FORMAT: &str = "%d.%m.%Y";
+
 const BANNED_SQL_CODE: &str = "GD3E1";
-const BAN_DATE_FORMAT: &str = "%d.%m.%Y";
 
 pub type HandlerResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 

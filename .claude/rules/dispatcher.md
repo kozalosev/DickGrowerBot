@@ -3,7 +3,26 @@ paths:
   - "src/distribution.rs"
   - "src/tests/distribution.rs"
   - "src/main.rs"
+  - "src/dispatcher.rs"
+  - "src/tests/dispatcher.rs"
 ---
+
+## The tree and what it is handed
+
+`dispatcher::schema()` builds the tree every update goes through, wrapped in `trace_updates` (see
+`observability.md`), and `dispatcher::Dependencies` is everything its handlers are handed besides the
+update and the bot. `main.rs` builds the services, fills the struct and gives both to teloxide's
+`Dispatcher`. A struct rather than a `deps!` list, so a service can't be left out without the build
+failing. A handler that asks for something the map lacks is caught when the dispatcher is built:
+it runs `dptree::type_check` and panics.
+
+**`dispatcher::tests` runs real updates through the tree**, over a fresh database and `FakeApi`, so
+the order of the branches is tested and not only each gate on its own: a banned user's command and
+press, a command and a press in a forbidden topic, a game command in a private chat, an inline
+query and a chosen result, a late command and one over the rate limit. Their group is a supergroup,
+since only a supergroup's id is carried by an inline message's. The first test runs the same `type_check`, so a missing service fails `cargo test` rather
+than the deploy. An update for them is read from JSON text: from a `serde_json::Value` it comes out
+as `UpdateKind::Error`, which every branch passes by.
 
 ## Which updates wait for which
 
