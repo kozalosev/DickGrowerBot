@@ -21,7 +21,7 @@ use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::metrics;
-use crate::users::{LanguageService, UserServiceClient};
+use crate::users::LanguageService;
 use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]
@@ -190,8 +190,8 @@ pub async fn language_callback_handler(
 
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(uid = uid.0, lang = %lang))]
-async fn apply_user_language<'a, C: UserServiceClient>(
-    ls: &LanguageService<C>,
+async fn apply_user_language<'a>(
+    ls: &LanguageService,
     uid: UserId,
     lang: SupportedLanguage,
     current_lang: &LanguageCode,
@@ -213,8 +213,8 @@ async fn apply_user_language<'a, C: UserServiceClient>(
 
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(chat_id = %chat_id, lang = ?selection))]
-async fn apply_chat_language<'a, C: UserServiceClient>(
-    ls: &LanguageService<C>,
+async fn apply_chat_language<'a>(
+    ls: &LanguageService,
     chat_id: &ChatIdPartiality,
     selection: Option<SupportedLanguage>,
     current_lang: &LanguageCode,

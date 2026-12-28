@@ -1,5 +1,5 @@
 #[cfg(test)]
-pub mod mock;
+pub mod fake;
 
 #[cfg(test)]
 #[path = "tests/users.rs"]
@@ -50,33 +50,16 @@ struct UserKey(UserId);
 
 impl CacheKey for UserKey {}
 
-/// Abstraction over the user-service client so handlers and the language-resolving
-/// middleware can be unit-tested against a mock (see [`mock`]).
-pub trait UserServiceClient: Clone {
-    /// Fetches a user by their Telegram id (`by_external_id = true`).
-    /// Returns `Ok(None)` when the user is not registered in the service.
-    async fn get(&self, uid: UserId) -> Result<Option<User>, tonic::Status>;
-
-    /// Batch-fetches just the preferred language of many users by their Telegram ids in one
-    /// round-trip (`by_external_id = true`). The returned map is keyed by the requested [`UserId`];
-    /// ids that aren't registered, or are registered but have no language code, are simply absent
-    /// from it. Uncached — see the impl for why.
-    async fn get_user_languages(&self, uids: &[UserId]) -> Result<FxHashMap<UserId, LanguageCode>, tonic::Status>;
-
-    /// Updates the user's preferred language, propagating it to all bots that
-    /// read from the same service. Requires the user to be already registered.
-    async fn set_language(&self, uid: UserId, code: &str) -> Result<(), tonic::Status>;
-}
-
 /// Runtime gate: the integration is either connected to a real service or fully disabled
 /// (when `GRPC_ADDR_USER_SERVICE` is unset or the service was unreachable at startup).
 #[derive(Clone)]
-pub enum UserService<T: UserServiceClient> {
-    Connected(T),
+#[allow(clippy::large_enum_variant, reason = "only a few live at a time, so the size adds up to nothing; a box would allocate on every clone")]
+pub enum UserService {
+    Connected(UserServiceClientGrpc),
     Disabled,
 }
 
-impl<T: UserServiceClient> UserService<T> {
+impl UserService {
     pub fn enabled(&self) -> bool {
         matches!(self, Self::Connected(_))
     }
@@ -149,7 +132,9 @@ impl UserServiceClientGrpc {
     }
 }
 
-impl UserServiceClient for UserServiceClientGrpc {
+impl UserServiceClientGrpc {
+    /// Fetches a user by their Telegram id (`by_external_id = true`).
+    /// Returns `Ok(None)` when the user is not registered in the service.
     #[span(skip_all, fields(uid = uid.0))]
     async fn get(&self, uid: UserId) -> Result<Option<User>, tonic::Status> {
         if let Some(cached) = self.cached(uid).await {
@@ -176,6 +161,10 @@ impl UserServiceClient for UserServiceClientGrpc {
         }
     }
 
+    /// Batch-fetches just the preferred language of many users by their Telegram ids in one
+    /// round-trip (`by_external_id = true`). The returned map is keyed by the requested [`UserId`];
+    /// ids that aren't registered, or are registered but have no language code, are simply absent
+    /// from it. Uncached, for the reasons below.
     #[span(skip_all, fields(uids = uids.len()))]
     async fn get_user_languages(&self, uids: &[UserId]) -> Result<FxHashMap<UserId, LanguageCode>, tonic::Status> {
         // Field-masked response, so `User.id` (unset, proto field 1) reads back as 0 — never cache
@@ -204,6 +193,8 @@ impl UserServiceClient for UserServiceClientGrpc {
         Ok(result)
     }
 
+    /// Updates the user's preferred language, propagating it to all bots that
+    /// read from the same service. Requires the user to be already registered.
     #[span(skip_all, fields(uid = uid.0, code = %code))]
     async fn set_language(&self, uid: UserId, code: &str) -> Result<(), tonic::Status> {
         let id = self.get_internal_id(uid).await?;
@@ -260,8 +251,8 @@ fn inline_chat_candidates(update: &Update, chats_merging: bool) -> Vec<ChatIdKin
 /// truth: the per-user preference in the user-service (gRPC, cross-bot) and the per-chat override
 /// stored in our own `Chats` table (with a small TTL cache).
 #[derive(Clone)]
-pub struct LanguageService<C: UserServiceClient = UserServiceClientGrpc> {
-    users: UserService<C>,
+pub struct LanguageService {
+    users: UserService,
     chats: Chats,
     cache: Cache,
     chat_ttl: Duration,
@@ -270,7 +261,7 @@ pub struct LanguageService<C: UserServiceClient = UserServiceClientGrpc> {
     chats_merging: bool,
 }
 
-impl<C: UserServiceClient> LanguageService<C> {
+impl LanguageService {
     pub(crate) fn user_service_enabled(&self) -> bool {
         self.users.enabled()
     }
@@ -297,7 +288,7 @@ impl<C: UserServiceClient> LanguageService<C> {
     /// Wraps this update in a [`LanguageResolver`] instead of resolving its language right away:
     /// the chat-language lookup and the user-service call only happen if some handler dptree
     /// actually routes the update to asks for it.
-    pub fn defer(self, update: Update) -> LanguageResolver<C> {
+    pub fn defer(self, update: Update) -> LanguageResolver {
         metrics::UPDATE_KIND.record(&update.kind);
         LanguageResolver { service: self, update }
     }
@@ -378,7 +369,7 @@ impl<C: UserServiceClient> LanguageService<C> {
 
     /// A service over the given user-service, with nothing else switched on.
     #[cfg(test)]
-    pub fn with_mocked_user_service(users: UserService<C>, chats: Chats, cache: Cache) -> Self {
+    pub fn with_user_service(users: UserService, chats: Chats, cache: Cache) -> Self {
         Self { users, chats, cache, chat_ttl: Duration::from_mins(1), chats_merging: false }
     }
 }
@@ -392,7 +383,7 @@ pub async fn init_language_service(
     chats: Chats,
     cache: Cache,
     chats_merging: bool,
-) -> LanguageService<UserServiceClientGrpc> {
+) -> LanguageService {
     let users = connect_user_service(config, cache.clone()).await;
     LanguageService { users, chats, cache, chat_ttl, chats_merging }
 }
@@ -400,7 +391,7 @@ pub async fn init_language_service(
 async fn connect_user_service(
     config: &IntegrationsConfig,
     cache: Cache,
-) -> UserService<UserServiceClientGrpc> {
+) -> UserService {
     let Some(cfg) = config.user_service.as_ref() else {
         tracing::warn!("the user-service integration is disabled (GRPC_ADDR_USER_SERVICE is not set)");
         return UserService::Disabled;
@@ -443,12 +434,12 @@ fn decode_user(bytes: &[u8]) -> anyhow::Result<Option<User>> {
 /// A `LanguageCode` not yet resolved: constructing this queries nothing, so an update matched
 /// by no handler never touches the chat-language lookup or the user-service.
 #[derive(Clone)]
-pub struct LanguageResolver<C: UserServiceClient = UserServiceClientGrpc> {
-    service: LanguageService<C>,
+pub struct LanguageResolver {
+    service: LanguageService,
     update: Update,
 }
 
-impl<C: UserServiceClient> LanguageResolver<C> {
+impl LanguageResolver {
     pub async fn execute(&self) -> LanguageCode {
         let lang_code = self.service.resolve(&self.update).await;
         tracing::Span::current().record("lang_code", tracing::field::display(&lang_code));
@@ -461,9 +452,9 @@ impl<C: UserServiceClient> LanguageResolver<C> {
 /// `language_code`; otherwise it falls back to the stateless [`LanguageCode::from_maybe_user`]. The
 /// chat-wide override is handled one level up, in [`LanguageService::resolve`].
 #[span(skip_all, fields(uid = ?user.map(|u| u.id.0)))]
-pub(crate) async fn resolve_language_for<C: UserServiceClient>(
+pub(crate) async fn resolve_language_for(
     user: Option<&teloxide::types::User>,
-    svc: &UserService<C>,
+    svc: &UserService,
 ) -> LanguageCode {
     if let UserService::Connected(client) = svc
         && let Some(user) = user

@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src/users/mock.rs"
+  - "src/users/fake.rs"
   - "src/users/mod.rs"
   - "src/users/tests/users.rs"
   - "src/handlers/language.rs"
@@ -19,6 +19,10 @@ microservice (gRPC) to read/update a user's preferred language across all of Koz
 GRPC_ADDR_USER_SERVICE=host:port   # unset => integration disabled, personal /language hidden in PMs
 USER_CACHE_TIME=6m            # optional cache TTL for fetched users
 ```
+
+The tests use the real gRPC client, talking to `users::fake::FakeUserService` on a local port, so
+the client's cache is tested over the wire. `build.rs` generates the server for it under
+`#[cfg(test)]`, so the bot itself compiles only the client.
 
 `/language` is overloaded: in a private chat it changes the caller's personal language (via
 user-service, above); in a group it sets a chat-wide language (admins only) that applies to

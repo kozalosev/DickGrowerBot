@@ -11,9 +11,9 @@ use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPr
 use crate::repo::Chats;
 use crate::repo::test::{fresh_db, CHAT_ID, UID};
 use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
-use crate::users::mock::UserServiceClientMock;
+use crate::users::fake::FakeUserService;
 use crate::users::generated::{User as ServiceUser, user::Options};
-use crate::users::{init_language_service, UserService, UserServiceClient, LanguageService};
+use crate::users::{init_language_service, UserService, LanguageService};
 
 #[test]
 fn test_parse_language_arg() {
@@ -47,29 +47,6 @@ fn test_callback_data_roundtrip() {
         .expect("chat callback data must be parsed successfully");
     assert_eq!(parsed.scope, LanguageScope::Chat);
     assert!(matches!(parsed.selection, LanguageSelection::Auto));
-}
-
-#[tokio::test]
-async fn test_set_language_registered_and_unregistered() {
-    let uid = UserId(1);
-    let unregistered = UserId(2);
-    let mock = match UserServiceClientMock::new() {
-        UserService::Connected(client) => client,
-        UserService::Disabled => panic!("mock must be connected"),
-    };
-    mock.insert(uid, ServiceUser {
-        id: 42,
-        name: Some("tester".to_owned()),
-        options: Some(Options::default()),
-        is_premium: false,
-    });
-
-    mock.set_language(uid, "ru").await.expect("registered user should be updated");
-    assert_eq!(mock.language_of(uid).as_deref(), Some("ru"));
-
-    // An unregistered user must not be created.
-    assert!(mock.set_language(unregistered, "ru").await.is_err());
-    assert!(mock.get(unregistered).await.expect("get must succeed").is_none());
 }
 
 /// A chat's language answers in itself and is what the chat sees from then on; clearing it answers
@@ -135,21 +112,20 @@ async fn the_command_sets_the_language_its_argument_names() {
 /// Only a user the user-service knows gets a personal language, and the answer is in it.
 #[tokio::test]
 async fn a_personal_language_is_only_for_a_registered_user() {
-    let mock = UserServiceClientMock::new();
-    if let UserService::Connected(client) = &mock {
-        client.insert(UserId(1), ServiceUser {
-            id: 42, name: Some("tester".to_owned()), options: Some(Options::default()), is_premium: false,
-        });
-    }
+    let tester = ServiceUser {
+        id: 42, name: Some("tester".to_owned()), options: Some(Options::default()), is_premium: false,
+    };
+    let (service, client) = FakeUserService::start([(1, tester)]).await;
     let db = fresh_db().await;
     let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
-    let service = LanguageService::with_mocked_user_service(mock, Chats::new(db, Default::default()), cache);
+    let languages = LanguageService::with_user_service(UserService::Connected(client), Chats::new(db, Default::default()), cache);
     let english = LanguageCode::default();
 
-    let text = apply_user_language(&service, UserId(1), SupportedLanguage::IT, &english)
+    let text = apply_user_language(&languages, UserId(1), SupportedLanguage::IT, &english)
         .await.expect("couldn't set the language");
     assert_eq!(text, t!("commands.language.success", locale = "it"));
-    let text = apply_user_language(&service, UserId(2), SupportedLanguage::IT, &english)
+    assert_eq!(service.language_of(1).as_deref(), Some("it"));
+    let text = apply_user_language(&languages, UserId(2), SupportedLanguage::IT, &english)
         .await.expect("couldn't answer an unknown user");
     assert_eq!(text, t!("commands.language.not_registered", locale = "en"));
 }

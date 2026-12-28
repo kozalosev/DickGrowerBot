@@ -1,6 +1,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 use sqlx::{Pool, Postgres};
+use tonic::Code;
 use teloxide::types::{Chat, ChatId, ChatKind, ChatPublic, ChosenInlineResult, InaccessibleMessage,
     MaybeInaccessibleMessage, MessageId, PublicChatKind, PublicChatSupergroup, Update, UpdateId,
     UpdateKind, User, UserId};
@@ -12,9 +13,15 @@ use crate::handlers::utils::inline_message_id_of;
 use crate::repo::Chats;
 use crate::repo::test::fresh_db;
 use crate::users::generated::{User as ServiceUser, user::Options};
-use crate::users::mock::UserServiceClientMock;
+use crate::users::fake::FakeUserService;
 use super::{decode_user, encode_user, inline_chat_candidates, most_popular_language,
-    resolve_language_for, Cache, ChatLanguageKey, LanguageService, UserService, UserServiceClient};
+    resolve_language_for, Cache, ChatLanguageKey, LanguageService, UserService};
+
+/// A player the fake service knows, by the Telegram id, and the service's own id for them.
+const PLAYER: u64 = 42;
+const INTERNAL_ID: i64 = 7;
+/// Somebody the service has never seen.
+const STRANGER: u64 = 43;
 
 #[test]
 fn most_popular_language_picks_the_mode() {
@@ -57,21 +64,60 @@ fn anything_else_is_not_a_user() {
     assert!(decode_user(&[42]).is_err());
 }
 
+/// The service is asked about a user once; afterwards the user, or the absence of one, comes from
+/// the cache.
+#[tokio::test]
+async fn a_user_is_asked_for_once_whether_known_or_not() {
+    let (service, client) = FakeUserService::start([(PLAYER, service_user(INTERNAL_ID, Some("ru")))]).await;
+
+    for _ in 0..2 {
+        let user = client.get(UserId(PLAYER)).await.expect("couldn't get the user");
+        assert_eq!(user, Some(service_user(INTERNAL_ID, Some("ru"))));
+        let nobody = client.get(UserId(STRANGER)).await.expect("couldn't get the stranger");
+        assert_eq!(nobody, None);
+    }
+    assert_eq!(service.gets(), 2);
+}
+
+/// A new language is set on the user's internal id, known from the cache, and the next read asks
+/// the service again, since the cached user is out of date.
+#[tokio::test]
+async fn a_new_language_reaches_the_service_and_is_read_back() {
+    let (service, client) = FakeUserService::start([(PLAYER, service_user(INTERNAL_ID, Some("ru")))]).await;
+    client.get(UserId(PLAYER)).await.expect("couldn't get the user");
+
+    client.set_language(UserId(PLAYER), "it").await.expect("couldn't set the language");
+    assert_eq!(service.language_of(PLAYER), Some("it".to_owned()));
+    let user = client.get(UserId(PLAYER)).await.expect("couldn't get the user");
+    assert_eq!(user, Some(service_user(INTERNAL_ID, Some("it"))));
+    assert_eq!(service.gets(), 2);
+
+    let refused = client.set_language(UserId(STRANGER), "it").await
+        .expect_err("an unknown user got a language");
+    assert_eq!(refused.code(), Code::NotFound);
+    assert_eq!(service.language_of(STRANGER), None, "the stranger was registered");
+}
+
+/// The batch answers only for the users who have a language, and its masked users, whose internal
+/// id reads as 0, don't stand in for the real ones afterward.
 #[tokio::test]
 async fn get_user_languages_returns_only_users_with_a_language() {
-    let svc = UserServiceClientMock::new();
-    let UserService::Connected(client) = &svc else { panic!("mock must be connected") };
-    client.insert(UserId(1), service_user(1, Some("ru")));
-    client.insert(UserId(2), service_user(2, Some("it")));
-    client.insert(UserId(3), service_user(3, None)); // registered, but no language code
+    let (service, client) = FakeUserService::start([
+        (1, service_user(11, Some("ru"))),
+        (2, service_user(12, Some("it"))),
+        (3, service_user(13, None)),
+    ]).await;
 
     let found = client.get_user_languages(&[UserId(1), UserId(2), UserId(3), UserId(4)]).await
         .expect("get_user_languages must succeed");
-    assert_eq!(found.len(), 2);
-    assert_eq!(found.get(&UserId(1)).map(ToString::to_string), Some("ru".to_owned()));
-    assert_eq!(found.get(&UserId(2)).map(ToString::to_string), Some("it".to_owned()));
-    assert!(!found.contains_key(&UserId(3)));
-    assert!(!found.contains_key(&UserId(4)));
+    let mut found: Vec<_> = found.into_iter()
+        .map(|(uid, code)| (uid.0, code.to_string()))
+        .collect();
+    found.sort();
+    assert_eq!(found, [(1, "ru".to_owned()), (2, "it".to_owned())]);
+
+    client.set_language(UserId(1), "en").await.expect("couldn't set the language");
+    assert_eq!(service.language_of(1), Some("en".to_owned()));
 }
 
 #[test]
@@ -244,15 +290,8 @@ async fn a_resolver_queries_nothing_until_executed() {
 
 #[tokio::test]
 async fn stored_preference_wins_over_telegram() {
-    let uid = UserId(1);
-    let svc = UserServiceClientMock::new();
-    let UserService::Connected(client) = &svc else { panic!("mock must be connected") };
-    client.insert(uid, ServiceUser {
-        id: 100,
-        name: None,
-        options: Some(Options { language_code: Some("it".to_owned()), location: None }),
-        is_premium: false,
-    });
+    let (_, client) = FakeUserService::start([(1, service_user(100, Some("it")))]).await;
+    let svc = UserService::Connected(client);
 
     let user = tg_user(1, Some("ru"));
     let resolved = resolve_language_for(Some(&user), &svc).await;
@@ -261,7 +300,8 @@ async fn stored_preference_wins_over_telegram() {
 
 #[tokio::test]
 async fn falls_back_to_telegram_then_default() {
-    let svc = UserServiceClientMock::new();
+    let (_, client) = FakeUserService::start([]).await;
+    let svc = UserService::Connected(client);
     // Unregistered user: fall back to the Telegram-provided code.
     let with_tg = tg_user(2, Some("ru"));
     assert_eq!(resolve_language_for(Some(&with_tg), &svc).await.to_string(), "ru");
@@ -269,7 +309,7 @@ async fn falls_back_to_telegram_then_default() {
     let without_tg = tg_user(3, None);
     assert_eq!(resolve_language_for(Some(&without_tg), &svc).await.to_string(), "en");
     // Service disabled entirely: use the Telegram code.
-    let disabled = UserService::<UserServiceClientMock>::Disabled;
+    let disabled = UserService::Disabled;
     assert_eq!(resolve_language_for(Some(&with_tg), &disabled).await.to_string(), "ru");
 }
 
@@ -304,7 +344,7 @@ fn tg_user(id: u64, language_code: Option<&str>) -> User {
     }
 }
 
-async fn language_service_of(db: Pool<Postgres>, chats_merging: bool) -> LanguageService<UserServiceClientMock> {
+async fn language_service_of(db: Pool<Postgres>, chats_merging: bool) -> LanguageService {
     // The repo's own toggle stays on regardless: it's what makes the row keep *both* keys, which
     // is the state to resolve from. The argument is the service's own gate on the decoding.
     let chats = Chats::new(db, FeatureToggles { chats_merging: true, ..Default::default() });
@@ -315,8 +355,9 @@ async fn language_service_of(db: Pool<Postgres>, chats_merging: bool) -> Languag
     chats.set_chat_language(&full.to_partiality(ChatIdSource::Database), Some(SupportedLanguage::RU))
         .await.expect("couldn't set the chat language");
 
+    let (_, client) = FakeUserService::start([]).await;
     LanguageService {
-        users: UserServiceClientMock::new(),
+        users: UserService::Connected(client),
         chats,
         cache: Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await,
         chat_ttl: Duration::from_mins(1),
