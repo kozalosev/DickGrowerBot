@@ -1,15 +1,17 @@
 use chrono::NaiveDate;
+use domain_types::literal;
 use rust_i18n::t;
 use sqlx::{Pool, Postgres};
 use teloxide::types::{InlineKeyboardButtonKind, InlineKeyboardMarkup};
 use crate::config::AppConfig;
-use crate::domain::primitives::{Length, LanguageCode, Limit, Page, UserId, DisplayName};
+use crate::domain::primitives::{DaysCount, DisplayName, Length, LanguageCode, Limit, Page, Ratio, UserId};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TelegramChatId};
 use crate::handlers::FromRefs;
 use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
 use crate::repo::{AdjacentDates, RecentShrink};
 use crate::repo::test::{create_dick, create_user, create_user_and_dick_2, fresh_db, repos, telegram_user};
 use crate::repo::test::{CHAT_ID, NAME, UID, USER_ID};
+use crate::test_bot::{alerts, message, methods, press, Chat, TestBot, GROUP_ID};
 use super::{build_shrink_keyboard, recent_shrinks_impl, render_page, render_shrinks_page};
 use super::{ShrinkCallbackData, ShrinkView};
 
@@ -111,14 +113,46 @@ async fn the_recent_shrinks_open_on_the_latest_day() {
     create_user(&db).await;
     create_dick(&db).await;
     create_user_and_dick_2(&db, &chat, "opponent").await;
-    log_shrink(&db, UID, date(20)).await;
-    log_shrink(&db, UID + 1, date(21)).await;
+    log_shrink(&db, CHAT_ID, UID, date(20)).await;
+    log_shrink(&db, CHAT_ID, UID + 1, date(21)).await;
 
     let (page, keyboard) = recent()
         .await.expect("couldn't list the shrinks");
     assert!(page.lines.contains("opponent"), "{}", page.lines);
     assert!(!page.lines.contains(NAME), "the shrink of the day before is listed: {}", page.lines);
     assert_eq!(callbacks(keyboard), [["shrink:r:2026-12-20:0"]]);
+}
+
+/// A button under the list opens the day it names, with buttons to the surrounding days. Once the
+/// shrink is switched off, a press takes the buttons away instead.
+#[tokio::test]
+async fn a_button_opens_the_day_it_names() {
+    let mut config = config(10);
+    config.regular_shrink.ratio = literal!(Ratio = 0.01);
+    config.regular_shrink.inactivity_days = DaysCount::new(7);
+    let bot = TestBot::start(config).await;
+    bot.send(message(Chat::Group, "/grow")).await;
+    for day in [19, 20, 21] {
+        log_shrink(&bot.db, GROUP_ID, UID, date(day)).await;
+    }
+
+    let answer = bot.send(press(Chat::Group, "shrink:r:2026-12-20:0")).await;
+    let (_, edit) = answer.iter()
+        .find(|(path, _)| path.ends_with("EditMessageText"))
+        .expect("the list wasn't edited");
+    let text = edit["text"].as_str().expect("an edit without text");
+    assert!(text.contains(NAME) && text.contains("lost <b>3</b> cm"), "{text}");
+    let buttons: Vec<_> = edit["reply_markup"]["inline_keyboard"][0].as_array()
+        .expect("no buttons")
+        .iter()
+        .map(|button| button["callback_data"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(buttons, ["shrink:r:2026-12-19:0", "shrink:r:2026-12-21:0"]);
+
+    let bot = TestBot::start(AppConfig::default()).await;
+    let answer = bot.send(press(Chat::Group, "shrink:r:2026-12-20:0")).await;
+    assert_eq!(alerts(&answer), [t!("errors.feature_disabled", locale = "en").to_string()]);
+    assert_eq!(methods(&answer), ["AnswerCallbackQuery", "EditMessageReplyMarkup"]);
 }
 
 fn render(view: ShrinkView) -> String {
@@ -159,11 +193,11 @@ fn callbacks(keyboard: Option<InlineKeyboardMarkup>) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// A shrink of 3 cm of the player in the test chat, logged on `day`.
-async fn log_shrink(db: &Pool<Postgres>, uid: i64, day: NaiveDate) {
+/// A shrink of 3 cm of the player in the chat, logged on `day`.
+async fn log_shrink(db: &Pool<Postgres>, chat_id: i64, uid: i64, day: NaiveDate) {
     sqlx::query!(
         "INSERT INTO Stale_Dick_Shrinks (chat_id, uid, lost_length, created_at)
             VALUES ((SELECT id FROM Chats WHERE chat_id = $1), $2, 3, $3)",
-        CHAT_ID, uid, day)
+        chat_id, uid, day)
         .execute(db).await.expect("couldn't log the shrink");
 }

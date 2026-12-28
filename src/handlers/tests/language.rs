@@ -9,7 +9,9 @@ use crate::handlers::language::{apply_chat_language, apply_user_language, build_
 use crate::handlers::language::{parse_language_arg, LanguageCallbackData, LanguageScope, LanguageSelection};
 use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
 use crate::repo::Chats;
-use crate::repo::test::{fresh_db, CHAT_ID, UID};
+use serde_json::{json, Value};
+use crate::config::AppConfig;
+use crate::repo::test::{fresh_db, OPPONENT_NAME, OPPONENT_UID, CHAT_ID, UID};
 use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
 use crate::users::fake::FakeUserService;
 use crate::users::generated::{User as ServiceUser, user::Options};
@@ -128,6 +130,60 @@ async fn a_personal_language_is_only_for_a_registered_user() {
     let text = apply_user_language(&languages, UserId(2), SupportedLanguage::IT, &english)
         .await.expect("couldn't answer an unknown user");
     assert_eq!(text, t!("commands.language.not_registered", locale = "en"));
+}
+
+/// In a private chat the command offers a picker, sets the language its argument names and refuses
+/// one it doesn't know.
+#[tokio::test]
+async fn the_command_in_private_sets_the_callers_own_language() {
+    let tester = ServiceUser { id: 42, name: None, options: Some(Options::default()), is_premium: false };
+    let player: u64 = UID.try_into().expect("a positive id");
+    let (service, client) = FakeUserService::start([(player, tester)]).await;
+    let bot = TestBot::with_user_service(AppConfig::default(), UserService::Connected(client)).await;
+
+    let answer = bot.send(test_bot::message(Chat::Private, "/language")).await;
+    assert_eq!(test_bot::texts(&answer), [t!("commands.language.prompt", locale = "en").to_string()]);
+    let button = &answer[0].1["reply_markup"]["inline_keyboard"][0][0]["callback_data"];
+    assert!(button.as_str().is_some_and(|data| data.starts_with(&format!("lang:u:{UID}:"))), "{button}");
+
+    let answer = bot.send(test_bot::message(Chat::Private, "/language klingon")).await;
+    assert_eq!(test_bot::texts(&answer), [t!("commands.language.errors.unsupported", locale = "en").to_string()]);
+    assert_eq!(service.language_of(player), None);
+
+    let answer = bot.send(test_bot::message(Chat::Private, "/language it")).await;
+    assert_eq!(test_bot::texts(&answer), [t!("commands.language.success", locale = "it").to_string()]);
+    assert_eq!(service.language_of(player).as_deref(), Some("it"));
+}
+
+/// In a group only an administrator gets the picker; a press on someone else's picker changes
+/// nothing, and a personal button left from before the user-service went off says it is off.
+#[tokio::test]
+async fn a_picker_is_for_its_owner_and_the_group_one_for_admins() {
+    let bot = TestBot::start(AppConfig::default()).await;
+    let answer = bot.send(test_bot::message(Chat::Group, "/language")).await;
+    assert_eq!(test_bot::texts(&answer), [t!("commands.language.chat.prompt", locale = "en").to_string()]);
+
+    let stranger = test_bot::other_user(OPPONENT_UID, OPPONENT_NAME);
+    let answer = bot.send(test_bot::press_by(Chat::Group, 1, &format!("lang:c:{UID}:ru"), stranger)).await;
+    assert_eq!(test_bot::alerts(&answer), [t!("inline.callback.errors.another_user", locale = "en").to_string()]);
+    let stored = sqlx::query_scalar!("SELECT settings->>'language' FROM Chats WHERE chat_id = $1", GROUP_ID)
+        .fetch_optional(&bot.db)
+        .await.expect("couldn't read the chat");
+    assert_eq!(stored.flatten(), None, "another member set the language");
+
+    let answer = bot.send(test_bot::press(Chat::Private, &format!("lang:u:{UID}:it"))).await;
+    let (_, edit) = answer.iter()
+        .find(|(path, _)| path.ends_with("EditMessageText"))
+        .expect("the picker wasn't edited");
+    assert_eq!(edit["text"], t!("commands.language.errors.unavailable", locale = "en").as_ref());
+
+    let no_admins = |method: &str, body: &Value| match method {
+        "GetChatAdministrators" => json!({ "ok": true, "result": [] }),
+        _ => test_bot::default_answer(method, body),
+    };
+    let bot = TestBot::answering(AppConfig::default(), no_admins).await;
+    let answer = bot.send(test_bot::message(Chat::Group, "/language ru")).await;
+    assert_eq!(test_bot::texts(&answer), [t!("commands.language.errors.admins_only", locale = "en").to_string()]);
 }
 
 /// Every supported language is a button of the caller's; only the chat's picker can hand the choice

@@ -10,7 +10,7 @@ use teloxide::types::{Me, Update, UpdateKind};
 use crate::bans::BanList;
 use crate::cache::Cache;
 use crate::cleanup::CleanupPolicy;
-use crate::config::{AppConfig, CacheConfig, CacheMode, IncrementorConfig, IntegrationsConfig};
+use crate::config::{AppConfig, CacheConfig, CacheMode, IncrementorConfig};
 use crate::dialogue::CachedDialogueStorage;
 use crate::dispatcher::{schema, Dependencies};
 use crate::domain::objects::BotNames;
@@ -24,7 +24,8 @@ use crate::rate_limit::RateLimiter;
 use crate::repo::Repositories;
 use crate::repo::test::{fresh_db, NAME, UID};
 use crate::topics::TopicPolicy;
-use crate::{help, users};
+use crate::users::{LanguageService, UserService};
+use crate::help;
 
 pub const BOT_ID: u64 = 1;
 /// A supergroup, since only its id is carried by an inline message's.
@@ -58,8 +59,21 @@ impl TestBot {
     /// The bot, with Telegram answering as `telegram` says. [`default_answer`] is the usual one, to fall
     /// back on.
     pub async fn answering(
+        app_config: AppConfig,
+        telegram: impl Fn(&str, &Value) -> Value + Clone + Send + Sync + 'static,
+    ) -> Self {
+        Self::build(app_config, telegram, UserService::Disabled).await
+    }
+
+    /// The bot, connected to `users`.
+    pub async fn with_user_service(app_config: AppConfig, users: UserService) -> Self {
+        Self::build(app_config, default_answer, users).await
+    }
+
+    async fn build(
         mut app_config: AppConfig,
         telegram: impl Fn(&str, &Value) -> Value + Clone + Send + Sync + 'static,
+        users: UserService,
     ) -> Self {
         app_config.incrementor = IncrementorConfig { growth_range: 1..=1, ..app_config.incrementor };
         let db = fresh_db().await;
@@ -67,8 +81,7 @@ impl TestBot {
         let repos = Repositories::new(&db, &app_config, Default::default());
         let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
         let ttl = Duration::from_hours(1);
-        let integrations = IntegrationsConfig { webhook_url: None, user_service: None };
-        let language_service = users::init_language_service(&integrations, ttl, repos.chats.clone(), cache.clone(), false).await;
+        let language_service = LanguageService::with_user_service(users, repos.chats.clone(), cache.clone());
         let ban_list = BanList::load(repos.users.clone()).await;
         let topic_policy = TopicPolicy::new(repos.chats.clone(), cache.clone(), ttl);
         let cleanup_policy = CleanupPolicy::new(repos.chats.clone(), cache.clone(), ttl);
@@ -134,7 +147,8 @@ pub fn default_answer(method: &str, body: &Value) -> Value {
     match method {
         "SendMessage" => sent_message(100, body),
         // an inline message's edit comes back as `true`
-        "EditMessageText" if body.get("chat_id").is_some() => sent_message(body["message_id"].clone(), body),
+        "EditMessageText" | "EditMessageReplyMarkup" if body.get("chat_id").is_some() =>
+            sent_message(body["message_id"].clone(), body),
         "CopyMessage" => json!({ "ok": true, "result": { "message_id": 101 } }),
         "GetChatAdministrators" => json!({ "ok": true, "result": [
             administrator(UID.try_into().expect("a positive id"), false),

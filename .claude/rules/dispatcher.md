@@ -22,7 +22,9 @@ over a fresh database and `FakeApi`. `send` runs one update through the tree and
 requests it made to Telegram; it fails when no branch takes the update, since a test would then
 see the silence it may be checking for. `send_untaken` is its opposite, for what the bot leaves
 alone, which in production goes to the default handler. `TestBot::answering` lets a test say what
-Telegram answers, a refusal say, falling back on `test_bot::default_answer` for the rest. The module also builds the updates.
+Telegram answers, a refusal say, falling back on `test_bot::default_answer` for the rest. The bot
+runs with the user-service off; `TestBot::with_user_service` connects it to one, which in a test is
+`users::fake::FakeUserService`. The module also builds the updates.
 Its group is a supergroup, since only a supergroup's id is carried by an inline message's, and a
 legacy group is there for what only those have (the setup message). The group's `chat_instance` is
 a number in a string, as Telegram sends it, because the queries cast it to `bigint` to compare it
