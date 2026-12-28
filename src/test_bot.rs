@@ -105,13 +105,26 @@ impl TestBot {
 
     /// Runs the update through the tree and returns the requests it made to Telegram.
     pub async fn send(&self, update: Update) -> Vec<(String, Value)> {
+        let (taken, calls) = self.dispatch(update).await;
+        assert!(taken, "no branch took the update");
+        calls
+    }
+
+    /// Runs an update that no branch takes, which the dispatcher's default handler then drops, and
+    /// returns the requests it made on the way.
+    pub async fn send_untaken(&self, update: Update) -> Vec<(String, Value)> {
+        let (taken, calls) = self.dispatch(update).await;
+        assert!(!taken, "a branch took the update");
+        calls
+    }
+
+    async fn dispatch(&self, update: Update) -> (bool, Vec<(String, Value)>) {
         let before = self.api.calls().len();
         let mut deps = self.deps.clone();
         deps.insert(update);
         deps.insert(self.api.bot.clone());
-        let outcome = schema().dispatch(deps).await;
-        assert!(outcome.is_break(), "no branch took the update");
-        self.api.calls().split_off(before)
+        let taken = schema().dispatch(deps).await.is_break();
+        (taken, self.api.calls().split_off(before))
     }
 }
 

@@ -1,10 +1,12 @@
 use std::time::Duration;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rust_i18n::t;
 use sqlx::{Pool, Postgres};
 use teloxide::types::{InlineKeyboardButtonKind, InlineQuery, InlineQueryId};
 use domain_types::literal;
 use crate::cache::Cache;
-use crate::config::{CacheConfig, CacheMode, CommandSpamLimit, Commands, RateLimitConfig};
+use crate::config::{AppConfig, CacheConfig, CacheMode, CommandSpamLimit, Commands, RateLimitConfig};
 use crate::domain::primitives::{Length, LanguageCode, Limit, PromoBonus, PromoCapacity, PromoCode, RateLimit};
 use crate::domain::primitives::chat::{ChatIdPartiality, TelegramChatId};
 use crate::handlers::HandlerImplResult;
@@ -14,6 +16,7 @@ use crate::repo;
 use crate::repo::PromoCodeParams;
 use crate::repo::test::{check_dick, create_dick, create_user, fresh_db, increment_of, repos, telegram_user, user_id};
 use crate::repo::test::{NAME, USER_ID};
+use crate::test_bot::{inline_query_for, message, press, texts, Chat, TestBot};
 use super::{parse_and_try_activate, promo_inline_filter, try_activate, PromoCallbackData};
 
 const CODE: &str = "test10";
@@ -141,6 +144,64 @@ async fn attempts_past_the_limit_are_warned_and_then_ignored() {
     assert_eq!(answers, [Some(not_found), Some(too_often), None]);
 }
 
+/// `/promo` alone asks for the code and reads it from the next message; a code given with the
+/// command is tried at once.
+#[tokio::test]
+async fn the_command_alone_asks_for_the_code_and_takes_the_next_message() {
+    let bot = TestBot::start(AppConfig::default()).await;
+    create_user(&bot.db).await;
+    create_dick(&bot.db).await;
+    create_code(&bot.db, 10).await;
+
+    let answer = bot.send(message(Chat::Private, "/promo")).await;
+    assert_eq!(texts(&answer), [t!("commands.promo.request", locale = "en")]);
+
+    let answer = bot.send(message(Chat::Private, CODE)).await;
+    let grown = t!("commands.promo.success.grown.singular", locale = "en", growth = 10);
+    let [text] = texts(&answer).try_into().expect("one answer");
+    assert!(text.contains(grown.as_ref()), "{text} isn't the bonus");
+    check_dick(&bot.db, Length::new(10)).await;
+
+    let answer = bot.send(message(Chat::Private, &format!("/promo {CODE}"))).await;
+    assert_eq!(texts(&answer), [t!("commands.promo.errors.already_activated", locale = "en")]);
+}
+
+/// An inline query with a code answers with a button that opens the bot with the code in `/start`.
+#[tokio::test]
+async fn an_inline_code_leads_to_the_private_chat() {
+    let bot = TestBot::start(AppConfig::default()).await;
+
+    bot.send(inline_query_for(CODE)).await;
+    let body = bot.api.body_of("AnswerInlineQuery")
+        .expect("the query wasn't answered");
+    assert_eq!(body["results"], serde_json::json!([]));
+    let start = format!("promo-{}", URL_SAFE_NO_PAD.encode(CODE));
+    assert_eq!(body["button"]["start_parameter"], start.as_str());
+}
+
+/// A confirmed penalty is taken, a canceled one is not, and either answer replaces the question.
+#[tokio::test]
+async fn a_confirmation_is_carried_out_or_cancelled_by_its_buttons() {
+    let bot = TestBot::start(AppConfig::default()).await;
+    create_user(&bot.db).await;
+    create_dick(&bot.db).await;
+    create_code(&bot.db, -150).await;
+
+    bot.send(press(Chat::Private, "promo:cancel")).await;
+    let cancelled = t!("commands.promo.confirmation.cancelled", locale = "en");
+    assert_eq!(edited_text(&bot), cancelled);
+    check_dick(&bot.db, Length::new(0)).await;
+
+    let answer = bot.send(press(Chat::Private, &format!("promo:confirm:{CODE}"))).await;
+    let edit = answer.iter()
+        .find(|(path, _)| path.ends_with("EditMessageText"))
+        .expect("the question wasn't edited");
+    let shrunk = t!("commands.promo.success.shrunk.singular", locale = "en", growth = 150);
+    let text = edit.1["text"].as_str().expect("an edit without text");
+    assert!(text.contains(shrunk.as_ref()), "{text} isn't the penalty");
+    check_dick(&bot.db, Length::new(-150)).await;
+}
+
 fn query(text: &str) -> InlineQuery {
     InlineQuery {
         id: InlineQueryId("1".to_owned()),
@@ -195,7 +256,6 @@ async fn seed_player_in_two_chats(db: &Pool<Postgres>) {
         .await.expect("couldn't create a dick in the other chat");
 }
 
-
 fn callbacks(answer: &HandlerImplResult<PromoCallbackData>) -> Vec<String> {
     answer.keyboard()
         .expect("there should be a keyboard")
@@ -207,4 +267,11 @@ fn callbacks(answer: &HandlerImplResult<PromoCallbackData>) -> Vec<String> {
             kind => panic!("not a callback button: {kind:?}"),
         })
         .collect()
+}
+
+/// The text of the first edit the bot made.
+fn edited_text(bot: &TestBot) -> String {
+    let body = bot.api.body_of("EditMessageText")
+        .expect("nothing was edited");
+    body["text"].as_str().expect("an edit without text").to_owned()
 }

@@ -52,6 +52,14 @@ async fn a_banned_user_reaches_only_what_writes_nothing() {
     assert_eq!(texts(&answer), [help], "/help is refused to a banned user");
 }
 
+/// A message that is no command reaches no branch in a group, so the bot keeps quiet there.
+#[tokio::test]
+async fn a_plain_message_in_a_group_gets_no_answer() {
+    let bot = TestBot::start(AppConfig::default()).await;
+    let answer = bot.send_untaken(message(Chat::Group, "hello")).await;
+    assert!(answer.is_empty(), "{answer:?}");
+}
+
 /// A command or a press in a topic the chat keeps the bot out of is refused before it does
 /// anything, while the command that sets the topics still works there.
 #[tokio::test]

@@ -19,8 +19,10 @@ it runs `dptree::type_check` and panics.
 
 **`test_bot::TestBot` is the whole bot in a test**: the tree and every service `main.rs` builds,
 over a fresh database and `FakeApi`. `send` runs one update through the tree and returns the
-requests it made to Telegram. `TestBot::answering` lets a test say what Telegram answers, a refusal
-say, falling back on `test_bot::default_answer` for the rest. The module also builds the updates.
+requests it made to Telegram; it fails when no branch takes the update, since a test would then
+see the silence it may be checking for. `send_untaken` is its opposite, for what the bot leaves
+alone, which in production goes to the default handler. `TestBot::answering` lets a test say what
+Telegram answers, a refusal say, falling back on `test_bot::default_answer` for the rest. The module also builds the updates.
 Its group is a supergroup, since only a supergroup's id is carried by an inline message's, and a
 legacy group is there for what only those have (the setup message). The group's `chat_instance` is
 a number in a string, as Telegram sends it, because the queries cast it to `bigint` to compare it
@@ -30,8 +32,8 @@ handler's own tests use it too, where what matters is the path from the update t
 
 **`dispatcher::tests` tests the order of the branches**, not only each gate on its own: a banned
 user's command and press, a command and a press in a forbidden topic, a game command in a private
-chat, an inline query and a chosen result, a late command and one over the rate limit. The first
-test runs the same `type_check`, so a missing service fails `cargo test` rather than the deploy.
+chat, a plain message in a group, an inline query and a chosen result, a late command and one over
+the rate limit. The first test runs the same `type_check`, so a missing service fails `cargo test` rather than the deploy.
 
 ## Which updates wait for which
 

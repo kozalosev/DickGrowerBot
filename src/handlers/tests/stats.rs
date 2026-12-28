@@ -1,8 +1,9 @@
 use sqlx::{Pool, Postgres};
-use crate::config::IncrementorConfig;
+use crate::config::{AppConfig, FeatureToggles, IncrementorConfig};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TelegramChatId};
 use crate::repo::test::{create_dick, create_user, create_user_and_dick_2, fresh_db, increment_of, repos, set_length};
 use crate::repo::test::{telegram_user, CHAT_ID, NAME, UID, USER_ID};
+use crate::test_bot::{message, texts, Chat, TestBot};
 use super::*;
 
 const OTHER_CHAT_ID: i64 = -13579;
@@ -53,6 +54,28 @@ async fn the_personal_stats_sum_up_every_chat() {
         .await.expect("couldn't build the stats");
     let expected = t!("commands.stats.personal", locale = "en", chats = 2, max_length = 30, total_length = 40);
     assert_eq!(text, expected);
+}
+
+/// `/stats` answers with the chat's stats in the group and with the personal ones in private, and
+/// not at all while the stats are hidden.
+#[tokio::test]
+async fn the_command_answers_only_while_the_stats_are_shown() {
+    let bot = TestBot::start(AppConfig::default()).await;
+    bot.send(message(Chat::Group, "/grow")).await;
+    let answer = bot.send(message(Chat::Group, "/stats")).await;
+    assert_eq!(texts(&answer), Vec::<String>::new());
+
+    let pvp = BattlesFeatureToggles { show_stats: true, ..Default::default() };
+    let bot = TestBot::start(AppConfig { features: FeatureToggles { pvp, ..Default::default() }, ..Default::default() }).await;
+    bot.send(message(Chat::Group, "/grow")).await;
+    let answer = bot.send(message(Chat::Group, "/stats")).await;
+    let [text] = texts(&answer).try_into().expect("one answer");
+    let length = t!("commands.stats.length", locale = "en", length = 1, pos = 1);
+    assert!(text.contains(length.as_ref()), "{text} isn't the chat's stats");
+
+    let answer = bot.send(message(Chat::Private, "/stats")).await;
+    let personal = t!("commands.stats.personal", locale = "en", chats = 1, max_length = 1, total_length = 1);
+    assert_eq!(texts(&answer), [personal]);
 }
 
 /// The player has 30 cm in the test chat, second after another player's 50, and 10 cm in another
