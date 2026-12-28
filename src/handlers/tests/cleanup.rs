@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 use rust_i18n::t;
-use serde_json::json;
+use serde_json::{json, Value};
 use teloxide::types::{InlineKeyboardButtonKind, UserId};
 use crate::config::AppConfig;
 use crate::handlers::utils::callbacks::build_callback_query;
-use crate::repo::test::UID;
+use crate::repo::test::{OPPONENT_NAME, OPPONENT_UID, UID};
 use crate::test_bot::{self, Chat, TestBot, BOT_ID, GROUP_ID};
 use super::*;
 
@@ -197,6 +197,72 @@ async fn a_delay_the_commands_cant_follow_is_set_only_when_confirmed() {
 
     bot.send(press(CleanupAction::SetConfirmed(MessageGroup::Report, five))).await;
     assert_eq!(stored_report_delay(&bot).await, Some(5));
+}
+
+/// The picker needs the self-destruction on and an administrator to ask for it.
+#[tokio::test]
+async fn only_an_admin_gets_the_picker_and_only_while_messages_self_destruct() {
+    let disabled = SelfDestructionConfig { mode: DeletionMode::Disabled, ..config() };
+    let bot = TestBot::start(AppConfig { self_destruction: disabled, ..AppConfig::default() }).await;
+    let answer = bot.send(test_bot::message(Chat::Group, "/cleanup")).await;
+    assert_eq!(test_bot::texts(&answer), [t!("errors.feature_disabled", locale = "en")]);
+
+    let no_admins = |method: &str, body: &Value| match method {
+        "GetChatAdministrators" => json!({ "ok": true, "result": [] }),
+        _ => test_bot::default_answer(method, body),
+    };
+    let app_config = AppConfig { self_destruction: config(), ..AppConfig::default() };
+    let bot = TestBot::answering(app_config.clone(), no_admins).await;
+    let answer = bot.send(test_bot::message(Chat::Group, "/cleanup")).await;
+    assert_eq!(test_bot::texts(&answer), [t!("commands.cleanup.errors.admins_only", locale = "en")]);
+
+    let bot = TestBot::start(app_config).await;
+    let answer = bot.send(test_bot::message(Chat::Group, "/cleanup")).await;
+    let [text] = test_bot::texts(&answer).try_into().expect("one answer");
+    let header = t!("commands.cleanup.state.header", locale = "en");
+    assert!(text.starts_with(header.as_ref()), "{text} isn't the overview");
+}
+
+/// The buttons that need no rights: opening a list stores nothing, and keeping a group, the inline
+/// switch and the reset each store what they say. Another member's press changes nothing.
+#[tokio::test]
+async fn the_picker_buttons_store_what_they_say() {
+    let bot = TestBot::start(AppConfig { self_destruction: config(), ..AppConfig::default() }).await;
+    let uid = UserId(UID.try_into().expect("a positive id"));
+    let data = |action| CleanupCallbackData { uid, action }.to_data_string();
+    let press = |action| test_bot::press(Chat::Group, &data(action));
+    let five = DelayMinutes::new(5);
+
+    let answer = bot.send(press(CleanupAction::Pick(MessageGroup::Report))).await;
+    assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
+    assert_eq!(stored_report_delay(&bot).await, None);
+
+    bot.send(press(CleanupAction::SetConfirmed(MessageGroup::Report, five))).await;
+    bot.send(press(CleanupAction::Follow(MessageGroup::Report))).await;
+    assert_eq!(stored_report_delay(&bot).await, None, "the group isn't left to the bot");
+
+    bot.send(press(CleanupAction::Inline(true))).await;
+    assert_eq!(stored_inline(&bot).await, Some(true));
+
+    let stranger = test_bot::other_user(OPPONENT_UID, OPPONENT_NAME);
+    let answer = bot.send(test_bot::press_by(Chat::Group, 1, &data(CleanupAction::Reset), stranger)).await;
+    assert_eq!(test_bot::alerts(&answer), [t!("inline.callback.errors.another_user", locale = "en")]);
+    assert_eq!(stored_inline(&bot).await, Some(true), "another member reset the settings");
+
+    bot.send(press(CleanupAction::Reset)).await;
+    assert_eq!(stored_inline(&bot).await, None);
+    let answer = bot.send(press(CleanupAction::Back)).await;
+    assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
+}
+
+/// Whether the group chose to shrink its inline messages, if it chose at all.
+async fn stored_inline(bot: &TestBot) -> Option<bool> {
+    sqlx::query_scalar!(
+            r#"SELECT (settings -> 'cleanup' ->> 'inline')::bool AS "inline" FROM Chats WHERE chat_id = $1"#,
+            GROUP_ID)
+        .fetch_optional(&bot.db)
+        .await.expect("couldn't read the settings")
+        .flatten()
 }
 
 /// The minutes the group chose for its reports, if it chose any.

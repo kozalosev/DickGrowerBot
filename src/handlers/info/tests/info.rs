@@ -1,4 +1,5 @@
 use rust_i18n::t;
+use serde_json::{json, Value};
 use teloxide::types::InlineKeyboardButtonKind;
 use crate::domain::objects::AuctionLink;
 use crate::domain::primitives::{LanguageCode, StartParameter, Username};
@@ -6,6 +7,7 @@ use domain_types::literal;
 use reqwest::Url;
 use crate::config::AppConfig;
 use crate::handlers::HandlerImplResult;
+use crate::test_bot::{default_answer, message, texts, Chat, TestBot};
 use super::{build, InfoCommands, RESET, VOUCHER};
 
 const LANGUAGES: [&str; 6] = ["en", "ru", "it", "fa", "zh", "zh-TW"];
@@ -115,6 +117,32 @@ fn donate_links_to_the_donation_page_when_there_is_one() {
 
     let without = build(InfoCommands::Donate, &AppConfig::default(), &language("en"));
     assert!(without.keyboard().is_none());
+}
+
+/// A command about the leaderboard is answered in a group only, and `/reset` to an administrator
+/// only.
+#[tokio::test]
+async fn the_leaderboard_commands_answer_in_a_group_and_reset_only_to_admins() {
+    let bot = TestBot::start(AppConfig::default()).await;
+    let not_group_chat = t!("errors.not_group_chat", locale = "en");
+    for command in ["/voucher", "/reset"] {
+        let answer = bot.send(message(Chat::Private, command)).await;
+        assert_eq!(texts(&answer), [not_group_chat.as_ref()], "{command} answered in private");
+    }
+
+    let english = LanguageCode::default();
+    let answer = bot.send(message(Chat::Group, "/voucher")).await;
+    assert_eq!(texts(&answer), [VOUCHER.get(&english)]);
+    let answer = bot.send(message(Chat::Group, "/reset")).await;
+    assert_eq!(texts(&answer), [RESET.get(&english)]);
+
+    let no_admins = |method: &str, body: &Value| match method {
+        "GetChatAdministrators" => json!({ "ok": true, "result": [] }),
+        _ => default_answer(method, body),
+    };
+    let bot = TestBot::answering(AppConfig::default(), no_admins).await;
+    let answer = bot.send(message(Chat::Group, "/reset")).await;
+    assert_eq!(texts(&answer), [t!("commands.reset.errors.admins_only", locale = "en")]);
 }
 
 fn language(lang: &str) -> LanguageCode {
