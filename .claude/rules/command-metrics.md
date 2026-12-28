@@ -48,5 +48,6 @@ too.
 
 A new command that can refuse gets a `RejectionCounter` with its reasons, adding to
 `RejectionReason` only a refusal no other command gives, and joins the `LazyLock::force` list in
-`metrics::force_registration`.
+`metrics::force_registration`. `every_declared_metric_is_exported_from_the_start` fails for a static
+left out of it, unless it is one of the few listed there as lazy on purpose.
 

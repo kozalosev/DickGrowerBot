@@ -17,6 +17,7 @@ use crate::domain::objects::CompetitorBotKind;
 use crate::domain::primitives::{SupportedLanguage, Username};
 use crate::errors::flood::FloodWaitAnswer;
 use crate::errors::moot::Moot;
+use crate::handlers::ActivationOutcome;
 use crate::repo::{BroadcastState, ChatMigrationOutcome, DeletionState, MessageKind};
 
 /// Additional metrics of our own are registered into this registry by the constructors below.
@@ -126,8 +127,8 @@ pub static CMD_SUPPORT_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("support", &[RejectionReason::FeatureDisabled, RejectionReason::TooOften]));
 pub static CMD_PROMO: LazyLock<DeepLinkedCommandsCounters> = LazyLock::new(||
     DeepLinkedCommandsCounters::new("command_promo_usage_total", "count of /promo invocations and successes"));
-pub static PROMO_ATTEMPTS: LazyLock<CounterVec> = LazyLock::new(||
-    CounterVec::new("promo_activation_attempts_total", "count of promo code activation attempts typed or followed by a user, by what became of them: success, confirmation (asked to confirm a code that shrinks), invalid_format, or the reason the code was refused", &["outcome"]));
+pub static PROMO_ATTEMPTS: LazyLock<PromoAttemptCounter> = LazyLock::new(||
+    PromoAttemptCounter::new("promo_activation_attempts_total", "count of promo code activation attempts typed or followed by a user, by what became of them: success, confirmation (asked to confirm a code that shrinks), invalid_format, or the reason the code was refused"));
 pub static PROMO_ATTEMPT_USERS: LazyLock<ThresholdCurve> = LazyLock::new(||
     ThresholdCurve::new("promo_attempt_users_total", "count of users who reached this many promo code attempts within SPAM_LIMIT_PROMO_WINDOW. reached=\"1\" is everyone who tried; the share of it at a higher threshold is the share who needed that many attempts or more. Nothing is counted while SPAM_LIMIT_PROMO_REQUESTS is 0",
         &[1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 50, 100]));
@@ -286,6 +287,11 @@ pub fn register_db_pool_collector(pool: sqlx::Pool<sqlx::Postgres>) {
 /// spawned, so `/metrics` lists only the tasks this process actually runs. The webhook server and
 /// the polling dispatcher are never both in use, and the cache sweeper runs only when the values
 /// are kept in this process.
+///
+/// So are the gauges and batch sizes of the two workers, the self-destruction and the regular
+/// shrink broadcast: they appear once their worker starts. A heartbeat forced at zero would read as
+/// a worker stuck since 1970 and fire its alert wherever the worker is off. A startup check that
+/// didn't run has no series either, and a panic's location isn't known in advance.
 fn force_registration() {
     LazyLock::force(&INLINE_COUNTER);
     LazyLock::force(&CMD_START_COUNTER);
@@ -355,6 +361,9 @@ fn force_registration() {
     LazyLock::force(&TELEGRAM_THROTTLE_QUEUE_FULL);
     LazyLock::force(&TELEGRAM_THROTTLE_WAIT);
     LazyLock::force(&UNEXPECTED_TELEGRAM_IDS);
+    LazyLock::force(&DISPATCHER_BACKLOGS);
+    LazyLock::force(&DISPATCHER_BACKLOGGED_QUEUES);
+    LazyLock::force(&BROADCAST_LANGUAGE_TALLY);
 
     LazyLock::force(&DB_POOL_CONNECTIONS_OPENED);
     LazyLock::force(&DB_POOL_IDLE_SECONDS);
@@ -1055,6 +1064,23 @@ impl AnnouncementCounter {
     /// Record one announcement shown to a recipient of the given language.
     pub fn record(&self, lang: SupportedLanguage) {
         self.0.counter(&[&lang.to_string()]).inc()
+    }
+}
+
+/// Counts the promo code activation attempts by their outcome, every outcome at zero from the start.
+pub struct PromoAttemptCounter(CounterVec);
+
+impl PromoAttemptCounter {
+    fn new(name: &str, help: &str) -> Self {
+        let vec = CounterVec::new(name, help, &["outcome"]);
+        for outcome in ActivationOutcome::iter() {
+            vec.counter(&[outcome.into()]);
+        }
+        Self(vec)
+    }
+
+    pub fn record(&self, outcome: ActivationOutcome) {
+        self.0.counter(&[outcome.into()]).inc()
     }
 }
 

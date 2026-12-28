@@ -47,9 +47,9 @@ pub type PromoCodeDialogue = Dialogue<PromoCommandState, CachedDialogueStorage<P
 
 /// What became of one activation attempt. The refusals are named as the translations of their
 /// answers are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, strum_macros::Display, strum_macros::IntoStaticStr)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum_macros::Display, strum_macros::IntoStaticStr, strum_macros::EnumIter)]
 #[strum(serialize_all = "snake_case")]
-enum ActivationOutcome {
+pub enum ActivationOutcome {
     Success,
     /// Asked to confirm a code that shrinks.
     Confirmation,
@@ -318,7 +318,7 @@ async fn activate(
 }
 
 fn record_attempt(outcome: ActivationOutcome) {
-    metrics::PROMO_ATTEMPTS.inc(&[outcome.into()]);
+    metrics::PROMO_ATTEMPTS.record(outcome);
 }
 
 fn confirmation_buttons(code: &PromoCode, lang_code: &LanguageCode) -> Vec<CallbackButton<PromoCallbackData>> {
