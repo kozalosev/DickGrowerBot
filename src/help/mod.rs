@@ -6,7 +6,7 @@ use rust_i18n::t;
 use serde::Serialize;
 use serde_with::{serde_as, DisplayFromStr};
 use tinytemplate::TinyTemplate;
-use crate::domain::primitives::{DisplayName, LanguageCode, Percentage, Username};
+use crate::domain::primitives::{DisplayName, FloatPercentage, LanguageCode, Username};
 use crate::domain::primitives::SupportedLanguage::{EN, RU, IT, FA, ZH};
 
 static EN_HELP: &str = include_str!("en.html");
@@ -61,7 +61,8 @@ pub struct Context {
     pub shrink_enabled: bool,
     #[serde_as(as = "Option<DisplayFromStr>")]
     pub auction_bot: Option<Username>,
-    pub help_pussies_percentage: Percentage,
+    #[serde_as(as = "DisplayFromStr")]
+    pub help_pussies_percentage: FloatPercentage,
     pub streak_bonus_grades: String,
 }
 

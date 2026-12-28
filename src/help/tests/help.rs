@@ -1,5 +1,5 @@
 use domain_types::literal;
-use crate::domain::primitives::{LanguageCode, Percentage, Username};
+use crate::domain::primitives::{FloatPercentage, LanguageCode, Username};
 use crate::help::{render_help_messages, Context};
 
 #[test]
@@ -62,7 +62,7 @@ fn context() -> Context {
         cleanup_enabled: true,
         shrink_enabled: true,
         auction_bot: Some(literal!(Username = "DickAuctionBot")),
-        help_pussies_percentage: literal!(Percentage = 0),
+        help_pussies_percentage: literal!(FloatPercentage = 0.0),
         streak_bonus_grades: "2, 4, 8, 16, 32".to_owned(),
     }
 }

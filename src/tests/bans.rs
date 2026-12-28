@@ -64,6 +64,23 @@ async fn the_listening_task_applies_a_ban_by_itself() {
     }
 }
 
+/// The timer applies a ban and its end with no notification heard, which is what covers one sent
+/// while the listener was reconnecting.
+#[tokio::test]
+async fn the_timer_applies_a_ban_without_the_listener() {
+    let db = fresh_db().await;
+    let users = Users::new(db.clone());
+    users.create_or_update(USER_ID, NAME, None)
+        .await.expect("couldn't create the user");
+    let list = BanList::load(users).await;
+    list.spawn_refresh_task(Duration::from_millis(50));
+
+    ban(&db, 7).await;
+    wait_until(|| list.banned_until(USER_ID).is_some(), "the ban never reached the list").await;
+    unban(&db).await;
+    wait_until(|| list.banned_until(USER_ID).is_none(), "the end of the ban never reached the list").await;
+}
+
 /// A ban whose time is up is no ban, and a list that can't be read again keeps the one it had.
 #[tokio::test]
 async fn a_ban_ends_on_its_date_and_survives_an_unreachable_database() {
@@ -94,6 +111,15 @@ async fn a_ban_ends_on_its_date_and_survives_an_unreachable_database() {
 
 /// The next notification, or a failure saying none came. Waits on the thing itself rather than
 /// asking repeatedly whether it has happened yet.
+/// Waits for `done` to hold, failing the test past the [`DEADLINE`].
+async fn wait_until(done: impl Fn() -> bool, failure: &str) {
+    let deadline = tokio::time::Instant::now() + DEADLINE;
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "{failure}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 async fn next_notification(listener: &mut PgListener) -> String {
     tokio::time::timeout(DEADLINE, listener.recv())
         .await.expect("no notification arrived before the deadline")

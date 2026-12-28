@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/privacy.rs"]
+mod tests;
+
 use teloxide::macros::BotCommands;
 use teloxide::prelude::Message;
 use crate::errors::unreachable::is_failure;
