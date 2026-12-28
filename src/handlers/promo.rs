@@ -2,7 +2,6 @@
 #[path = "tests/promo.rs"]
 mod tests;
 
-use autometrics::autometrics;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rust_i18n::t;
@@ -23,6 +22,7 @@ use crate::{metrics, reply_html, repo};
 use crate::domain::primitives::{AffectedRows, LanguageCode, PromoBonus, PromoCode, UserId};
 use crate::rate_limit::{Exceeded, RateLimiter};
 use crate::repo::ActivationError;
+use crate::instrumentation::{autometrics, span};
 
 pub(crate) const PROMO_START_PARAM_PREFIX: &str = "promo-";
 
@@ -103,7 +103,7 @@ struct PromoCodeActivationResult {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn promo_cmd_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -135,7 +135,7 @@ pub async fn promo_cmd_handler(
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn promo_requested_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -167,7 +167,7 @@ pub fn promo_inline_filter(InlineQuery { query, .. }: InlineQuery) -> bool {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn promo_inline_handler(bot: ThrottledBot, query: InlineQuery, deps: HandlerDeps) -> HandlerResult {
     let HandlerDeps { lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
@@ -196,7 +196,7 @@ pub fn promo_callback_filter(query: CallbackQuery) -> bool {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn promo_callback_handler(bot: ThrottledBot, query: CallbackQuery, deps: HandlerDeps) -> HandlerResult {
     let HandlerDeps { repos, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;

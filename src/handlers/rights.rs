@@ -11,7 +11,6 @@
 #[path = "tests/rights.rs"]
 mod tests;
 
-use autometrics::autometrics;
 use teloxide::types::{ChatId, ChatMember, ChatMemberKind, ChatMemberUpdated};
 use std::time::Duration;
 use crate::cache::{Cache, CacheKey};
@@ -20,6 +19,7 @@ use crate::domain::primitives::chat::{ChatIdKind, TelegramChatId};
 use crate::errors::flat::flat;
 use crate::metrics;
 use crate::repo::Repositories;
+use crate::instrumentation::{autometrics, span};
 
 /// Keyed by chat, because the right is granted per chat.
 #[derive(derive_more::Display)]
@@ -78,7 +78,7 @@ pub async fn inline_removal(cache: &Cache, chat_id: ChatId) -> InlineRemoval {
 /// Only a change is worth a log line. `my_chat_member` arrives when the bot is added, promoted,
 /// demoted or removed, so the write is rare whatever the bot's traffic.
 #[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = upd.chat.id.0))]
+#[span(skip_all, fields(chat_id = upd.chat.id.0))]
 pub async fn remember_bot_rights(upd: ChatMemberUpdated, cache: Cache, config: AppConfig, repos: Repositories) {
     let Some(may_delete) = right_to_remember(&upd) else {
         return

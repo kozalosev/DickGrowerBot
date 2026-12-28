@@ -1,4 +1,3 @@
-use autometrics::autometrics;
 use std::sync::{Arc, RwLock};
 use sqlx::{Pool, Postgres};
 use crate::repo::{at_most_one_row_updated, ensure_only_one_row_updated, ChatIdKind};
@@ -7,6 +6,7 @@ use crate::domain::objects::Announcement;
 use crate::domain::primitives::{Counter, LanguageCode, SupportedLanguage, TextHash};
 use crate::domain::primitives::chat::InternalChatId;
 use crate::errors::details::{DetailedContext, Details};
+use crate::instrumentation::{autometrics, span};
 
 #[derive(Clone)]
 pub struct Announcements {
@@ -26,7 +26,7 @@ impl Announcements {
     /// the reason and returns an empty config.
     // Called only from the SIGHUP handler, which Windows doesn't have.
     #[cfg_attr(not(unix), allow(dead_code))]
-    #[tracing::instrument(skip_all, fields(path = %path))]
+    #[span(skip_all, fields(path = %path))]
     pub fn reload(&self, path: &str) {
         let fresh = config::AnnouncementsConfig::load(path);
         let mut storage = match self.announcements.write() {
@@ -42,7 +42,7 @@ impl Announcements {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, lang_code = %lang_code))]
+    #[span(skip_all, fields(chat_id = %chat_id, lang_code = %lang_code))]
     pub async fn get_new(&self, chat_id: &ChatIdKind, lang_code: &LanguageCode) -> anyhow::Result<Option<String>> {
         let (announcement, max_shows) = {
             let config = match self.announcements.read() {
@@ -83,7 +83,7 @@ impl Announcements {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id_kind, lang_code = %lang_code))]
+    #[span(skip_all, fields(chat_id = %chat_id_kind, lang_code = %lang_code))]
     async fn get_announcement(&self, chat_id_kind: &ChatIdKind, lang_code: &LanguageCode) -> anyhow::Result<Option<Announcement>> {
         sqlx::query_as!(Announcement,
             r#"SELECT chat_id AS "chat_id: InternalChatId", hash, times_shown AS "times_shown: Counter" FROM Announcements
@@ -97,7 +97,7 @@ impl Announcements {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id_kind, lang_code = %lang_code))]
+    #[span(skip_all, fields(chat_id = %chat_id_kind, lang_code = %lang_code))]
     /// Whether the announcement was created: a chat that isn't in `Chats` yet gets none.
     async fn create_announcement(
         &self,
@@ -119,7 +119,7 @@ impl Announcements {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(internal_chat_id = %chat_id, lang_code = %lang_code))]
+    #[span(skip_all, fields(internal_chat_id = %chat_id, lang_code = %lang_code))]
     async fn increment_times_shown(&self, chat_id: InternalChatId, lang_code: &LanguageCode) -> anyhow::Result<()> {
         sqlx::query!("UPDATE Announcements SET times_shown = times_shown + 1 WHERE chat_id = $1 AND language = $2",
                 chat_id as InternalChatId, lang_code.to_supported_language() as SupportedLanguage)
@@ -132,7 +132,7 @@ impl Announcements {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(internal_chat_id = %chat_id, lang_code = %lang_code))]
+    #[span(skip_all, fields(internal_chat_id = %chat_id, lang_code = %lang_code))]
     async fn update_announcement(&self, chat_id: InternalChatId, lang_code: &LanguageCode, hash: &TextHash) -> anyhow::Result<()> {
         sqlx::query!("UPDATE Announcements SET hash = $3, times_shown = 1 WHERE chat_id = $1 AND language = $2",
                 chat_id as InternalChatId, lang_code.to_supported_language() as SupportedLanguage, hash as &TextHash)

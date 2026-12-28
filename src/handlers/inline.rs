@@ -2,7 +2,6 @@
 #[path = "tests/inline.rs"]
 mod tests;
 
-use autometrics::autometrics;
 use rustc_hash::FxHashSet;
 use std::fmt::Debug;
 use std::str::FromStr;
@@ -30,6 +29,7 @@ use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
 use crate::handlers::utils::Incrementor;
 use crate::metrics;
 use crate::repo::{NoChatIdError, Repositories};
+use crate::instrumentation::{autometrics, span};
 
 #[derive(Debug, strum_macros::Display, EnumIter, EnumString)]
 #[strum(serialize_all = "snake_case")]
@@ -187,7 +187,7 @@ static EXTERNAL_VARIANTS: LazyLock<ExternalVariants> = LazyLock::new(|| External
 ]));
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn inline_handler(
     bot: ThrottledBot,
     query: InlineQuery,
@@ -253,7 +253,7 @@ pub async fn inline_handler(
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(uid = result.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(uid = result.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn inline_chosen_handler(
     bot: ThrottledBot,
     result: ChosenInlineResult,
@@ -304,7 +304,7 @@ pub async fn inline_chosen_handler(
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn inline_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,

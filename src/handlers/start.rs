@@ -2,7 +2,6 @@
 #[path = "tests/start.rs"]
 mod tests;
 
-use autometrics::autometrics;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use teloxide::macros::BotCommands;
@@ -15,6 +14,7 @@ use crate::config::MessageGroup::Notice;
 use crate::domain::primitives::{PromoCode, DisplayName};
 use crate::help::HelpContainer;
 use crate::rate_limit::RateLimiter;
+use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]
 #[command(rename_rule = "lowercase")]
@@ -23,7 +23,7 @@ pub enum StartCommands {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn start_cmd_handler(
     bot: ThrottledBot,
     msg: Message,

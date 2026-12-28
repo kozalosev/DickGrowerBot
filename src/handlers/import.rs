@@ -3,7 +3,6 @@
 mod tests;
 
 use std::sync::LazyLock;
-use autometrics::autometrics;
 use ahash::AHashSet;
 use rustc_hash::FxHashSet;
 use anyhow::{anyhow, bail};
@@ -21,6 +20,7 @@ use crate::handlers::{HandlerDeps, HandlerResult, reply_html};
 use crate::{metrics, reply_html, repo};
 use crate::domain::objects::{ExternalUser, CompetitorBotKind};
 use crate::domain::primitives::{DisplayName, LanguageCode, Length, UserId as DomainUserId, Username};
+use crate::instrumentation::{autometrics, span};
 
 const MAX_MEMBERS_FOR_IMPORT: usize = 10;
 
@@ -113,7 +113,7 @@ enum ImportError {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn import_cmd_handler(
     bot: ThrottledBot,
     bot_info: Me,
@@ -222,7 +222,7 @@ fn import_error_text(error: ImportError, lang_code: &LanguageCode) -> String {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(msg)))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(msg)))]
 async fn check_message(
     bot: &ThrottledBot,
     bot_id: UserId,
@@ -278,7 +278,7 @@ fn check_reply_source_and_text(reply: &Message) -> Option<ParseResult> {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = chat_id.0))]
+#[span(skip_all, fields(chat_id = chat_id.0))]
 async fn import_impl(repos: &repo::Repositories, chat_id: ChatId, parsed: ParseResult) -> anyhow::Result<ImportResult> {
     let top = parse_import_users(&parsed.1)?;
     let chat_id_kind = chat_id.into();

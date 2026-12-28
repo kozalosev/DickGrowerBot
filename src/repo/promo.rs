@@ -1,4 +1,3 @@
-use autometrics::autometrics;
 use std::fmt::Debug;
 use anyhow::anyhow;
 use sqlx::{FromRow, Postgres};
@@ -6,6 +5,7 @@ use crate::domain::primitives::{AffectedRows, LengthChange, PromoBonus, PromoCap
 use crate::errors::details::{DetailedContext, Details};
 use crate::repo::violates;
 use crate::repository;
+use crate::instrumentation::{autometrics, span};
 
 const PROMOCODE_ACTIVATIONS_PK: &str = "promo_code_activations_pkey";
 
@@ -73,7 +73,7 @@ repository!(Promo,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = user_id.value(), code = %code))]
+    #[span(skip_all, fields(uid = user_id.value(), code = %code))]
     pub async fn activate(&self, user_id: UserId, code: &PromoCode) -> Result<ActivationResult, ActivationError> {
         let mut tx = self.pool.begin().await?;
 
@@ -105,7 +105,7 @@ repository!(Promo,
     /// `None` for a code that `activate` would refuse: unknown, outside its window, exhausted or
     /// already activated by the user. Takes no lock and spends no capacity.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = user_id.value(), code = %code))]
+    #[span(skip_all, fields(uid = user_id.value(), code = %code))]
     pub async fn preview(&self, user_id: UserId, code: &PromoCode) -> anyhow::Result<Option<ActivationPreview>> {
         sqlx::query_as!(ActivationPreview,
             r#"SELECT pc.bonus_length as "bonus_length: PromoBonus",
@@ -136,7 +136,7 @@ repository!(Promo,
     /// UPDATE`: nothing here changes the row's key, so the weaker lock is enough and leaves room
     /// for a concurrent foreign-key check against it.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(code = %code))]
+    #[span(skip_all, fields(code = %code))]
     async fn find_code_length_and_decr_capacity(
         tx: &mut sqlx::Transaction<'_, Postgres>,
         code: &PromoCode,
@@ -167,7 +167,7 @@ repository!(Promo,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = user_id.value(), bonus = bonus.value()))]
+    #[span(skip_all, fields(uid = user_id.value(), bonus = bonus.value()))]
     async fn grow_dicks(
         tx: &mut sqlx::Transaction<'_, Postgres>,
         user_id: UserId,
@@ -185,7 +185,7 @@ repository!(Promo,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = uid.value(), code = %code, affected_chats = affected_chats.value()))]
+    #[span(skip_all, fields(uid = uid.value(), code = %code, affected_chats = affected_chats.value()))]
     async fn add_activation(
         tx: &mut sqlx::Transaction<'_, Postgres>,
         uid: UserId,

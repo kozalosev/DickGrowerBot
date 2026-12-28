@@ -1,4 +1,3 @@
-use autometrics::autometrics;
 use anyhow::Context;
 use futures::TryFutureExt;
 use domain_types::traits::SaturatingInto;
@@ -8,6 +7,7 @@ use crate::domain::objects::{Dick, DickOfDayResult, GrowthResult};
 use crate::domain::primitives::{Bet, DaysCount, LengthChange, Limit, Offset, UserId, Position, Length, DisplayName};
 use crate::domain::primitives::chat::{ChatIdPartiality, ChatIdKind, InternalChatId};
 use crate::errors::details::{DetailedContext, Details};
+use crate::instrumentation::{autometrics, span};
 use super::Chats;
 
 /// The database projection of a [`Dick`]. `position` is a `ROW_NUMBER()` (a plain `int8`),
@@ -65,7 +65,7 @@ impl Dicks {
 
     /// Starts a growth: a transaction that holds the dick's row until it is committed or dropped.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = uid.value(), chat_id = %chat_id))]
+    #[span(skip_all, fields(uid = uid.value(), chat_id = %chat_id))]
     pub async fn begin_growth(&self, uid: UserId, chat_id: &ChatIdPartiality) -> anyhow::Result<GrowthTx> {
         let internal_chat_id = self.chats.upsert_chat(chat_id).await?;
         let mut tx = self.pool.begin().await?;
@@ -111,7 +111,7 @@ impl Dicks {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = uid.value(), chat_id = %chat_id))]
+    #[span(skip_all, fields(uid = uid.value(), chat_id = %chat_id))]
     pub async fn fetch_length(&self, uid: UserId, chat_id: &ChatIdKind) -> anyhow::Result<Length> {
         sqlx::query_scalar!("SELECT d.length FROM Dicks d \
                 JOIN Chats c ON d.chat_id = c.id \
@@ -125,7 +125,7 @@ impl Dicks {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = uid.value(), chat_id = %chat_id))]
+    #[span(skip_all, fields(uid = uid.value(), chat_id = %chat_id))]
     pub async fn fetch_dick(&self, uid: UserId, chat_id: &ChatIdKind) -> anyhow::Result<Option<Dick>> {
         sqlx::query_as!(DickEntity,
             r#"SELECT length AS "length: Length", uid AS "owner_uid: UserId", name as owner_name, updated_at as grown_at, position FROM (
@@ -150,7 +150,7 @@ impl Dicks {
     /// would otherwise hand the user-service thousands of ids to look up, per chat, per night.
     /// `length DESC` is not a judgement about who counts, only the order the index is already in.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, limit = %limit))]
+    #[span(skip_all, fields(chat_id = %chat_id, limit = %limit))]
     pub async fn get_player_uids_sample(&self, chat_id: InternalChatId, limit: Limit) -> anyhow::Result<Vec<UserId>> {
         sqlx::query_scalar!(
             r#"SELECT d.uid AS "uid: UserId" FROM Dicks d
@@ -162,7 +162,7 @@ impl Dicks {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, offset = %offset, limit = %limit))]
+    #[span(skip_all, fields(chat_id = %chat_id, offset = %offset, limit = %limit))]
     pub async fn get_top(
         &self,
         chat_id: &ChatIdKind,
@@ -197,7 +197,7 @@ impl Dicks {
     /// the name of that winner read. Claiming it first also serializes two elections racing in one
     /// chat, since the second waits on the index rather than reading past it.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = user_id.value(), chat_id = %chat_id))]
+    #[span(skip_all, fields(uid = user_id.value(), chat_id = %chat_id))]
     pub async fn begin_dod(&self, chat_id: &ChatIdPartiality, user_id: UserId) -> anyhow::Result<DickOfDayIntentStatus> {
         let internal_chat_id = self.chats.upsert_chat(chat_id).await?;
 
@@ -221,7 +221,7 @@ impl Dicks {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = user_id.value(), chat_id = %chat_id, length = %length))]
+    #[span(skip_all, fields(uid = user_id.value(), chat_id = %chat_id, length = %length))]
     pub async fn check_dick(&self, chat_id: &ChatIdKind, user_id: UserId, length: Bet) -> anyhow::Result<bool> {
         sqlx::query_scalar!(r#"SELECT length >= $3 AS "enough!" FROM Dicks d
                 JOIN Chats c ON d.chat_id = c.id
@@ -237,7 +237,7 @@ impl Dicks {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(from = from.value(), to = to.value(), chat_id = %chat_id, length = %length))]
+    #[span(skip_all, fields(from = from.value(), to = to.value(), chat_id = %chat_id, length = %length))]
     pub async fn move_length(
         &self,
         chat_id: &ChatIdPartiality,
@@ -268,7 +268,7 @@ impl Dicks {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(internal_chat_id = %chat_id_internal, uid = user_id.value(), change = %change))]
+    #[span(skip_all, fields(internal_chat_id = %chat_id_internal, uid = user_id.value(), change = %change))]
     async fn move_length_for_one_user(
         tx: &mut Transaction<'_, Postgres>,
         chat_id_internal: InternalChatId,
@@ -286,7 +286,7 @@ impl Dicks {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(internal_chat_id = %chat_id_internal, uid = uid.value()))]
+    #[span(skip_all, fields(internal_chat_id = %chat_id_internal, uid = uid.value()))]
     async fn get_position_in_top(
         &self,
         chat_id_internal: InternalChatId,
@@ -296,7 +296,7 @@ impl Dicks {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(internal_chat_id = %chat_id_internal, uid = uid.value()))]
+    #[span(skip_all, fields(internal_chat_id = %chat_id_internal, uid = uid.value()))]
     async fn get_position_in_top_internal<'c, E>(
         executor: E,
         enabled: bool,
@@ -324,7 +324,7 @@ impl Dicks {
     }
     
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = user_id.value(), chat_id = %chat_id, change = %change))]
+    #[span(skip_all, fields(uid = user_id.value(), chat_id = %chat_id, change = %change))]
     pub async fn grow_no_attempts_check(
         &self,
         chat_id: &ChatIdKind,
@@ -342,7 +342,7 @@ impl Dicks {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(internal_chat_id = %chat_id_internal, uid = user_id.value(), bonus = %bonus))]
+    #[span(skip_all, fields(internal_chat_id = %chat_id_internal, uid = user_id.value(), bonus = %bonus))]
     pub(super) async fn grow_no_attempts_check_internal<'c, E>(
         executor: E,
         chat_id_internal: InternalChatId,
@@ -381,7 +381,7 @@ impl Dicks {
 
     /// Crowns `user_id`, unless the chat already has a winner today — which is what `false` means.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(internal_chat_id = %chat_id_internal, uid = user_id.value()))]
+    #[span(skip_all, fields(internal_chat_id = %chat_id_internal, uid = user_id.value()))]
     async fn claim_the_day(
         tx: &mut Transaction<'_, Postgres>,
         chat_id_internal: InternalChatId,
@@ -403,7 +403,7 @@ impl Dicks {
     /// the query beside it share one snapshot, so a row the winning election committed after ours
     /// began would be invisible to a `SELECT` in the same statement.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(internal_chat_id = %chat_id_internal))]
+    #[span(skip_all, fields(internal_chat_id = %chat_id_internal))]
     async fn get_dod_winner_name(&self, chat_id_internal: InternalChatId) -> anyhow::Result<DisplayName> {
         sqlx::query_scalar!(
             r#"SELECT u.name AS "name: DisplayName" FROM Dick_of_Day dod
@@ -450,7 +450,7 @@ impl GrowthTx {
     /// **The once-a-day rule lives in this statement and nowhere else.** An attempt is spent only on
     /// a growth that needs one — the day's first is free whatever the caller has bought.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = self.key.uid.value(), internal_chat_id = %self.key.chat_id, increment = %increment))]
+    #[span(skip_all, fields(uid = self.key.uid.value(), internal_chat_id = %self.key.chat_id, increment = %increment))]
     pub async fn commit_growth(mut self, increment: LengthChange) -> anyhow::Result<Option<GrowthResult>> {
         let DickKey { uid, chat_id, .. } = self.key;
         let new_length = sqlx::query_scalar!(
@@ -480,7 +480,7 @@ impl GrowthTx {
 
     /// Grows the winner of the day by `bonus`. A chat member without a dick can't win.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = self.key.uid.value(), internal_chat_id = %self.key.chat_id, bonus = %bonus))]
+    #[span(skip_all, fields(uid = self.key.uid.value(), internal_chat_id = %self.key.chat_id, bonus = %bonus))]
     pub async fn commit_dod(mut self, bonus: LengthChange) -> anyhow::Result<DickOfDayResult> {
         let DickKey { uid, chat_id, .. } = self.key;
         let Some(new_length) = Dicks::grow_no_attempts_check_internal(&mut *self.tx, chat_id, uid, bonus).await? else {

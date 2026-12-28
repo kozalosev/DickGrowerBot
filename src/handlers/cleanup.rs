@@ -5,7 +5,6 @@ mod tests;
 use std::borrow::Cow;
 use std::time::Duration;
 use std::vec as row;
-use autometrics::autometrics;
 use anyhow::anyhow;
 use itertools::Itertools;
 use rust_i18n::t;
@@ -28,6 +27,7 @@ use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, EditMessageReqParamsKind, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::metrics;
+use crate::instrumentation::{autometrics, span};
 
 /// Three fit a row at every language's button widths; a fourth starts wrapping the labels.
 const DELAYS_PER_ROW: usize = 3;
@@ -46,7 +46,7 @@ impl PublishedCommands for CleanupCommands {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn cleanup_cmd_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -87,7 +87,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn cleanup_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,

@@ -13,6 +13,7 @@ use crate::errors::flat::flat;
 use crate::handlers::checks::is_our_command;
 use crate::domain::objects::BotNames;
 use crate::repo::Repositories;
+use crate::instrumentation::span;
 
 /// The chat and its title, when the message is worth taking the title from.
 pub fn title_to_remember(msg: Message, names: BotNames) -> Option<(TelegramChatId, ChatTitle)> {
@@ -31,7 +32,7 @@ pub async fn remember_member_chat_title(repos: Repositories, upd: ChatMemberUpda
     }
 }
 
-#[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+#[span(skip_all, fields(chat_id = %chat_id))]
 async fn store(repos: &Repositories, chat_id: TelegramChatId, title: ChatTitle) {
     match repos.chats.set_title(&chat_id, &title).await {
         Ok(true) => tracing::debug!("the chat's title changed"),

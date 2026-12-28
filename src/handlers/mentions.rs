@@ -4,7 +4,6 @@ mod tests;
 
 use std::borrow::Cow;
 use anyhow::anyhow;
-use autometrics::autometrics;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
 use teloxide::payloads::AnswerCallbackQuerySetters;
@@ -22,6 +21,7 @@ use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, get_full_name, get_username};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::{metrics, reply_html, reply_html_ephemeral};
+use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]
 #[command(rename_rule = "lowercase")]
@@ -39,7 +39,7 @@ impl PublishedCommands for MentionsCommands {
 /// In a private chat, shows the user's mention setting for every chat with a button to flip it.
 /// In a group, answers with a hint.
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn mentions_cmd_handler(bot: ThrottledBot, msg: Message, deps: HandlerDeps) -> HandlerResult {
     let HandlerDeps { repos, self_destruction, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
@@ -69,7 +69,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn mentions_callback_handler(bot: ThrottledBot, query: CallbackQuery, deps: HandlerDeps) -> HandlerResult {
     let HandlerDeps { repos, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;

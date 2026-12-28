@@ -67,6 +67,9 @@ Where a test goes is in *Feature-oriented handler/repo pairing* below. `test_bot
 a whole update through the dispatcher (see `dispatcher.md`), and `repo/test/` holds the
 repositories' fixtures.
 
+`#[autometrics]` and `#[span]`, which is `tracing::instrument`, are imported from
+`crate::instrumentation`, or the coverage can't see the function's body (see `observability.md`).
+
 ### Adding a new environment variable
 
 **Reading the variable in `config/` is only the first of four places.** A variable that works locally

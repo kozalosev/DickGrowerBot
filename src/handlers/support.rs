@@ -13,7 +13,6 @@ use std::borrow::Cow;
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use autometrics::autometrics;
 use derive_more::Display;
 use rust_i18n::t;
 use teloxide::RequestError;
@@ -38,6 +37,7 @@ use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackD
 use crate::handlers::utils::get_full_name;
 use crate::{metrics, reply_html};
 use crate::metrics::{RejectableOutcome, RejectionReason, StartupCheck};
+use crate::instrumentation::{autometrics, span};
 
 /// One request per user per minute. A `const` rather than an environment variable: the knob is too
 /// small to be worth a line in every deployment file.
@@ -294,7 +294,7 @@ pub fn support_callback_filter(query: CallbackQuery) -> bool {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg)))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg)))]
 pub async fn support_reply_handler(bot: ThrottledBot, msg: Message, recipient: SupportRecipient) -> HandlerResult {
     let SupportRecipient { chat_id, lang_code, ticket } = recipient;
     let keyboard = InlineKeyboardMarkup::new([[InlineKeyboardButton::callback(
@@ -314,7 +314,7 @@ pub async fn support_reply_handler(bot: ThrottledBot, msg: Message, recipient: S
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(uid = %query.from.id))]
+#[span(skip_all, fields(uid = %query.from.id))]
 pub async fn support_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
@@ -331,7 +331,7 @@ pub async fn support_callback_handler(
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn support_cmd_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -361,7 +361,7 @@ pub async fn support_cmd_handler(
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn support_requested_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -373,7 +373,7 @@ pub async fn support_requested_handler(
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn support_follow_up_handler(
     bot: ThrottledBot,
     msg: Message,

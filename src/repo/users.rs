@@ -1,16 +1,16 @@
-use autometrics::autometrics;
 use anyhow::Context;
 use crate::domain::objects::{BannedUser, User};
 use crate::domain::primitives::{BonusPercent, DaysCount, Ratio, UserId, DisplayName, Username};
 use crate::errors::details::DetailedContext;
 use crate::repo::ChatIdKind;
 use crate::repository;
+use crate::instrumentation::{autometrics, span};
 use domain_types::literal;
 
 repository!(Users,
     /// A username is taken off whoever held it before, since it now belongs to this user.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = user_id.value(), name = %name))]
+    #[span(skip_all, fields(uid = user_id.value(), name = %name))]
     pub async fn create_or_update(
         &self,
         user_id: UserId,
@@ -43,7 +43,7 @@ repository!(Users,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn get_chat_members(&self, chat_id: &ChatIdKind) -> anyhow::Result<Vec<User>> {
         sqlx::query_as!(User,
             r#"SELECT u.uid AS "uid: UserId", name AS "name: DisplayName", created_at FROM Users u
@@ -59,7 +59,7 @@ repository!(Users,
     /// The member of the chat last seen with this username, ignoring case. A member is whoever has a
     /// dick there.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, username = %username))]
+    #[span(skip_all, fields(chat_id = %chat_id, username = %username))]
     pub async fn find_chat_member_by_username(
         &self,
         chat_id: &ChatIdKind,
@@ -80,7 +80,7 @@ repository!(Users,
     /// The player last seen with this username, ignoring case, in any chat. A player is whoever has
     /// a dick somewhere.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(username = %username))]
+    #[span(skip_all, fields(username = %username))]
     pub async fn find_player_by_username(&self, username: &Username) -> anyhow::Result<Option<User>> {
         sqlx::query_as!(User,
             r#"SELECT uid AS "uid: UserId", name AS "name: DisplayName", created_at FROM Users u
@@ -93,7 +93,7 @@ repository!(Users,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn get_random_active_member(
         &self,
         chat_id: &ChatIdKind,
@@ -113,7 +113,7 @@ repository!(Users,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, rich_exclusion_ratio = rich_exclusion_ratio.value()))]
+    #[span(skip_all, fields(chat_id = %chat_id, rich_exclusion_ratio = rich_exclusion_ratio.value()))]
     pub async fn get_random_active_poor_member(
         &self,
         chat_id: &ChatIdKind,
@@ -144,7 +144,7 @@ repository!(Users,
     /// length, from 1 for the longest to `1 + poorest_bonus` for the shortest, and is divided by
     /// one plus the member's wins of the last `recent_wins_days` days.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn get_random_active_member_with_poor_in_priority(
         &self,
         chat_id: &ChatIdKind,
@@ -193,7 +193,7 @@ repository!(Users,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = user_id.value()))]
+    #[span(skip_all, fields(uid = user_id.value()))]
     pub async fn get_user(&self, user_id: UserId) -> anyhow::Result<Option<User>> {
         sqlx::query_as!(User, r#"SELECT uid AS "uid: UserId", name AS "name: DisplayName", created_at FROM Users WHERE uid = $1"#, user_id as UserId)
             .fetch_optional(&self.pool)
@@ -204,7 +204,7 @@ repository!(Users,
     /// Every user whose ban is still running. The list is tiny, so the bot keeps the whole of it
     /// in memory instead of asking the database about each user separately.
     #[autometrics]
-    #[tracing::instrument(skip_all)]
+    #[span(skip_all)]
     pub async fn get_banned(&self) -> anyhow::Result<Vec<BannedUser>> {
         sqlx::query_as!(BannedUser,
             r#"SELECT uid AS "uid: UserId", banned_until AS "banned_until!"
@@ -216,7 +216,7 @@ repository!(Users,
 ,
     /// The user's mention setting for every chat; `true` when unset.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = user_id.value()))]
+    #[span(skip_all, fields(uid = user_id.value()))]
     pub async fn get_shrink_mentions_enabled(&self, user_id: UserId) -> anyhow::Result<bool> {
         sqlx::query_scalar!(
                 "SELECT (settings->>'shrink_mentions_enabled')::bool FROM Users WHERE uid = $1",
@@ -228,7 +228,7 @@ repository!(Users,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = user_id.value(), enabled))]
+    #[span(skip_all, fields(uid = user_id.value(), enabled))]
     pub async fn set_shrink_mentions_enabled(&self, user_id: UserId, enabled: bool) -> anyhow::Result<()> {
         sqlx::query!(
                 "UPDATE Users SET settings = jsonb_set(settings, '{shrink_mentions_enabled}', to_jsonb($2::bool))

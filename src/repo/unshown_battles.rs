@@ -1,8 +1,8 @@
 use anyhow::Context;
-use autometrics::autometrics;
 use crate::domain::primitives::chat::{InlineMessageId, TelegramChatId, TelegramMessageId};
 use crate::repo::DeletionTarget;
 use crate::repository;
+use crate::instrumentation::{autometrics, span};
 
 /// The result of a battle that Telegram didn't let the bot put on its message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub struct UnshownBattleResult {
 
 repository!(UnshownBattleResults,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(target = ?target))]
+    #[span(skip_all, fields(target = ?target))]
     pub async fn get(&self, target: &DeletionTarget) -> anyhow::Result<Option<UnshownBattleResult>> {
         let (chat_id, message_id, inline_message_id) = target.columns();
         sqlx::query_as!(UnshownBattleResult,
@@ -30,7 +30,7 @@ repository!(UnshownBattleResults,
 
     /// Keeps the first result of a message: a message has one battle.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(target = ?target))]
+    #[span(skip_all, fields(target = ?target))]
     pub async fn store(&self, target: &DeletionTarget, result: &UnshownBattleResult) -> anyhow::Result<()> {
         let (chat_id, message_id, inline_message_id) = target.columns();
         sqlx::query!(
@@ -46,7 +46,7 @@ repository!(UnshownBattleResults,
     },
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(target = ?target))]
+    #[span(skip_all, fields(target = ?target))]
     pub async fn forget(&self, target: &DeletionTarget) -> anyhow::Result<()> {
         let (chat_id, message_id, inline_message_id) = target.columns();
         sqlx::query!(

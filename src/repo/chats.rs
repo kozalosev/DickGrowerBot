@@ -2,7 +2,6 @@
 #[path = "tests/chats.rs"]
 mod tests;
 
-use autometrics::autometrics;
 use std::str::FromStr;
 use anyhow::Context;
 use sqlx::{Postgres, Transaction};
@@ -13,6 +12,7 @@ use crate::domain::primitives::chat::{ChatIdFull, ChatIdKind, ChatIdPartiality, 
 use crate::errors::details::{DetailedContext, Details};
 use crate::repo::ensure_only_one_row_updated;
 use crate::{error, repository};
+use crate::instrumentation::{autometrics, span};
 
 /// The one key of the `cleanup` object that isn't a message group. A group can never be called
 /// this, so the two live side by side.
@@ -140,7 +140,7 @@ impl TryInto<ChatIdPartiality> for Chat {
 
 repository!(Chats, with_feature_toggles,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn get_chat(&self, chat_id: ChatIdKind) -> anyhow::Result<Option<Chat>> {
         sqlx::query_as!(Chat,
             r#"SELECT id AS "internal_id: InternalChatId", chat_id AS "chat_id: TelegramChatId",
@@ -160,7 +160,7 @@ repository!(Chats, with_feature_toggles,
     /// chat, so the pairing can't be recovered later and has to be captured up front by a tap
     /// on an in-chat button (see the `setup` callback).
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn is_anchored(&self, chat_id: &TelegramChatId) -> anyhow::Result<bool> {
         sqlx::query_scalar!(r#"SELECT EXISTS(SELECT 1 FROM Chats
                 WHERE chat_id = $1 AND chat_instance IS NOT NULL) AS "exists!""#,
@@ -176,7 +176,7 @@ repository!(Chats, with_feature_toggles,
     /// Keyed by the Telegram id, since a chat known only by its `chat_instance` can't be sent to
     /// anyway. Updating no row is fine: the chat may have been merged or migrated away since.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn mark_unreachable(&self, chat_id: &TelegramChatId) -> anyhow::Result<()> {
         sqlx::query!("UPDATE Chats SET is_unreachable = true WHERE chat_id = $1",
                 chat_id as &TelegramChatId)
@@ -190,7 +190,7 @@ repository!(Chats, with_feature_toggles,
     /// the moment Telegram says the bot may post here again can clear it — which is the only signal
     /// that ever means it: time alone never un-kicks a bot.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn clear_unreachable(&self, chat_id: &TelegramChatId) -> anyhow::Result<bool> {
         sqlx::query!("UPDATE Chats SET is_unreachable = false WHERE chat_id = $1 AND is_unreachable",
                 chat_id as &TelegramChatId)
@@ -203,7 +203,7 @@ repository!(Chats, with_feature_toggles,
     /// Stores the chat's title and says whether it changed. A chat the bot doesn't know yet is
     /// left alone, and an unchanged title writes nothing.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn set_title(&self, chat_id: &TelegramChatId, title: &ChatTitle) -> anyhow::Result<bool> {
         sqlx::query!("UPDATE Chats SET title = $2 WHERE chat_id = $1 AND title IS DISTINCT FROM $2",
                 chat_id as &TelegramChatId, title as &ChatTitle)
@@ -214,7 +214,7 @@ repository!(Chats, with_feature_toggles,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn get_internal_id(&self, chat_id: &ChatIdKind) -> Result<InternalChatId, SearchError<ChatIdKind>> {
         self.get_chat(chat_id.clone()).await
             .map_err(SearchError::Internal)?
@@ -223,7 +223,7 @@ repository!(Chats, with_feature_toggles,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn get_chat_language(&self, chat_id: &ChatIdKind) -> anyhow::Result<Option<SupportedLanguage>> {
         sqlx::query_scalar!(
                 "SELECT settings->>'language' FROM Chats
@@ -241,7 +241,7 @@ repository!(Chats, with_feature_toggles,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, lang = ?lang))]
+    #[span(skip_all, fields(chat_id = %chat_id, lang = ?lang))]
     pub async fn set_chat_language(&self, chat_id: &ChatIdPartiality, lang: Option<SupportedLanguage>) -> anyhow::Result<()> {
         let internal_id = self.upsert_chat(chat_id).await?;
         match lang {
@@ -264,7 +264,7 @@ repository!(Chats, with_feature_toggles,
     /// The forum topics the chat lets the bot work in. An empty [`AllowedTopics`] means the chat
     /// never restricted anything, which is the default.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn get_allowed_topics(&self, chat_id: &ChatIdKind) -> anyhow::Result<AllowedTopics> {
         let topics = sqlx::query_scalar!(
                 "SELECT settings->'topics' FROM Chats
@@ -280,7 +280,7 @@ repository!(Chats, with_feature_toggles,
     /// Lets the bot work in one more topic. The first call on a chat turns the bot from working
     /// everywhere into working in this topic only.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, topic_id = %topic_id))]
+    #[span(skip_all, fields(chat_id = %chat_id, topic_id = %topic_id))]
     pub async fn allow_topic(&self, chat_id: &ChatIdPartiality, topic_id: TopicId) -> anyhow::Result<()> {
         let internal_id = self.upsert_chat(chat_id).await?;
         // Merging into the existing object rather than reading it first keeps two admins pressing
@@ -300,7 +300,7 @@ repository!(Chats, with_feature_toggles,
     /// Stops the bot from working in a topic. Removing the last one leaves the chat unrestricted
     /// rather than one where the bot works nowhere.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, topic_id = %topic_id))]
+    #[span(skip_all, fields(chat_id = %chat_id, topic_id = %topic_id))]
     pub async fn forbid_topic(&self, chat_id: &ChatIdPartiality, topic_id: TopicId) -> anyhow::Result<()> {
         let internal_id = self.upsert_chat(chat_id).await?;
         // The parentheses are load-bearing: `-` binds tighter than `->`, so without them the
@@ -321,7 +321,7 @@ repository!(Chats, with_feature_toggles,
 ,
     /// Drops the restriction: the bot works in every topic again.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn allow_all_topics(&self, chat_id: &ChatIdPartiality) -> anyhow::Result<()> {
         let internal_id = self.upsert_chat(chat_id).await?;
         sqlx::query!("UPDATE Chats SET settings = settings - 'topics' WHERE id = $1",
@@ -336,7 +336,7 @@ repository!(Chats, with_feature_toggles,
     /// [`ChatCleanupSettings`] means it decided nothing and follows the bot's own configuration,
     /// which is the default.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn get_cleanup_settings(&self, chat_id: &ChatIdKind) -> anyhow::Result<ChatCleanupSettings> {
         let settings = sqlx::query_scalar!(
                 "SELECT settings->'cleanup' FROM Chats
@@ -352,7 +352,7 @@ repository!(Chats, with_feature_toggles,
     /// Writes down how long the chat wants one message group to live, leaving the other three as
     /// they were — including as undecided. Zero minutes means it wants them kept for ever.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, group = %group, minutes = %minutes))]
+    #[span(skip_all, fields(chat_id = %chat_id, group = %group, minutes = %minutes))]
     pub async fn set_cleanup_group(
         &self,
         chat_id: &ChatIdPartiality,
@@ -377,7 +377,7 @@ repository!(Chats, with_feature_toggles,
     /// Writes down whether the chat wants its inline messages shrunk to the placeholder, leaving
     /// the delays of the groups as they are.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, compress = %compress))]
+    #[span(skip_all, fields(chat_id = %chat_id, compress = %compress))]
     pub async fn set_cleanup_inline(&self, chat_id: &ChatIdPartiality, compress: bool) -> anyhow::Result<()> {
         let internal_id = self.upsert_chat(chat_id).await?;
         sqlx::query!(
@@ -395,7 +395,7 @@ repository!(Chats, with_feature_toggles,
     /// one takes the whole key with it, so a chat that follows the bot in everything looks like a
     /// chat that never chose — which is what it has become.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, group = %group))]
+    #[span(skip_all, fields(chat_id = %chat_id, group = %group))]
     pub async fn forget_cleanup_group(
         &self,
         chat_id: &ChatIdPartiality,
@@ -420,7 +420,7 @@ repository!(Chats, with_feature_toggles,
 ,
     /// Drops every choice the chat made: it follows the bot's configuration again.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn reset_cleanup(&self, chat_id: &ChatIdPartiality) -> anyhow::Result<()> {
         let internal_id = self.upsert_chat(chat_id).await?;
         sqlx::query!("UPDATE Chats SET settings = settings - 'cleanup' WHERE id = $1",
@@ -438,7 +438,7 @@ repository!(Chats, with_feature_toggles,
     /// per identifier is taken first instead: an upsert waits for any other one that shares an
     /// identifier with it, then sees what that one committed.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn upsert_chat(&self, chat_id: &ChatIdPartiality) -> anyhow::Result<InternalChatId> {
         let (id, instance) = match chat_id {
             ChatIdPartiality::Both(full, _) if self.features.chats_merging => (Some(full.id), Some(&full.instance)),
@@ -479,7 +479,7 @@ repository!(Chats, with_feature_toggles,
     /// the instance, so two upserts holding one each can't wait on each other. The prefixes keep an
     /// id and an instance spelled alike apart; a collision of the hashes only costs a wait.
     #[autometrics]
-    #[tracing::instrument(skip_all)]
+    #[span(skip_all)]
     async fn lock_identifiers(
         tx: &mut Transaction<'_, Postgres>,
         chat_id: Option<TelegramChatId>,
@@ -505,7 +505,7 @@ repository!(Chats, with_feature_toggles,
     /// Undoes [`Self::mark_unreachable`]. Runs inside the caller's transaction, so it can't clear
     /// the flag for a chat whose upsert then rolls back.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(internal_chat_id = %internal_id))]
+    #[span(skip_all, fields(internal_chat_id = %internal_id))]
     async fn mark_reachable(tx: &mut Transaction<'_, Postgres>, internal_id: InternalChatId) -> anyhow::Result<()> {
         tracing::info!("the chat is reachable again");
         sqlx::query!("UPDATE Chats SET is_unreachable = false WHERE id = $1", internal_id as InternalChatId)
@@ -528,7 +528,7 @@ repository!(Chats, with_feature_toggles,
     /// like a chat we never knew, which is why the outcome is decided by looking under the new id
     /// as well — the loser of the race has to report success, not loss.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(old = %old, new = %new))]
+    #[span(skip_all, fields(old = %old, new = %new))]
     pub async fn migrate_chat_id(
         &self,
         old: &TelegramChatId,
@@ -618,7 +618,7 @@ repository!(Chats, with_feature_toggles,
     /// anchored. A chat migrates once, so an existing record means the journal is being written
     /// twice for one event and the first one stands.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(internal_chat_id = %internal_id, old = %old, new = %new))]
+    #[span(skip_all, fields(internal_chat_id = %internal_id, old = %old, new = %new))]
     async fn journal_migration(
         tx: &mut Transaction<'_, Postgres>,
         internal_id: InternalChatId,
@@ -642,7 +642,7 @@ repository!(Chats, with_feature_toggles,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = ?chat_id, chat_instance = ?chat_instance))]
+    #[span(skip_all, fields(chat_id = ?chat_id, chat_instance = ?chat_instance))]
     async fn create_chat(
         tx: &mut Transaction<'_, Postgres>,
         chat_id: Option<TelegramChatId>,
@@ -658,7 +658,7 @@ repository!(Chats, with_feature_toggles,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(internal_chat_id = %internal_id, chat_id = ?chat_id, chat_instance = ?chat_instance))]
+    #[span(skip_all, fields(internal_chat_id = %internal_id, chat_id = ?chat_id, chat_instance = ?chat_instance))]
     async fn update_chat(
         tx: &mut Transaction<'_, Postgres>,
         internal_id: InternalChatId,
@@ -686,7 +686,7 @@ repository!(Chats, with_feature_toggles,
     /// Every step reports how many rows it carried over, purely for the log line. They all write
     /// through the same transaction, so they run one after another rather than concurrently.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
+    #[span(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
     async fn move_dependent_rows(
         tx: &mut Transaction<'_, Postgres>,
         main_id: InternalChatId,
@@ -709,7 +709,7 @@ repository!(Chats, with_feature_toggles,
 ,
     /// Nothing constrains `(uid, chat_id)` here, so the loans can just be repointed.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
+    #[span(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
     async fn move_loans(
         tx: &mut Transaction<'_, Postgres>,
         main_id: InternalChatId,
@@ -728,7 +728,7 @@ repository!(Chats, with_feature_toggles,
     /// `(uid, chat_id)` is a primary key, so a user present in both chats needs their counters
     /// folded together instead of one row simply landing on top of the other.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
+    #[span(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
     async fn move_battle_stats(
         tx: &mut Transaction<'_, Postgres>,
         main_id: InternalChatId,
@@ -762,7 +762,7 @@ repository!(Chats, with_feature_toggles,
     /// Keyed by `(chat_id, language)`; the shown counters add up when both chats saw the same
     /// announcement.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
+    #[span(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
     async fn move_announcements(
         tx: &mut Transaction<'_, Postgres>,
         main_id: InternalChatId,
@@ -791,7 +791,7 @@ repository!(Chats, with_feature_toggles,
     /// Keyed by `(chat_id, uid)`; an import already done in the main chat wins, so that a merge
     /// can't be used to import a second time.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
+    #[span(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
     async fn move_imports(
         tx: &mut Transaction<'_, Postgres>,
         main_id: InternalChatId,
@@ -819,7 +819,7 @@ repository!(Chats, with_feature_toggles,
     /// An append-only history keyed by `(chat_id, created_at)`, where a day both chats crowned a
     /// winner keeps the main one's.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
+    #[span(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
     async fn move_dicks_of_the_day(
         tx: &mut Transaction<'_, Postgres>,
         main_id: InternalChatId,
@@ -851,7 +851,7 @@ repository!(Chats, with_feature_toggles,
     /// triggers, so summing is only possible with the trigger muted — see
     /// [`Self::move_dicks_of_the_day`] for what that costs.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
+    #[span(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
     async fn move_shrinks(
         tx: &mut Transaction<'_, Postgres>,
         main_id: InternalChatId,
@@ -889,7 +889,7 @@ repository!(Chats, with_feature_toggles,
     /// here. The main chat's state wins and the other is dropped, the same choice the dicks make
     /// with their `updated_at`.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
+    #[span(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
     async fn move_perk_states(
         tx: &mut Transaction<'_, Postgres>,
         main_id: InternalChatId,
@@ -916,7 +916,7 @@ repository!(Chats, with_feature_toggles,
 ,
     /// The main chat's settings win, key by key, over the ones the deleted chat held.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
+    #[span(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
     async fn move_player_settings(
         tx: &mut Transaction<'_, Postgres>,
         main_id: InternalChatId,
@@ -947,7 +947,7 @@ repository!(Chats, with_feature_toggles,
     /// at `Chats(id)` without an `ON DELETE`, so it has to be carried over rather than assumed
     /// absent.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
+    #[span(skip_all, fields(main_id = %main_id, deleted_id = %deleted_id))]
     async fn move_chat_migrations(
         tx: &mut Transaction<'_, Postgres>,
         main_id: InternalChatId,
@@ -974,7 +974,7 @@ repository!(Chats, with_feature_toggles,
     }
 ,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_a = %chats[0].internal_id, chat_b = %chats[1].internal_id))]
+    #[span(skip_all, fields(chat_a = %chats[0].internal_id, chat_b = %chats[1].internal_id))]
     async fn merge_chats(tx: &mut Transaction<'_, Postgres>, chats: [&Chat; 2]) -> anyhow::Result<InternalChatId> {
         let state = merge_chat_objects(&chats)
             .context("couldn't merge the chats")?;

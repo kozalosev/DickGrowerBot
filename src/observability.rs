@@ -230,7 +230,7 @@ fn build_logger_provider(endpoint: String) -> Result<SdkLoggerProvider, Box<dyn 
 /// written inside.
 ///
 /// Every field is taken rather than a named few: what a span carries is already chosen by hand at
-/// each `#[tracing::instrument]`, and a list here would be a second one to keep in step with it.
+/// each `#[span]`, and a list here would be a second one to keep in step with it.
 fn build_logs_bridge(
     provider: &SdkLoggerProvider,
 ) -> OpenTelemetryTracingBridge<SdkLoggerProvider, SdkLogger> {

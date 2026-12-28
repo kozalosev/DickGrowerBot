@@ -4,7 +4,6 @@ mod tests;
 
 use std::borrow::Cow;
 use anyhow::{anyhow, Context};
-use autometrics::autometrics;
 use rust_i18n::t;
 use teloxide::payloads::{AnswerInlineQuerySetters, EditMessageTextInlineSetters};
 use teloxide::requests::Requester;
@@ -25,6 +24,7 @@ use crate::handlers::utils::SelfDestructionService;
 use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
 use crate::metrics::RejectionReason;
 use crate::repo::Repositories;
+use crate::instrumentation::{autometrics, span};
 use super::command::BattleCommands;
 use super::shared::BattleCallbackData;
 
@@ -41,7 +41,7 @@ pub fn chosen_inline_result_filter(result: ChosenInlineResult, config: AppConfig
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn pvp_inline_handler(bot: ThrottledBot, query: InlineQuery, deps: HandlerDeps) -> HandlerResult {
     let HandlerDeps { repos, lang_resolver, config, .. } = deps;
     let lang_code = lang_resolver.execute().await;
@@ -87,7 +87,7 @@ pub fn build_inline_keyboard_article_result(
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(uid = result.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(uid = result.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn pvp_inline_chosen_handler(
     bot: ThrottledBot,
     result: ChosenInlineResult,

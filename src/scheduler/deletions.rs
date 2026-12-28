@@ -5,7 +5,6 @@ mod tests;
 use std::borrow::Cow;
 use std::num::NonZeroU32;
 use std::time::Duration;
-use autometrics::autometrics;
 use chrono::Utc;
 use futures::{stream, StreamExt};
 use governor::{DefaultDirectRateLimiter, Quota, RateLimiter};
@@ -28,6 +27,7 @@ use crate::domain::primitives::{Limit, RateLimit, ScheduledDeletionId};
 use crate::domain::primitives::chat::InlineMessageId;
 use crate::metrics;
 use crate::repo::{DeletionState, DeletionTarget, MessageKind, Repositories, ScheduledDeletion, Unanswered};
+use crate::instrumentation::{autometrics, span};
 use super::{backoff, never_reached_telegram};
 
 /// The age at which Telegram stops letting a bot delete a message. This is the real limit;
@@ -85,7 +85,7 @@ struct Cleaner<'a> {
 
 /// Takes one batch of messages whose time has come and acts on each of them.
 #[autometrics]
-#[tracing::instrument(skip_all)]
+#[span(skip_all)]
 pub async fn run_pending_deletions(
     bot: &ThrottledBot,
     pacer: &Pacer,
@@ -149,7 +149,7 @@ pub(super) async fn expire_stale(repos: &Repositories, config: &SelfDestructionC
 /// did, so how long they are kept is a decision of its own, and clearing them must never be part of
 /// the run that produced them.
 #[autometrics]
-#[tracing::instrument(skip_all)]
+#[span(skip_all)]
 pub async fn clean_finished_deletions(repos: &Repositories, retention: Duration) -> anyhow::Result<()> {
     let older_than = Utc::now() - retention;
     tracing::debug!(%older_than, ?retention, "cleaning the finished self-destructions up");

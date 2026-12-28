@@ -849,6 +849,7 @@ dependencies = [
  "tonic-tracing-opentelemetry",
  "tower",
  "tracing",
+ "tracing-instrument-mock",
  "tracing-opentelemetry",
  "tracing-subscriber",
  "unicode-general-category",
@@ -4373,6 +4374,12 @@ dependencies = [
  "once_cell",
  "valuable",
 ]
+
+[[package]]
+name = "tracing-instrument-mock"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90d37f9ad4f511f0ac4e03e5fde4f90043e89f5050b999559410a52012ee989d"
 
 [[package]]
 name = "tracing-log"

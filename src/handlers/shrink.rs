@@ -3,7 +3,6 @@
 mod tests;
 
 use anyhow::anyhow;
-use autometrics::autometrics;
 use chrono::NaiveDate;
 use derive_more::Display;
 use rust_i18n::t;
@@ -17,6 +16,7 @@ use crate::handlers::utils::{callbacks, days_word_ru, PageTurn};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::handlers::mentions::MentionsCallbackData;
 use crate::repo::{AdjacentDates, RecentShrink, Repositories};
+use crate::instrumentation::{autometrics, span};
 
 pub(crate) struct ShrinksPage {
     pub lines: String,
@@ -232,7 +232,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&q), uid = q.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&q), uid = q.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn shrink_callback_handler(
     bot: ThrottledBot,
     q: CallbackQuery,

@@ -100,9 +100,9 @@ constant; the values are fields" pay off in the log database rather than only on
 message that leaves `chat_id` out of its text is still searchable by it. It takes the
 `experimental_span_attributes` feature of `opentelemetry-appender-tracing` and
 `build_logs_bridge`; without them the SDK exports the two ids and nothing else, and every
-`#[tracing::instrument(fields(…))]` in the bot is worth something to the traces and nothing to
+`#[span(fields(…))]` in the bot is worth something to the traces and nothing to
 VictoriaLogs. Every field is taken rather than a named few — a span's fields are already chosen by
-hand at each `#[tracing::instrument]`, and an allowlist would be a second list to keep in step.
+hand at each `#[span]`, and an allowlist would be a second list to keep in step.
 
 **A span decorates only what is logged while it is entered**, which is the catch for an error that
 travels. A repository returns its errors instead of logging them, and teloxide's `ErrorHandler`
@@ -185,10 +185,17 @@ are network-internal and the in-Docker bot reaches them at `jaeger:4317` and `vi
 
 Aggregate function-level metrics (request rate / error rate / latency histograms) come from
 [`autometrics`](https://docs.rs/autometrics): handlers and query-executing repo methods carry
-`#[autometrics]` (paired with `#[tracing::instrument]`). The exporter is initialized
-in `main.rs` (`autometrics::prometheus_exporter::init()`) and its output is appended to the
+`#[autometrics]` (paired with `#[span]`, which is `tracing::instrument`). The exporter is
+initialized in `main.rs` (`autometrics::prometheus_exporter::init()`) and its output is appended to the
 existing `/metrics` endpoint in `src/metrics.rs`, alongside the `axum-prometheus` and custom
 counters — all scraped by Prometheus from the same port `8080` `/metrics` route.
+
+**Both attributes are imported from `crate::instrumentation`**, never from `autometrics` or
+`tracing`. rustc can't see the body of a function either of them rewrites (tokio-rs/tracing#2082),
+so the coverage would leave out every handler. Built with `cfg(coverage)`, which cargo-llvm-cov
+sets, the module takes `tracing-instrument-mock` for both instead, an attribute that leaves the
+function as it is. A file that imports them from the crates themselves still builds, and its
+functions silently drop out of the coverage.
 
 **The running release is the `version` label of autometrics' `build_info`**, which the dashboard
 shows. The version is compiled in: on a tag push `publish.yaml` passes the tag's `1.2.3` to the

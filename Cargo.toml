@@ -1,6 +1,10 @@
 [workspace]
 members = ["domain_types", "domain_types_macro"]
 
+# cargo-llvm-cov compiles with `--cfg coverage`.
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage)'] }
+
 # `as` is one token meaning three different conversions, and a reader can't tell which without
 # knowing both types. Denied here, so each one has to be named instead: `From` when it is exact,
 # and `SaturatingInto` / `ApproxInto` (domain_types::traits) when something is lost. The last lint
@@ -47,6 +51,7 @@ governor = { version = "0.10.4", default-features = false, features = ["std", "q
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter", "fmt", "json"] }
 tracing-opentelemetry = "0.34.0"
+tracing-instrument-mock = "0.1.0"  # see src/instrumentation.rs
 log = "0.4.33"  # only for sqlx's pool options, which take its LevelFilter
 opentelemetry = "0.33.1"
 opentelemetry_sdk = { version = "0.33.1", features = ["rt-tokio"] }

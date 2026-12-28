@@ -6,7 +6,6 @@ use std::convert::Infallible;
 use std::num::IntErrorKind;
 use std::str::FromStr;
 use anyhow::anyhow;
-use autometrics::autometrics;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
 use teloxide::requests::Requester;
@@ -22,6 +21,7 @@ use crate::errors::unreachable::is_failure;
 use crate::handlers::{reply_html, CallbackButton, HandlerDeps, HandlerImplResult, HandlerResult};
 use crate::metrics::RejectionReason;
 use crate::repo::Repositories;
+use crate::instrumentation::{autometrics, span};
 use super::battle::BattleParams;
 use super::shared::{BattleCallbackData, UserInfo};
 
@@ -77,7 +77,7 @@ impl FromStr for BattleArgs {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn pvp_cmd_handler(
     bot: ThrottledBot,
     msg: Message,

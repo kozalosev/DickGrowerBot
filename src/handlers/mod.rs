@@ -75,14 +75,14 @@ pub struct HandlerDeps {
     pub lang_resolver: LanguageResolver,
 }
 
-/// A message sender's Telegram id for `#[tracing::instrument]` span fields
+/// A message sender's Telegram id for the fields of a `#[span]`
 /// (`None` for messages without a sender, e.g. anonymous/channel posts).
 pub(crate) fn msg_user_id(msg: &Message) -> Option<u64> {
     msg.from.as_ref().map(|u| u.id.0)
 }
 
 /// The chat id a callback query originated from, when its message is still accessible —
-/// for `#[tracing::instrument]` span fields.
+/// for the fields of a `#[span]`.
 pub(crate) fn cq_chat_id(query: &CallbackQuery) -> Option<i64> {
     query.message.as_ref().map(|m| m.chat().id.0)
 }
@@ -252,7 +252,6 @@ pub mod checks {
     #[path = "../tests/checks.rs"]
     mod tests;
 
-    use autometrics::autometrics;
     use std::ops::Not;
     use std::time::Duration;
     use chrono::{DateTime, Utc};
@@ -277,6 +276,7 @@ pub mod checks {
     use crate::metrics;
     use crate::rate_limit::{Exceeded, RateLimiter};
     use crate::topics::TopicPolicy;
+    use crate::instrumentation::{autometrics, span};
     use domain_types::traits::SaturatingInto;
     use super::{reply_html, topics, HandlerResult, BAN_DATE_FORMAT};
 
@@ -289,7 +289,7 @@ pub mod checks {
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+    #[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
     pub async fn handle_not_group_chat(bot: ThrottledBot, msg: Message, deps: HandlerDeps) -> HandlerResult {
         let HandlerDeps { lang_resolver, .. } = deps;
         let lang_code = lang_resolver.execute().await;
@@ -312,7 +312,7 @@ pub mod checks {
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+    #[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
     async fn handle_group_account(
         bot: ThrottledBot,
         msg: Message,
@@ -333,7 +333,7 @@ pub mod checks {
     /// deliberately kept in separate rows, so there is nothing to pair up and nothing to gate.
     // No `#[autometrics]`: this returns a plain `bool` and deliberately swallows a DB error into
     // `false` (fail-open), so an error counter here would read zero exactly when the gate breaks.
-    #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0))]
+    #[span(skip_all, fields(chat_id = msg.chat.id.0))]
     async fn needs_setup(msg: Message, deps: HandlerDeps) -> bool {
         let HandlerDeps { repos, config, .. } = deps;
         if !config.features.chats_merging || !msg.chat.is_group() {
@@ -357,7 +357,7 @@ pub mod checks {
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg)))]
+    #[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg)))]
     async fn handle_needs_setup(bot: ThrottledBot, msg: Message) -> HandlerResult {
         let lang_code = LanguageCode::from_maybe_user(msg.from.as_ref());
         super::setup::send_setup_message(&bot, msg.chat.id, &lang_code).await?;
@@ -396,13 +396,13 @@ pub mod checks {
         COMMAND_NAMES.contains(&name.to_lowercase())
     }
 
-    #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, topic_id = %TopicId::from(msg.thread_id)))]
+    #[span(skip_all, fields(chat_id = msg.chat.id.0, topic_id = %TopicId::from(msg.thread_id)))]
     pub async fn is_forbidden_topic(msg: Message, topics: TopicPolicy) -> bool {
         !topics.allows(&msg.chat.id.into(), msg.thread_id.into()).await
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+    #[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
     pub async fn handle_forbidden_topic(
         bot: ThrottledBot,
         msg: Message,
@@ -442,7 +442,7 @@ pub mod checks {
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+    #[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
     pub async fn handle_forbidden_topic_callback(
         bot: ThrottledBot,
         query: CallbackQuery,
@@ -492,7 +492,7 @@ pub mod checks {
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(uid = ?upd.from().map(|u| u.id.0), ?verdict, lang_code = tracing::field::Empty))]
+    #[span(skip_all, fields(uid = ?upd.from().map(|u| u.id.0), ?verdict, lang_code = tracing::field::Empty))]
     pub async fn handle_rate_limited(
         bot: ThrottledBot,
         upd: Update,
@@ -546,7 +546,7 @@ pub mod checks {
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(uid = ?upd.from().map(|u| u.id.0), lang_code = tracing::field::Empty))]
+    #[span(skip_all, fields(uid = ?upd.from().map(|u| u.id.0), lang_code = tracing::field::Empty))]
     pub async fn handle_banned(bot: ThrottledBot, upd: Update, bans: BanList, deps: HandlerDeps) -> HandlerResult {
         let HandlerDeps { lang_resolver, self_destruction, .. } = deps;
         let Some(until) = banned_until(&upd, bans) else {
@@ -600,13 +600,13 @@ pub mod checks {
     }
 
     pub mod inline {
-        use autometrics::autometrics;
         use teloxide::payloads::AnswerInlineQuerySetters;
         use teloxide::prelude::{InlineQuery, Requester};
         use teloxide::types::ChatType;
         use crate::config::ThrottledBot;
         use crate::errors::moot::IgnoreMoot;
         use crate::errors::unreachable::is_failure;
+        use crate::instrumentation::{autometrics, span};
         use super::HandlerResult;
 
         pub fn is_group_chat(query: InlineQuery) -> bool {
@@ -620,7 +620,7 @@ pub mod checks {
         }
 
         #[autometrics(error_if = is_failure)]
-        #[tracing::instrument(skip_all, fields(uid = query.from.id.0))]
+        #[span(skip_all, fields(uid = query.from.id.0))]
         pub async fn handle_not_group_chat_inline(bot: ThrottledBot, query: InlineQuery) -> HandlerResult {
             bot.answer_inline_query(query.id, [])
                 .is_personal(true)

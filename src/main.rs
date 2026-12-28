@@ -1,7 +1,9 @@
-// `#[tracing::instrument]` and `#[autometrics]` each wrap an async fn's body in another future, and
+// `#[span]` and `#[autometrics]` each wrap an async fn's body in another future, and
 // the generic handlers in `handlers::language` nest deeply enough that computing their layout
 // overflows the default limit of 128 — but only in release, where the layouts are actually built.
 #![recursion_limit = "256"]
+// A coverage build drops the attributes' arguments, and with them the only use of some items.
+#![cfg_attr(coverage, allow(unused_imports, dead_code))]
 
 mod domain;
 mod errors;
@@ -26,6 +28,7 @@ mod dispatcher;
 mod distribution;
 mod rate_limit;
 mod telegram_backoff;
+mod instrumentation;
 
 #[cfg(test)]
 mod test_containers;

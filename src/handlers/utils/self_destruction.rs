@@ -16,6 +16,7 @@ use crate::domain::primitives::chat::{ChatIdKind, InlineMessageId, TelegramChatI
 use crate::cache::Cache;
 use crate::cleanup::CleanupPolicy;
 use crate::repo::{DeletionState, DeletionTarget, MessageKind, NewDeletion, ScheduledDeletions};
+use crate::instrumentation::span;
 
 /// Estimated time needed to read `char_count` visible characters at `cpm` characters per
 /// minute. Returns zero when `cpm` is zero (reading-time adjustment disabled).
@@ -80,7 +81,7 @@ impl SelfDestructionService {
     ///
     /// A failure to write the rows is logged and swallowed: the answer has already been sent, and
     /// a message that outlives its welcome is a far smaller problem than a command that fails.
-    #[tracing::instrument(skip_all, fields(group = %group, chat_id = %sent.chat.id, message_id = %sent.id))]
+    #[span(skip_all, fields(group = %group, chat_id = %sent.chat.id, message_id = %sent.id))]
     pub async fn schedule(
         &self,
         bot: &ThrottledBot,
@@ -140,7 +141,7 @@ impl SelfDestructionService {
     ///
     /// `chat` is `None` where the update doesn't name one: a legacy group without an anchor, or a
     /// chosen result whose `inline_message_id` encodes no chat. Then the bot's own settings apply.
-    #[tracing::instrument(skip_all, fields(group = %group, inline_message_id = %inline_message_id, chat_id = ?chat))]
+    #[span(skip_all, fields(group = %group, inline_message_id = %inline_message_id, chat_id = ?chat))]
     pub async fn schedule_inline(
         &self,
         inline_message_id: InlineMessageId,
@@ -175,7 +176,7 @@ impl SelfDestructionService {
     /// would put the page back over the warning, and the message would go with nothing said.
     ///
     /// `chat` is the chat the query came from, whose settings decide the delay.
-    #[tracing::instrument(skip_all, fields(group = %group))]
+    #[span(skip_all, fields(group = %group))]
     pub async fn extend_page(
         &self,
         q: &CallbackQuery,
@@ -237,7 +238,7 @@ impl SelfDestructionService {
 
     /// Calls off the self-destruction of an inline message that has become worth keeping — an
     /// application answered before it could expire.
-    #[tracing::instrument(skip_all, fields(inline_message_id = %inline_message_id))]
+    #[span(skip_all, fields(inline_message_id = %inline_message_id))]
     pub async fn cancel_inline(&self, inline_message_id: InlineMessageId) {
         if !self.config.enabled() {
             return
@@ -247,7 +248,7 @@ impl SelfDestructionService {
 
     /// The same for a message of a chat: an application that has just been answered is no longer
     /// one, and its outcome is worth as much as any other event.
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, message_id = %message_id))]
+    #[span(skip_all, fields(chat_id = %chat_id, message_id = %message_id))]
     pub async fn cancel_message(&self, chat_id: ChatId, message_id: MessageId) {
         if !self.config.enabled() {
             return
