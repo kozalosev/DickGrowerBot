@@ -157,7 +157,7 @@ fn test_serialize() {
 async fn call_loan(db: &Pool<Postgres>, config: AppConfig) -> HandlerImplResult<LoanCallbackData> {
     let user = telegram_user(USER_ID, NAME);
     let chat_id = ChatIdPartiality::from(ChatId(CHAT_ID));
-    let lang_code = LanguageCode::new("en".to_owned());
+    let lang_code = LanguageCode::default();
     loan_impl(&repos(db), FromRefs(&user, &chat_id), config, &lang_code)
         .await.expect("couldn't handle /loan")
 }

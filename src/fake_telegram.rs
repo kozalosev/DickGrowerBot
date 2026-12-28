@@ -62,6 +62,14 @@ impl FakeApi {
             .map(|(path, _)| path.rsplit('/').next().unwrap_or_default().to_owned())
             .collect()
     }
+
+    /// The body of the first call to `method`.
+    pub fn body_of(&self, method: &str) -> Option<Value> {
+        self.calls()
+            .into_iter()
+            .find(|(path, _)| path.rsplit('/').next() == Some(method))
+            .map(|(_, body)| body)
+    }
 }
 
 impl Drop for FakeApi {

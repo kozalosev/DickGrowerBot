@@ -6,7 +6,7 @@ use crate::config::AppConfig;
 use crate::domain::primitives::UserId as DomainUserId;
 use crate::domain::primitives::chat::ChatIdKind;
 use crate::fake_telegram::{administrator, FakeApi};
-use crate::repo::test::{fresh_db, increment_of, repos, NAME};
+use crate::repo::test::{fresh_db, increment_of, length_of, repos, NAME};
 use crate::test_bot::{self, Chat, TestBot};
 use super::*;
 
@@ -141,12 +141,12 @@ async fn an_import_brings_each_found_player_once() {
     assert_eq!(names(&first.imported), ["Alice"]);
     assert!(first.already_present.is_empty());
     assert_eq!(first.not_found, [DisplayName::from("Carol")]);
-    assert_eq!(length_of(&db, 1).await, 97);
+    assert_eq!(length_of(&db, 1, SUPERGROUP_ID).await, 97);
 
     let second = import(&db).await;
     assert!(second.imported.is_empty());
     assert_eq!(names(&second.already_present), ["Alice"]);
-    assert_eq!(length_of(&db, 1).await, 97);
+    assert_eq!(length_of(&db, 1, SUPERGROUP_ID).await, 97);
 }
 
 /// The answer lists who was imported and whose name nobody has here, and an import repeated lists
@@ -280,15 +280,6 @@ async fn seed_member(db: &Pool<Postgres>, uid: u64, name: &str) {
         .await.expect("couldn't create the player");
     repos.dicks.create_or_grow(uid, &chat_id.into(), increment_of(0))
         .await.expect("couldn't create the dick");
-}
-
-async fn length_of(db: &Pool<Postgres>, uid: i64) -> i64 {
-    sqlx::query_scalar!(
-        "SELECT d.length FROM Dicks d JOIN Chats c ON c.id = d.chat_id WHERE d.uid = $1 AND c.chat_id = $2",
-            uid, SUPERGROUP_ID)
-        .fetch_one(db)
-        .await
-        .expect("couldn't read the length")
 }
 
 /// `/import` from the caller, in a supergroup or a legacy group, replying to `reply` if there is one.

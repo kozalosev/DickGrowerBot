@@ -14,7 +14,7 @@ use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPr
 use crate::metrics::FLOOD_WAIT_ANSWERS;
 use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
 use crate::handlers::utils::inline_message_id_of;
-use crate::repo::test::{fresh_db, increment_of, repos, set_length, user_id, UID};
+use crate::repo::test::{count_scheduled_deletions, fresh_db, increment_of, length_of, repos, set_length, user_id, UID};
 use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
 use super::super::shared::BattleCallbackData;
 use super::super::battle::BattleOutcome;
@@ -31,14 +31,14 @@ async fn only_the_one_an_offer_is_for_may_fight_it() {
     config.self_destruction.application = Duration::from_mins(5);
     let bot = TestBot::start(config).await;
     bot.send(test_bot::message(Chat::Group, "/grow")).await;
-    seed_initiator(&bot.db).await;
+    seed_other_player(&bot.db).await;
     let offer = |initiator: i64, opponent: Option<i64>| {
         BattleCallbackData::new(user_id(initiator), Bet::new(1), opponent.map(user_id)).to_data_string()
     };
 
     let cases = [
         ("one's own", offer(UID, None), "commands.pvp.errors.same_person"),
-        ("someone else's", offer(INITIATOR, Some(UID + 2)), "commands.pvp.errors.not_for_you"),
+        ("someone else's", offer(OTHER_PLAYER, Some(UID + 2)), "commands.pvp.errors.not_for_you"),
     ];
     for (case, data, key) in cases {
         let answer = bot.send(test_bot::inline_press(&data)).await;
@@ -46,7 +46,7 @@ async fn only_the_one_an_offer_is_for_may_fight_it() {
     }
 
     schedule_offer(&bot.db).await;
-    let answer = bot.send(test_bot::inline_press(&offer(INITIATOR, Some(UID)))).await;
+    let answer = bot.send(test_bot::inline_press(&offer(OTHER_PLAYER, Some(UID)))).await;
     assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
     let stats = t!("commands.pvp.results.stats.text", locale = "en",
         winner_win_rate = literal!(Percentage = 100), loser_win_rate = literal!(Percentage = 0),
@@ -57,10 +57,33 @@ async fn only_the_one_an_offer_is_for_may_fight_it() {
         .fetch_one(&bot.db)
         .await.expect("couldn't sum the lengths");
     assert_eq!(total, 11, "the bet went nowhere or came from nowhere");
-    let scheduled: i64 = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM Scheduled_Message_Deletions"#)
-        .fetch_one(&bot.db)
-        .await.expect("couldn't count the deletions");
-    assert_eq!(scheduled, 0, "the fought offer is still going away");
+    assert_eq!(count_scheduled_deletions(&bot.db).await, 0, "the fought offer is still going away");
+}
+
+/// A challenge posted with `/pvp` is fought on its own message in the group, and the message is
+/// kept rather than going away as an offer.
+#[tokio::test]
+async fn a_challenge_in_the_group_is_fought_on_its_message() {
+    let mut config = AppConfig::default();
+    config.self_destruction.application = Duration::from_mins(5);
+    let bot = TestBot::start(config).await;
+    bot.send(test_bot::message(Chat::Group, "/grow")).await;
+    seed_other_player(&bot.db).await;
+
+    let challenge = bot.send(test_bot::message(Chat::Group, "/pvp 1")).await;
+    let data = challenge[0].1["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+        .as_str().expect("a challenge without a button");
+    assert!(is_going_away(&bot.db, MESSAGE_ID).await, "the challenge isn't going away");
+
+    let acceptor = test_bot::other_user(OTHER_PLAYER, OTHER_NAME);
+    let answer = bot.send(test_bot::press_by(Chat::Group, MESSAGE_ID, data, acceptor)).await;
+    assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
+    assert_eq!(answer[0].1["chat_id"], GROUP_ID);
+    assert_eq!(answer[0].1["message_id"], MESSAGE_ID);
+    assert!(test_bot::alerts(&answer).is_empty(), "{answer:?}");
+    let lengths = (length_of(&bot.db, UID, GROUP_ID).await, length_of(&bot.db, OTHER_PLAYER, GROUP_ID).await);
+    assert!(lengths == (2, 9) || lengths == (0, 11), "the bet didn't move: {lengths:?}");
+    assert!(!is_going_away(&bot.db, MESSAGE_ID).await, "the fought challenge is still going away");
 }
 
 #[tokio::test]
@@ -158,10 +181,7 @@ async fn a_battle_that_wasnt_fought_is_never_remembered() {
     let shown = show_battle_outcome(&api.bot, &query(), &unshown_battles, Some(&target()), outcome)
         .await.expect("couldn't show the outcome");
     assert_eq!(shown, ShownIn::Message);
-    let edit = api.calls().into_iter()
-        .find(|(path, _)| path.ends_with("EditMessageText"))
-        .map(|(_, body)| body)
-        .expect("the offer wasn't edited");
+    let edit = api.body_of("EditMessageText").expect("the offer wasn't edited");
     assert_eq!(edit["text"], "the initiator is short");
 
     let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
@@ -179,19 +199,30 @@ async fn a_battle_that_wasnt_fought_is_never_remembered() {
     assert_eq!(remembered, None);
 }
 
+/// The id Telegram gives every message the bot sends.
+const MESSAGE_ID: i32 = 100;
+
 const INLINE_MESSAGE_ID: &str = "BAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
-/// Who offers the battle, with 10 cm in the group.
-const INITIATOR: i64 = UID + 1;
+/// The other player, with 10 cm in the group.
+const OTHER_PLAYER: i64 = UID + 1;
+const OTHER_NAME: &str = "other";
 
-async fn seed_initiator(db: &Pool<Postgres>) {
+async fn seed_other_player(db: &Pool<Postgres>) {
     let repos = repos(db);
     let chat_id = ChatIdKind::ID(TelegramChatId::new(GROUP_ID));
-    repos.users.create_or_update(user_id(INITIATOR), "initiator", None)
-        .await.expect("couldn't create the initiator");
-    repos.dicks.create_or_grow(user_id(INITIATOR), &chat_id.into(), increment_of(0))
-        .await.expect("couldn't create the initiator's dick");
-    set_length(db, INITIATOR, GROUP_ID, 10).await;
+    repos.users.create_or_update(user_id(OTHER_PLAYER), OTHER_NAME, None)
+        .await.expect("couldn't create the other player");
+    repos.dicks.create_or_grow(user_id(OTHER_PLAYER), &chat_id.into(), increment_of(0))
+        .await.expect("couldn't create the other player's dick");
+    set_length(db, OTHER_PLAYER, GROUP_ID, 10).await;
+}
+
+async fn is_going_away(db: &Pool<Postgres>, message_id: i32) -> bool {
+    sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM Scheduled_Message_Deletions WHERE message_id = $1) AS "exists!""#,
+            message_id)
+        .fetch_one(db)
+        .await.expect("couldn't look for the deletion")
 }
 
 /// The offer's message, posted in the group, waiting to go away.
@@ -235,8 +266,5 @@ fn battle_result() -> UnshownBattleResult {
 }
 
 fn answer_body(api: &FakeApi) -> Value {
-    api.calls().into_iter()
-        .find(|(path, _)| path.ends_with("AnswerCallbackQuery"))
-        .map(|(_, body)| body)
-        .expect("the query wasn't answered")
+    api.body_of("AnswerCallbackQuery").expect("the query wasn't answered")
 }

@@ -1,14 +1,13 @@
 use std::time::Duration;
 use chrono::Utc;
 use rust_i18n::t;
-use sqlx::{Pool, Postgres};
 use teloxide::types::{Me, Update};
 use crate::config::{AppConfig, ThrottledBot};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TelegramChatId, TopicId};
 use crate::domain::primitives::{Limit, RateLimit};
 use crate::handlers::BAN_DATE_FORMAT;
 use crate::handlers::utils::inline_message_id_of;
-use crate::repo::test::{create_user, NAME, UID};
+use crate::repo::test::{ban, count_dicks, create_user, NAME, UID};
 use crate::test_bot::{alerts, chosen_inline_result, inline_query, message, message_at, message_from, methods, press, texts};
 use crate::test_bot::{Chat, TestBot, FORUM_TOPIC, GROUP_ID};
 use super::*;
@@ -30,9 +29,7 @@ async fn every_handler_finds_what_it_asks_for() {
 async fn a_banned_user_reaches_only_what_writes_nothing() {
     let bot = TestBot::start(AppConfig::default()).await;
     create_user(&bot.db).await;
-    sqlx::query!("SELECT ban_user($1, 7)", UID)
-        .execute(&bot.db)
-        .await.expect("couldn't ban the user");
+    ban(&bot.db, 7).await;
     let banned_until = sqlx::query_scalar!(r#"SELECT banned_until AS "until!" FROM Users WHERE uid = $1"#, UID)
         .fetch_one(&bot.db)
         .await.expect("couldn't read the ban");
@@ -65,7 +62,7 @@ async fn a_forbidden_topic_refuses_every_command_but_the_one_that_sets_it() {
 
     let answer = bot.send(message(Chat::Forum, "/grow")).await;
     assert_eq!(texts(&answer), [t!("errors.forbidden_topic", locale = "en").to_string()]);
-    assert_eq!(dicks(&bot.db).await, 0, "the command was carried out");
+    assert_eq!(count_dicks(&bot.db).await, 0, "the command was carried out");
 
     let answer = bot.send(press(Chat::Forum, "top:page:1")).await;
     assert_eq!(alerts(&answer), [t!("errors.forbidden_topic_callback", locale = "en").to_string()]);
@@ -84,11 +81,11 @@ async fn a_game_command_works_in_a_group_only() {
 
     let answer = bot.send(message(Chat::Private, "/grow")).await;
     assert_eq!(texts(&answer), [t!("errors.not_group_chat", locale = "en").to_string()]);
-    assert_eq!(dicks(&bot.db).await, 0);
+    assert_eq!(count_dicks(&bot.db).await, 0);
 
     let answer = bot.send(message(Chat::Group, "/grow")).await;
     assert_eq!(texts(&answer).len(), 1);
-    assert_eq!(dicks(&bot.db).await, 1);
+    assert_eq!(count_dicks(&bot.db).await, 1);
 }
 
 /// An inline query in a group is answered with the commands, and remembers who asked, username
@@ -144,15 +141,9 @@ async fn a_late_or_excessive_command_is_not_carried_out() {
 
     let late = message_at(Chat::Group, "/grow", Utc::now() - chrono::Duration::hours(1));
     assert!(bot.send(late).await.is_empty());
-    assert_eq!(dicks(&bot.db).await, 0, "the late command was carried out");
+    assert_eq!(count_dicks(&bot.db).await, 0, "the late command was carried out");
 
     bot.send(message(Chat::Group, "/grow")).await;
     let answer = bot.send(message(Chat::Group, "/top")).await;
     assert_eq!(texts(&answer), [t!("errors.rate_limited", locale = "en").to_string()]);
-}
-
-async fn dicks(db: &Pool<Postgres>) -> i64 {
-    sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM Dicks"#)
-        .fetch_one(db)
-        .await.expect("couldn't count the dicks")
 }

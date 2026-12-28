@@ -22,7 +22,7 @@ fn due(target: DeletionTarget, kind: MessageKind) -> NewDeletion {
         target,
         kind,
         group: MessageGroup::Notice,
-        lang_code: LanguageCode::new("en".to_owned()),
+        lang_code: LanguageCode::default(),
         fire_after: Utc::now() - Duration::from_secs(1),
     }
 }

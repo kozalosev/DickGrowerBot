@@ -261,7 +261,7 @@ fn the_streak_is_off_without_grades() {
     assert!(streak_perk().enabled());
 }
 
-static LANG_CODE: LazyLock<LanguageCode> = LazyLock::new(|| LanguageCode::new("en".to_owned()));
+static LANG_CODE: LazyLock<LanguageCode> = LazyLock::new(LanguageCode::default);
 
 /// Grades on the second, third and fifth days, so every case is a few days away.
 fn streak_perk() -> StreakPerk {

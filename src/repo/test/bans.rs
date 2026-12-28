@@ -3,7 +3,7 @@ use domain_types::literal;
 use crate::handlers::banned_until_of;
 use crate::repo;
 use crate::domain::primitives::{UserId, Username};
-use crate::repo::test::{ban, create_user, fresh_db, user_id, CHAT_ID, NAME, UID, USER_ID};
+use crate::repo::test::{ban, create_user, fresh_db, unban, user_id, CHAT_ID, NAME, UID, USER_ID};
 
 /// Every table `erase_user` must clear, as `(table, uid column)`. The guard test below fails when a
 /// new one appears in the schema, because then the function needs a new DELETE too.
@@ -257,10 +257,4 @@ async fn erase(db: &Pool<Postgres>, days: i32) {
     sqlx::query!("SELECT erase_user($1, $2)", USER_ID as UserId, days)
         .execute(db)
         .await.expect("couldn't erase the user");
-}
-
-async fn unban(db: &Pool<Postgres>) {
-    sqlx::query!("SELECT unban_user($1)", USER_ID as UserId)
-        .execute(db)
-        .await.expect("couldn't unban the user");
 }

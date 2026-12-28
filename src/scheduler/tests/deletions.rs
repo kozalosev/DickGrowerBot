@@ -476,7 +476,7 @@ fn inline_deletion(inline_message_id: String, state: DeletionState) -> Scheduled
         target: DeletionTarget::InlineMessage(InlineMessageId::new(inline_message_id)),
         kind: MessageKind::Inline,
         group: MessageGroup::Report,
-        lang_code: LanguageCode::new("en".to_owned()),
+        lang_code: LanguageCode::default(),
         state,
         created_at: Utc::now(),
         attempts: AttemptsCount::new(0),

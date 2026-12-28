@@ -74,7 +74,7 @@ async fn elect_with(db: &Pool<Postgres>, cfg: AppConfig) -> TaggedReply {
         .await.expect("couldn't build the incrementor");
     let user = telegram_user(USER_ID, NAME);
     let chat_id = ChatIdPartiality::from(CHAT_ID_KIND);
-    let lang_code = LanguageCode::new("en".to_owned());
+    let lang_code = LanguageCode::default();
     dick_of_day_impl(cfg, &repos(db), incr, FromRefs(&user, &chat_id), &lang_code)
         .await.expect("couldn't elect the Dick of the Day")
 }

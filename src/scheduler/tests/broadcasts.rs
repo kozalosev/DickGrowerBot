@@ -82,10 +82,7 @@ async fn a_sent_summary_ends_its_row_and_a_refused_one_ends_or_waits() {
         send_the_due_summary(&api, &repos).await;
 
         assert_eq!(state_of(&db, row).await, expected, "{case}");
-        let calls = api.calls();
-        let (_, request) = calls.iter()
-            .find(|(path, _)| path.ends_with("SendMessage"))
-            .expect("the summary was sent");
+        let request = api.body_of("SendMessage").expect("the summary wasn't sent");
         assert_eq!(request["chat_id"], telegram_id, "{case}");
         assert_eq!(request["parse_mode"], "HTML", "{case}");
     }

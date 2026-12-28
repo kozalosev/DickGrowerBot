@@ -11,7 +11,7 @@ fn channels_and_chats_are_rendered_with_an_at_sign() {
     assert!(ru.contains("канал @kozaloru,"), "{ru}");
     assert!(ru.contains("пишите @kozalo_chat_ru,"), "{ru}");
 
-    let en = help.get_help_message(&LanguageCode::new("en".to_owned()));
+    let en = help.get_help_message(&LanguageCode::default());
     assert!(en.contains("Subscribe to @kozalo_blog "), "{en}");
     assert!(en.contains("write to @kozalo_chat_en,"), "{en}");
 }

@@ -119,7 +119,7 @@ fn due(target: DeletionTarget) -> NewDeletion {
         target,
         kind: MessageKind::Reply,
         group: MessageGroup::Application,
-        lang_code: LanguageCode::new("en".to_owned()),
+        lang_code: LanguageCode::default(),
         fire_after: Utc::now() - Duration::from_secs(1),
     }
 }

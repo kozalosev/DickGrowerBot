@@ -6,7 +6,7 @@ use crate::fake_telegram::{administrator, FakeApi};
 use crate::handlers::utils::callbacks::build_callback_query;
 use crate::handlers::utils::tghack;
 use crate::repo::Chats;
-use crate::repo::test::fresh_db;
+use crate::repo::test::{count_scheduled_deletions, fresh_db};
 use super::*;
 
 const BOT_ID: u64 = 6000000001;
@@ -34,19 +34,19 @@ async fn only_a_deletable_inline_message_ignores_the_placeholder_policy() {
     let db = fresh_db().await;
     let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
     let service = service(&db, &cache, config(DeletionMode::Enabled));
-    let lang_code = LanguageCode::new("en".to_owned());
+    let lang_code = LanguageCode::default();
     let schedule = |id: String| service.schedule_inline(InlineMessageId::new(id), None, MessageGroup::Report,
                                                         CharCount::new(0), &lang_code);
 
     schedule("AgAAAOEcAABzXwsRJ0Cs2A".to_owned()).await;
-    assert_eq!(scheduled(&db).await, 0, "an id that names no chat can only be shrunk");
+    assert_eq!(count_scheduled_deletions(&db).await, 0, "an id that names no chat can only be shrunk");
 
     schedule(tghack::inline_message_id_of(SUPERGROUP_ID)).await;
-    assert_eq!(scheduled(&db).await, 1, "a supergroup's message is deleted on the ordinary delay");
+    assert_eq!(count_scheduled_deletions(&db).await, 1, "a supergroup's message is deleted on the ordinary delay");
 
     rights::remember_deletion_right(&cache, ChatId(SUPERGROUP_ID - 1), false, Duration::from_hours(1)).await;
     schedule(tghack::inline_message_id_of(SUPERGROUP_ID - 1)).await;
-    assert_eq!(scheduled(&db).await, 1, "a chat known to refuse can only be shrunk");
+    assert_eq!(count_scheduled_deletions(&db).await, 1, "a chat known to refuse can only be shrunk");
 }
 
 /// Which of the answer and its command are scheduled, and when, depends on the mode and on what is
@@ -75,7 +75,7 @@ async fn the_command_goes_with_its_answer_when_the_mode_and_the_rights_allow() {
         let before = api.methods().len();
         let (command, answer) = answer_to_a_command(chat_id, "a report");
         service(&db, &cache, config(mode))
-            .schedule(&api.bot, &command, &answer, MessageGroup::Report, &lang()).await;
+            .schedule(&api.bot, &command, &answer, MessageGroup::Report, &LanguageCode::default()).await;
         assert_eq!(scheduled_in(&db, chat_id).await, expected, "{case}");
         assert_eq!(api.methods().len() - before, requests, "{case}");
     }
@@ -92,15 +92,15 @@ async fn an_answer_lingers_for_its_group_and_its_reading_time() {
     let service = service(&db, &cache, config);
 
     let (command, answer) = answer_to_a_command(PRIVATE_CHAT_ID, "a report");
-    service.schedule(&api.bot, &command, &answer, MessageGroup::Report, &lang()).await;
+    service.schedule(&api.bot, &command, &answer, MessageGroup::Report, &LanguageCode::default()).await;
     assert_eq!(scheduled_in(&db, PRIVATE_CHAT_ID).await, []);
 
     let (command, answer) = answer_to_a_command(SUPERGROUP_ID, "a notice");
-    service.schedule(&api.bot, &command, &answer, MessageGroup::Notice, &lang()).await;
+    service.schedule(&api.bot, &command, &answer, MessageGroup::Notice, &LanguageCode::default()).await;
     assert_eq!(scheduled_in(&db, SUPERGROUP_ID).await, [], "a notice is kept for ever here");
 
     let (command, answer) = answer_to_a_command(SUPERGROUP_ID, &"a".repeat(300));
-    service.schedule(&api.bot, &command, &answer, MessageGroup::Report, &lang()).await;
+    service.schedule(&api.bot, &command, &answer, MessageGroup::Report, &LanguageCode::default()).await;
     assert_eq!(scheduled_in(&db, SUPERGROUP_ID).await, [("reply".to_owned(), 300)]);
 }
 
@@ -115,7 +115,7 @@ async fn a_page_turn_puts_off_the_deletion_until_the_warning() {
     let service = service(&db, &cache, config);
     let chat = ChatIdKind::ID(TelegramChatId::new(SUPERGROUP_ID));
     let (command, answer) = answer_to_a_command(SUPERGROUP_ID, "a report");
-    service.schedule(&api.bot, &command, &answer, MessageGroup::Report, &lang()).await;
+    service.schedule(&api.bot, &command, &answer, MessageGroup::Report, &LanguageCode::default()).await;
 
     let turn = service.extend_page(&page_turn(&answer), &chat, MessageGroup::Report, CharCount::new(600)).await;
     assert_eq!(turn, PageTurn::Allowed);
@@ -140,7 +140,7 @@ async fn a_page_turn_puts_off_an_inline_message_too() {
     let chat = ChatIdKind::ID(TelegramChatId::new(SUPERGROUP_ID));
     let inline_message_id = tghack::inline_message_id_of(SUPERGROUP_ID);
     service.schedule_inline(InlineMessageId::new(inline_message_id.clone()), Some(chat.clone()),
-        MessageGroup::Report, CharCount::new(0), &lang()).await;
+        MessageGroup::Report, CharCount::new(0), &LanguageCode::default()).await;
     assert_eq!(inline_seconds(&db).await, [REPORT_SECS]);
 
     let mut press = build_callback_query("top:page:1".to_owned());
@@ -158,7 +158,7 @@ async fn an_answered_application_is_kept() {
     let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
     let service = service(&db, &cache, config(DeletionMode::WithoutCommand));
     let (command, answer) = answer_to_a_command(SUPERGROUP_ID, "an application");
-    service.schedule(&api.bot, &command, &answer, MessageGroup::Report, &lang()).await;
+    service.schedule(&api.bot, &command, &answer, MessageGroup::Report, &LanguageCode::default()).await;
 
     assert_eq!(scheduled_in(&db, SUPERGROUP_ID).await, [("reply".to_owned(), REPORT_SECS)]);
 
@@ -182,12 +182,6 @@ fn service(db: &Pool<Postgres>, cache: &Cache, config: SelfDestructionConfig) ->
     let cleanup = CleanupPolicy::new(Chats::new(db.clone(), Default::default()), cache.clone(), Duration::from_hours(1));
     SelfDestructionService::new(config, ScheduledDeletions::new(db.clone()), cleanup, cache.clone(),
                                 TeloxideUserId(BOT_ID), Duration::from_hours(1))
-}
-
-async fn scheduled(db: &Pool<Postgres>) -> i64 {
-    sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM Scheduled_Message_Deletions"#)
-        .fetch_one(db)
-        .await.expect("couldn't count the scheduled deletions")
 }
 
 /// The kind of each message scheduled in the chat, and how many seconds after it was scheduled it
@@ -242,6 +236,3 @@ fn page_turn(answer: &Message) -> CallbackQuery {
     query
 }
 
-fn lang() -> LanguageCode {
-    LanguageCode::new("en".to_owned())
-}

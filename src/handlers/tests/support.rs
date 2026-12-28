@@ -7,9 +7,10 @@ use crate::repo::test::NAME;
 use crate::test_bot::{self, Chat, TestBot};
 use super::*;
 
-const SUPPORT_CHAT: i64 = -1001234567890;
-const BOT_ID: u64 = 777;
-const USER_ID: i64 = 123;
+/// The test bot's group, so that a message sent there comes from the support chat.
+const SUPPORT_CHAT: i64 = test_bot::GROUP_ID;
+/// Who asks for support.
+const REQUESTER: i64 = 123;
 const TICKET_ID: i32 = 10;
 
 /// `/support` asks for the request, and asks again for anything but text. The request goes to the
@@ -85,7 +86,7 @@ async fn an_answer_in_the_support_chat_reaches_the_user() {
         panic!("not a single copy: {calls:?}")
     };
     assert_eq!(test_bot::methods(&calls), ["CopyMessage"]);
-    assert_eq!(copied["chat_id"], USER_ID);
+    assert_eq!(copied["chat_id"], REQUESTER);
     assert_eq!(copied["from_chat_id"], SUPPORT_CHAT);
     let button = &copied["reply_markup"]["inline_keyboard"][0][0];
     assert_eq!(button["callback_data"], format!("support:{TICKET_ID}"));
@@ -95,15 +96,15 @@ async fn an_answer_in_the_support_chat_reaches_the_user() {
 fn routes_text_and_photo_replies_to_the_user() {
     let message = reply_message();
     let to = recipient_chat(message.clone(), Some(SUPPORT_CHAT));
-    assert_eq!(to, Some(ChatId(USER_ID)));
+    assert_eq!(to, Some(ChatId(REQUESTER)));
 
     let mut mention = message.clone();
     mention["reply_to_message"]["entities"][0] = json!({
         "type": "text_mention", "offset": 3, "length": 4,
-        "user": { "id": USER_ID, "is_bot": false, "first_name": "Name" }
+        "user": { "id": REQUESTER, "is_bot": false, "first_name": "Name" }
     });
     let to = recipient_chat(mention, Some(SUPPORT_CHAT));
-    assert_eq!(to, Some(ChatId(USER_ID)));
+    assert_eq!(to, Some(ChatId(REQUESTER)));
 
     let mut photo = message;
     photo.as_object_mut().unwrap().remove("text");
@@ -111,7 +112,7 @@ fn routes_text_and_photo_replies_to_the_user() {
         "file_id": "photo", "file_unique_id": "unique", "width": 1, "height": 1
     }]);
     let to = recipient_chat(photo, Some(SUPPORT_CHAT));
-    assert_eq!(to, Some(ChatId(USER_ID)));
+    assert_eq!(to, Some(ChatId(REQUESTER)));
 }
 
 #[test]
@@ -135,7 +136,7 @@ fn ignores_unrelated_or_untrusted_replies() {
     let mut forged_name = message;
     forged_name["reply_to_message"]["text"] = json!("🆘 Name\n999 · en\n\nQuestion");
     let to = recipient_chat(forged_name, Some(SUPPORT_CHAT));
-    assert_eq!(to, Some(ChatId(USER_ID)));
+    assert_eq!(to, Some(ChatId(REQUESTER)));
 }
 
 #[test]
@@ -254,7 +255,7 @@ async fn reports_a_copy_failure_in_the_support_chat() {
 #[tokio::test]
 async fn a_group_the_bot_may_post_in_is_usable() {
     let api = chat_api(chat_answer(SUPPORT_CHAT, "supergroup"), member_answer("member")).await;
-    let result = support_chat_usable(&api.bot, TelegramChatId::new(SUPPORT_CHAT), &me()).await;
+    let result = support_chat_usable(&api.bot, TelegramChatId::new(SUPPORT_CHAT), &test_bot::me()).await;
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(api.methods(), ["GetChat", "GetChatMember"]);
 }
@@ -263,7 +264,7 @@ async fn a_group_the_bot_may_post_in_is_usable() {
 async fn a_group_the_bot_is_muted_in_is_not() {
     let api = chat_api(chat_answer(SUPPORT_CHAT, "supergroup"), muted_answer()).await;
 
-    let result = support_chat_usable(&api.bot, TelegramChatId::new(SUPPORT_CHAT), &me()).await;
+    let result = support_chat_usable(&api.bot, TelegramChatId::new(SUPPORT_CHAT), &test_bot::me()).await;
     assert!(matches!(result, Err(Unusable::CannotPost)), "{result:?}");
 }
 
@@ -272,7 +273,7 @@ async fn an_unknown_chat_disables_support() {
     let not_found = json!({ "ok": false, "error_code": 400, "description": "Bad Request: chat not found" });
     let api = chat_api(not_found, member_answer("member")).await;
 
-    let result = support_chat_usable(&api.bot, TelegramChatId::new(SUPPORT_CHAT), &me()).await;
+    let result = support_chat_usable(&api.bot, TelegramChatId::new(SUPPORT_CHAT), &test_bot::me()).await;
     assert!(matches!(result, Err(Unusable::Unknown(_))), "{result:?}");
 }
 
@@ -286,14 +287,14 @@ async fn a_migrated_group_names_its_new_id() {
     });
     let api = chat_api(migrated, member_answer("member")).await;
 
-    let result = support_chat_usable(&api.bot, TelegramChatId::new(-4242), &me()).await;
+    let result = support_chat_usable(&api.bot, TelegramChatId::new(-4242), &test_bot::me()).await;
     assert!(matches!(result, Err(Unusable::Migrated(ChatId(SUPPORT_CHAT)))), "{result:?}");
 }
 
 #[tokio::test]
 async fn a_private_chat_needs_no_membership() {
-    let api = chat_api(chat_answer(USER_ID, "private"), member_answer("left")).await;
-    let result = support_chat_usable(&api.bot, TelegramChatId::new(USER_ID), &me()).await;
+    let api = chat_api(chat_answer(REQUESTER, "private"), member_answer("left")).await;
+    let result = support_chat_usable(&api.bot, TelegramChatId::new(REQUESTER), &test_bot::me()).await;
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(api.methods(), ["GetChat"]);
 }
@@ -315,7 +316,7 @@ async fn the_check_reports_its_outcome() {
 #[tokio::test]
 async fn an_unset_chat_asks_nothing() {
     let api = chat_api(chat_answer(SUPPORT_CHAT, "supergroup"), member_answer("member")).await;
-    let chat = check_support_chat(&api.bot, None, &me()).await;
+    let chat = check_support_chat(&api.bot, None, &test_bot::me()).await;
     assert_eq!(chat, None);
     assert!(api.methods().is_empty());
 }
@@ -327,7 +328,7 @@ async fn a_request_reaches_the_support_chat_at_most_once_a_minute_unless_disable
     let api = fake_api(true).await;
     let support = SupportService::new(Some(TelegramChatId::new(SUPPORT_CHAT)));
     let lang_code = LanguageCode::new("uk".to_owned());
-    let bob = author(USER_ID, "<b>Bob</b>");
+    let bob = author(REQUESTER, "<b>Bob</b>");
     let ticket = Some(SupportTicket(MessageId(TICKET_ID)));
 
     let relayed = support.relay(&api.bot, &bob, &lang_code, "a <script>", ticket)
@@ -340,14 +341,14 @@ async fn a_request_reaches_the_support_chat_at_most_once_a_minute_unless_disable
     assert_eq!(body["chat_id"], SUPPORT_CHAT);
     assert_eq!(body["reply_parameters"]["message_id"], TICKET_ID);
     let name = "\u{200e}&lt;b&gt;Bob&lt;/b&gt;\u{200e}";
-    let header = format!("🆘 <a href=\"tg://user?id={USER_ID}\">{name}</a>\n<code>{USER_ID}</code> · uk");
+    let header = format!("🆘 <a href=\"tg://user?id={REQUESTER}\">{name}</a>\n<code>{REQUESTER}</code> · uk");
     let expected = format!("{header}\n\na &lt;script&gt;");
     assert_eq!(body["text"], expected);
 
     let again = support.relay(&api.bot, &bob, &lang_code, "again", None)
         .await.expect("couldn't relay the request");
     assert_eq!(again, Relayed::TooOften);
-    let another = support.relay(&api.bot, &author(USER_ID + 1, "Carol"), &lang_code, "hi", None)
+    let another = support.relay(&api.bot, &author(REQUESTER + 1, "Carol"), &lang_code, "hi", None)
         .await.expect("couldn't relay the request");
     assert_eq!(another, Relayed::Sent);
     assert_eq!(api.methods(), ["SendMessage", "SendMessage"]);
@@ -381,7 +382,7 @@ fn reply_message() -> Value {
             "message_id": TICKET_ID,
             "date": 0,
             "chat": { "id": SUPPORT_CHAT, "type": "supergroup", "title": "Support" },
-            "from": { "id": BOT_ID, "is_bot": true, "first_name": "Bot" },
+            "from": { "id": test_bot::BOT_ID, "is_bot": true, "first_name": "Bot" },
             "text": "🆘 Name\n123 · en\n\nQuestion",
             "entities": [
                 { "type": "text_link", "offset": 3, "length": 4, "url": "tg://user?id=123" },
@@ -392,18 +393,18 @@ fn reply_message() -> Value {
 }
 
 fn answer_reply_message() -> Value {
-    let private = json!({ "id": USER_ID, "type": "private", "first_name": "Name" });
+    let private = json!({ "id": REQUESTER, "type": "private", "first_name": "Name" });
     json!({
         "message_id": 31,
         "date": 0,
         "chat": private,
-        "from": { "id": USER_ID, "is_bot": false, "first_name": "Name" },
+        "from": { "id": REQUESTER, "is_bot": false, "first_name": "Name" },
         "text": "Thanks, but it still doesn't work",
         "reply_to_message": {
             "message_id": 30,
             "date": 0,
             "chat": private,
-            "from": { "id": BOT_ID, "is_bot": true, "first_name": "Bot" },
+            "from": { "id": test_bot::BOT_ID, "is_bot": true, "first_name": "Bot" },
             "text": "Answer",
             "reply_markup": {
                 "inline_keyboard": [[{ "text": "↩️ Reply", "callback_data": "support:10" }]]
@@ -415,7 +416,7 @@ fn answer_reply_message() -> Value {
 fn recipient(message: Value, support_chat: Option<i64>) -> Option<SupportRecipient> {
     let msg: Message = serde_json::from_value(message).expect("valid Telegram message");
     SupportService::new(support_chat.map(TelegramChatId::new))
-        .extract_reply_recipient(&msg, TelegramUserId(BOT_ID))
+        .extract_reply_recipient(&msg, TelegramUserId(test_bot::BOT_ID))
 }
 
 fn recipient_chat(message: Value, support_chat: Option<i64>) -> Option<ChatId> {
@@ -426,7 +427,7 @@ fn recipient_chat(message: Value, support_chat: Option<i64>) -> Option<ChatId> {
 fn answered_ticket(message: Value) -> Option<SupportTicket> {
     let msg: Message = serde_json::from_value(message).expect("valid Telegram message");
     let me: Me = serde_json::from_value(json!({
-        "id": BOT_ID, "is_bot": true, "first_name": "Bot", "username": "bot",
+        "id": test_bot::BOT_ID, "is_bot": true, "first_name": "Bot", "username": "bot",
         "can_join_groups": true, "can_read_all_group_messages": false,
         "supports_inline_queries": true, "can_connect_to_business_account": false,
         "has_main_web_app": false
@@ -456,7 +457,7 @@ async fn fake_api(copy_succeeds: bool) -> FakeApi {
 }
 
 async fn check(api: &FakeApi, chat_id: i64) -> Option<TelegramChatId> {
-    check_support_chat(&api.bot, Some(TelegramChatId::new(chat_id)), &me()).await
+    check_support_chat(&api.bot, Some(TelegramChatId::new(chat_id)), &test_bot::me()).await
 }
 
 fn assert_verification(expected: i64) {
@@ -496,7 +497,7 @@ fn member_answer(status: &str) -> Value {
         "ok": true,
         "result": {
             "status": status,
-            "user": { "id": BOT_ID, "is_bot": true, "first_name": "Bot" }
+            "user": { "id": test_bot::BOT_ID, "is_bot": true, "first_name": "Bot" }
         }
     })
 }
@@ -506,7 +507,7 @@ fn muted_answer() -> Value {
         "ok": true,
         "result": {
             "status": "restricted",
-            "user": { "id": BOT_ID, "is_bot": true, "first_name": "Bot" },
+            "user": { "id": test_bot::BOT_ID, "is_bot": true, "first_name": "Bot" },
             "until_date": 0,
             "is_member": true,
             "can_send_messages": false,
@@ -525,15 +526,6 @@ fn muted_answer() -> Value {
             "can_manage_topics": false
         }
     })
-}
-
-fn me() -> Me {
-    serde_json::from_value(json!({
-        "id": BOT_ID, "is_bot": true, "first_name": "Bot", "username": "TestBot",
-        "can_join_groups": true, "can_read_all_group_messages": false,
-        "supports_inline_queries": true, "can_connect_to_business_account": false,
-        "has_main_web_app": false
-    })).expect("couldn't build the bot's own user")
 }
 
 fn author(id: i64, name: &str) -> TelegramUser {

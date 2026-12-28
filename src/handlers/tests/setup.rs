@@ -3,7 +3,7 @@ use rust_i18n::t;
 use serde_json::{json, Value};
 use teloxide::types::Update;
 use crate::config::AppConfig;
-use crate::repo::test::NAME;
+use crate::repo::test::{count_dicks, NAME};
 use crate::test_bot::{self, Chat, TestBot, BOT_ID, LEGACY_GROUP_ID};
 
 /// Added to a legacy group, the bot asks for the tap that anchors it, and asks again at every
@@ -20,7 +20,7 @@ async fn a_legacy_group_plays_once_it_is_anchored() {
 
     let answer = bot.send(test_bot::message(Chat::LegacyGroup, "/grow")).await;
     assert_eq!(test_bot::texts(&answer), [setup]);
-    assert_eq!(dicks(&bot).await, 0, "a command grew in a group that isn't anchored");
+    assert_eq!(count_dicks(&bot.db).await, 0, "a command grew in a group that isn't anchored");
 
     let answer = bot.send(test_bot::press(Chat::LegacyGroup, "setup:activate")).await;
     assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
@@ -31,13 +31,7 @@ async fn a_legacy_group_plays_once_it_is_anchored() {
     assert_eq!(instance.as_deref(), Some("some-instance"));
 
     bot.send(test_bot::message(Chat::LegacyGroup, "/grow")).await;
-    assert_eq!(dicks(&bot).await, 1);
-}
-
-async fn dicks(bot: &TestBot) -> i64 {
-    sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM Dicks"#)
-        .fetch_one(&bot.db)
-        .await.expect("couldn't count the dicks")
+    assert_eq!(count_dicks(&bot.db).await, 1);
 }
 
 /// The bot becoming a member of the legacy group.

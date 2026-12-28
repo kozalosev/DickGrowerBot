@@ -32,31 +32,31 @@ fn the_recent_view_mentions_nobody() {
 #[test]
 fn the_extra_row_means_another_page_and_is_not_shown() {
     let rows = [shrink(1, "Alice", false), shrink(2, "Bob", false), shrink(3, "Carol", false)];
-    let page = render_page(&rows, &config(2), &lang(), ShrinkView::Recent);
+    let page = render_page(&rows, &config(2), &LanguageCode::default(), ShrinkView::Recent);
     assert!(page.has_more_pages);
     assert!(page.lines.contains("Bob"));
     assert!(!page.lines.contains("Carol"));
 
-    let page = render_page(&rows[..2], &config(2), &lang(), ShrinkView::Recent);
+    let page = render_page(&rows[..2], &config(2), &LanguageCode::default(), ShrinkView::Recent);
     assert!(!page.has_more_pages);
 }
 
 #[test]
 fn a_day_without_shrinks_says_so() {
-    let page = render_page(&[], &config(2), &lang(), ShrinkView::Recent);
+    let page = render_page(&[], &config(2), &LanguageCode::default(), ShrinkView::Recent);
     assert!(!page.has_more_pages);
     assert_eq!(page.lines, t!("commands.shrink.empty", locale = "en"));
 }
 
 #[test]
 fn a_single_page_of_the_recent_view_has_no_buttons() {
-    let keyboard = build_shrink_keyboard(ShrinkView::Recent, date(21), Page::first(), false, None, &lang());
+    let keyboard = build_shrink_keyboard(ShrinkView::Recent, date(21), Page::first(), false, None, &LanguageCode::default());
     assert!(keyboard.is_none());
 }
 
 #[test]
 fn a_middle_page_leads_both_ways_within_its_day() {
-    let keyboard = build_shrink_keyboard(ShrinkView::Recent, date(21), Page::new(1), true, None, &lang());
+    let keyboard = build_shrink_keyboard(ShrinkView::Recent, date(21), Page::new(1), true, None, &LanguageCode::default());
     assert_eq!(callbacks(keyboard), [["shrink:r:2026-12-21:0", "shrink:r:2026-12-21:2"]]);
 }
 
@@ -64,7 +64,7 @@ fn a_middle_page_leads_both_ways_within_its_day() {
 #[test]
 fn the_adjacent_days_open_on_their_first_page() {
     let adjacent = AdjacentDates { older: Some(date(18)), newer: Some(date(22)) };
-    let keyboard = build_shrink_keyboard(ShrinkView::Recent, date(21), Page::new(1), false, Some(adjacent), &lang());
+    let keyboard = build_shrink_keyboard(ShrinkView::Recent, date(21), Page::new(1), false, Some(adjacent), &LanguageCode::default());
     assert_eq!(callbacks(keyboard), [
         vec!["shrink:r:2026-12-21:0"],
         vec!["shrink:r:2026-12-18:0", "shrink:r:2026-12-22:0"],
@@ -74,7 +74,7 @@ fn the_adjacent_days_open_on_their_first_page() {
 /// A broadcast always lets a player turn their mention off, even when it has nothing to page.
 #[test]
 fn a_broadcast_always_has_the_mention_toggle() {
-    let keyboard = build_shrink_keyboard(ShrinkView::Broadcast, date(21), Page::first(), false, None, &lang());
+    let keyboard = build_shrink_keyboard(ShrinkView::Broadcast, date(21), Page::first(), false, None, &LanguageCode::default());
     let rows = callbacks(keyboard);
     assert_eq!(rows.len(), 1);
     assert!(!rows[0][0].starts_with("shrink:"), "{} is not the mention toggle", rows[0][0]);
@@ -100,7 +100,7 @@ async fn the_recent_shrinks_open_on_the_latest_day() {
     let repos = repos(&db);
     let from = telegram_user(USER_ID, NAME);
     let chat = ChatIdPartiality::Specific(ChatIdKind::ID(TelegramChatId::new(CHAT_ID)));
-    let (config, lang) = (config(10), lang());
+    let (config, lang) = (config(10), LanguageCode::default());
     let recent = || recent_shrinks_impl(&repos, FromRefs(&from, &chat), &config, &lang);
 
     let (page, keyboard) = recent()
@@ -123,7 +123,7 @@ async fn the_recent_shrinks_open_on_the_latest_day() {
 
 fn render(view: ShrinkView) -> String {
     let rows = [shrink(1, "Alice", true), shrink(2, "Bob", false)];
-    render_shrinks_page(&rows, &config(10), &lang(), view, false).lines
+    render_shrinks_page(&rows, &config(10), &LanguageCode::default(), view, false).lines
 }
 
 fn shrink(uid: u64, name: &str, shrink_mentions_enabled: bool) -> RecentShrink {
@@ -140,9 +140,6 @@ fn config(top_limit: u16) -> AppConfig {
     AppConfig { top_limit: Limit::new(top_limit), ..Default::default() }
 }
 
-fn lang() -> LanguageCode {
-    LanguageCode::new("en".to_owned())
-}
 
 fn date(day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, day).expect("a valid date")

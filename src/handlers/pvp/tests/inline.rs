@@ -7,7 +7,7 @@ use crate::config::{AppConfig, BattlesFeatureToggles, FeatureToggles};
 use crate::domain::primitives::{Bet, LanguageCode, StartParameter, UserId, Username};
 use crate::domain::primitives::chat::{ChatIdKind, TelegramChatId};
 use crate::repo::test::{fresh_db, increment_of, repos, set_length, telegram_user, user_id};
-use crate::repo::test::{CHAT_ID, CHAT_ID_KIND, NAME, UID, USER_ID};
+use crate::repo::test::{CHAT_ID, CHAT_ID_KIND, NAME, OPPONENT_NAME, OPPONENT_UID, UID, USER_ID};
 use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
 use super::{check_posted_offer, find_inline_opponent, inline_offer, inline_refusal_explanation};
 use super::{InlineOffer, InlineOfferError, InlineRefusal, PostedOfferRefusal};
@@ -15,7 +15,6 @@ use super::{InlineOffer, InlineOfferError, InlineRefusal, PostedOfferRefusal};
 const DEFAULT: Bet = Bet::new(10);
 const OTHER_CHAT_ID: i64 = -13579;
 /// Plays in the test chat.
-const OPPONENT_UID: i64 = UID + 1;
 /// Plays in another chat only.
 const STRANGER_UID: i64 = UID + 2;
 
@@ -71,7 +70,7 @@ fn an_opponent_is_kept_as_typed() {
 
 #[test]
 fn a_refusal_button_leads_back_to_its_reason() {
-    let lang_code = LanguageCode::new("en".to_owned());
+    let lang_code = LanguageCode::default();
     for refusal in [InlineRefusal::Unknown("@some_player".to_owned()), InlineRefusal::SamePerson] {
         let InlineQueryResultsButtonKind::StartParameter(param) = refusal.button(&lang_code).kind else {
             panic!("the button must open the bot")
@@ -218,7 +217,7 @@ async fn scheduled_groups(db: &Pool<Postgres>) -> Vec<String> {
 async fn seed_players(db: &Pool<Postgres>) {
     let players = [
         (UID, CHAT_ID, NAME, literal!(Username = "test_player")),
-        (OPPONENT_UID, CHAT_ID, "opponent", literal!(Username = "some_player")),
+        (OPPONENT_UID, CHAT_ID, OPPONENT_NAME, literal!(Username = "some_player")),
         (STRANGER_UID, OTHER_CHAT_ID, "stranger", literal!(Username = "stranger_player")),
     ];
     let repos = repos(db);

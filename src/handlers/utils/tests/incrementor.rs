@@ -120,7 +120,7 @@ async fn a_reroll_takes_back_what_the_perks_wrote() {
     incr.set_perks(vec![AnyPerk::LoanPayout(LoanPayoutPerk)]);
     move_growths_to_yesterday(&db).await;
     let mut growth_tx = begin(&dicks).await;
-    let increment = incr.growth_increment(&mut growth_tx, DaysCount::new(10), &lang()).await;
+    let increment = incr.growth_increment(&mut growth_tx, DaysCount::new(10), &LanguageCode::default()).await;
     growth_tx.commit_growth(increment.total)
         .await.expect("couldn't commit the growth");
     assert_eq!(increment.total.value(), 3);
@@ -133,7 +133,7 @@ async fn a_reroll_takes_back_what_the_perks_wrote() {
     incr.set_perks(vec![AnyPerk::LoanPayout(LoanPayoutPerk)]);
     move_growths_to_yesterday(&db).await;
     let mut growth_tx = begin(&dicks).await;
-    let increment = incr.growth_increment(&mut growth_tx, DaysCount::new(10), &lang()).await;
+    let increment = incr.growth_increment(&mut growth_tx, DaysCount::new(10), &LanguageCode::default()).await;
     growth_tx.commit_growth(increment.total)
         .await.expect("couldn't commit the growth");
     assert_eq!(increment.total.value(), 2);
@@ -163,7 +163,7 @@ async fn a_growth_and_a_borrowing_do_not_deadlock() {
 
     // the growth holds the dick and the loan, and the borrowing has to queue behind it
     let mut growth_tx = begin(&dicks).await;
-    let increment = incr.growth_increment(&mut growth_tx, DaysCount::new(10), &lang()).await;
+    let increment = incr.growth_increment(&mut growth_tx, DaysCount::new(10), &LanguageCode::default()).await;
     let borrowing = tokio::spawn({
         let loans = loans.clone();
         async move { loans.borrow(USER_ID, &CHAT_ID_KIND, Debt::new(5)).await }
@@ -227,12 +227,9 @@ async fn begin(dicks: &repo::Dicks) -> GrowthTx {
         .await.expect("couldn't begin a growth")
 }
 
-fn lang() -> LanguageCode {
-    LanguageCode::new("en".to_owned())
-}
 
 async fn test_growth_increment_base(incr: &Incrementor<TestPerk>, dicks: &repo::Dicks) {
-    let lang_code = lang();
+    let lang_code = LanguageCode::default();
     for _ in 0..100 {
         let mut growth_tx = begin(dicks).await;
         let val = incr.growth_increment(&mut growth_tx, DaysCount::new(1), &lang_code).await;
@@ -251,7 +248,7 @@ async fn test_growth_increment_base(incr: &Incrementor<TestPerk>, dicks: &repo::
 }
 
 async fn test_dod_increment_base(incr: &Incrementor<TestPerk>, dicks: &repo::Dicks) {
-    let lang_code = lang();
+    let lang_code = LanguageCode::default();
     for _ in 0..100 {
         let mut growth_tx = begin(dicks).await;
         let val = incr.dod_increment(&mut growth_tx, &lang_code).await;
@@ -265,7 +262,7 @@ async fn test_with_perks(incr: &Incrementor<TestPerk>, dicks: &repo::Dicks) {
     let perk_plus2 = TestPerk::Add(2);
     let perk_minus1 = TestPerk::Add(-1);
     incr.set_perks(vec![perk_plus2.clone(), perk_minus1.clone()]);
-    let lang_code = lang();
+    let lang_code = LanguageCode::default();
 
     macro_rules! assertions {
         ($val:ident) => {
@@ -290,7 +287,7 @@ async fn test_failing_perk(incr: &Incrementor<TestPerk>, dicks: &repo::Dicks) {
     incr.set_perks(vec![TestPerk::Add(2), TestPerk::Failing]);
 
     let mut growth_tx = begin(dicks).await;
-    let increment = incr.dod_increment(&mut growth_tx, &lang()).await;
+    let increment = incr.dod_increment(&mut growth_tx, &LanguageCode::default()).await;
     assert_eq!(increment.base, increment.total);
     assert!(increment.by_perks.is_empty());
 
@@ -305,7 +302,7 @@ async fn test_perk_with_overflow(incr: &Incrementor<TestPerk>, dicks: &repo::Dic
     incr.set_perks(vec![TestPerk::Add(i64::MAX)]);
 
     let mut growth_tx = begin(dicks).await;
-    let increment = incr.dod_increment(&mut growth_tx, &lang()).await;
+    let increment = incr.dod_increment(&mut growth_tx, &LanguageCode::default()).await;
     assert_eq!(increment.base, increment.total);
     assert!(increment.by_perks.is_empty());
 }
@@ -315,7 +312,7 @@ async fn test_perks_cannot_cancel_growth(incr: &Incrementor<TestPerk>, dicks: &r
     incr.config.growth_range = 1..=1;
     incr.set_perks(vec![TestPerk::Add(-1)]);
     let mut growth_tx = begin(dicks).await;
-    let positive = incr.growth_increment(&mut growth_tx, DaysCount::new(0), &lang()).await;
+    let positive = incr.growth_increment(&mut growth_tx, DaysCount::new(0), &LanguageCode::default()).await;
     assert_eq!(positive.base.value(), 1);
     assert_eq!(positive.total.value(), 1);
 
@@ -323,7 +320,7 @@ async fn test_perks_cannot_cancel_growth(incr: &Incrementor<TestPerk>, dicks: &r
     incr.config.grow_shrink_ratio = literal!(Ratio = 0.0);
     incr.set_perks(vec![TestPerk::Add(1)]);
     let mut growth_tx = begin(dicks).await;
-    let negative = incr.growth_increment(&mut growth_tx, DaysCount::new(2), &lang()).await;
+    let negative = incr.growth_increment(&mut growth_tx, DaysCount::new(2), &LanguageCode::default()).await;
     assert_eq!(negative.base.value(), -1);
     assert_eq!(negative.total.value(), -1);
 
@@ -331,7 +328,7 @@ async fn test_perks_cannot_cancel_growth(incr: &Incrementor<TestPerk>, dicks: &r
     let (perk, calls) = TestPerk::cancel_first(3);
     incr.set_perks(vec![perk]);
     let mut growth_tx = begin(dicks).await;
-    let rerolled = incr.growth_increment(&mut growth_tx, DaysCount::new(0), &lang()).await;
+    let rerolled = incr.growth_increment(&mut growth_tx, DaysCount::new(0), &LanguageCode::default()).await;
     assert_eq!(rerolled.total.value(), 1);
     assert_eq!(calls.load(Ordering::SeqCst), 4);
 }
@@ -341,14 +338,14 @@ async fn test_perks_cannot_cancel_dod(incr: &Incrementor<TestPerk>, dicks: &repo
     incr.config.dod_bonus_range = 1..=1;
     incr.set_perks(vec![TestPerk::Add(-1)]);
     let mut growth_tx = begin(dicks).await;
-    let cancelled = incr.dod_increment(&mut growth_tx, &lang()).await;
+    let cancelled = incr.dod_increment(&mut growth_tx, &LanguageCode::default()).await;
     assert_eq!(cancelled.base.value(), 1);
     assert_eq!(cancelled.total.value(), 1);
 
     let (perk, calls) = TestPerk::cancel_first(3);
     incr.set_perks(vec![perk]);
     let mut growth_tx = begin(dicks).await;
-    let rerolled = incr.dod_increment(&mut growth_tx, &lang()).await;
+    let rerolled = incr.dod_increment(&mut growth_tx, &LanguageCode::default()).await;
     assert_eq!(rerolled.total.value(), 1);
     assert_eq!(calls.load(Ordering::SeqCst), 4);
 }

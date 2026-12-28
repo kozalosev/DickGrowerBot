@@ -5,19 +5,17 @@ use sqlx::{Pool, Postgres};
 use crate::config::{AppConfig, BattlesFeatureToggles};
 use crate::domain::primitives::{Bet, Debt, DisplayName, LanguageCode, PayoutRatio};
 use crate::repo;
-use crate::repo::test::{create_dick, create_user, create_user_and_dick_2, fresh_db, repos, set_length, user_id};
-use crate::repo::test::{CHAT_ID, CHAT_ID_KIND, UID, USER_ID};
+use crate::repo::test::{fresh_db, length_of, repos, seed_two_players, set_length, user_id};
+use crate::repo::test::{CHAT_ID, CHAT_ID_KIND, NAME, OPPONENT_NAME, OPPONENT_UID, UID, USER_ID};
 use super::super::shared::UserInfo;
 use super::{fight, pvp_impl_attack, BattleOutcome, BattleParams};
 
-const OPPONENT_UID: i64 = UID + 1;
-const OPPONENT_NAME: &str = "opponent";
 const BET: Bet = Bet::new(50);
 
 #[tokio::test]
 async fn the_winner_takes_the_bet_from_the_loser() {
     let db = fresh_db().await;
-    seed_players(&db, 100, 100).await;
+    seed_two_players(&db, 100, 100).await;
     for (winner, loser, expected) in [(UID, OPPONENT_UID, (150, 50)), (OPPONENT_UID, UID, (50, 150))] {
         set_length(&db, UID, CHAT_ID, 100).await;
         set_length(&db, OPPONENT_UID, CHAT_ID, 100).await;
@@ -25,15 +23,17 @@ async fn the_winner_takes_the_bet_from_the_loser() {
         let result = fight(&params(&db, Default::default()), user_id(winner), user_id(loser), &opponent(), BET)
             .await.expect("couldn't fight");
         assert_eq!(lengths(&db).await, expected);
-        let winner_name = if winner == UID { "test" } else { OPPONENT_NAME };
-        assert!(result.alert.contains(winner_name), "{} doesn't name the winner", result.alert);
+        let winner_name = if winner == UID { NAME } else { OPPONENT_NAME };
+        let alert = t!("commands.pvp.results.alert", locale = "en",
+            winner_name = winner_name, winner_length = 150, loser_length = 50, bet = BET);
+        assert_eq!(result.alert, alert);
     }
 }
 
 #[tokio::test]
 async fn an_initiator_short_of_the_bet_ends_the_offer() {
     let db = fresh_db().await;
-    seed_players(&db, 10, 100).await;
+    seed_two_players(&db, 10, 100).await;
 
     let outcome = attack(&db, Default::default()).await;
     assert!(matches!(outcome, BattleOutcome::InitiatorShort(_)));
@@ -46,7 +46,7 @@ async fn an_initiator_short_of_the_bet_ends_the_offer() {
 #[tokio::test]
 async fn an_acceptor_short_of_the_bet_fights_only_without_the_check() {
     let db = fresh_db().await;
-    seed_players(&db, 100, 10).await;
+    seed_two_players(&db, 100, 10).await;
 
     let outcome = attack(&db, checking_the_acceptor()).await;
     assert!(matches!(outcome, BattleOutcome::AcceptorShort(_)));
@@ -62,7 +62,7 @@ async fn an_acceptor_short_of_the_bet_fights_only_without_the_check() {
 #[tokio::test]
 async fn the_winners_loan_takes_its_share_of_the_award() {
     let db = fresh_db().await;
-    seed_players(&db, 0, 100).await;
+    seed_two_players(&db, 0, 100).await;
     take_loan(&db, Debt::new(100), literal!(PayoutRatio = 0.1)).await;
     set_length(&db, UID, CHAT_ID, 100).await;
 
@@ -78,7 +78,7 @@ async fn the_winners_loan_takes_its_share_of_the_award() {
 #[tokio::test]
 async fn the_winners_loan_takes_no_more_than_the_debt() {
     let db = fresh_db().await;
-    seed_players(&db, 0, 100).await;
+    seed_two_players(&db, 0, 100).await;
     take_loan(&db, Debt::new(10), literal!(PayoutRatio = 0.5)).await;
     set_length(&db, UID, CHAT_ID, 100).await;
 
@@ -98,7 +98,7 @@ fn params(db: &Pool<Postgres>, features: BattlesFeatureToggles) -> BattleParams 
         repos: repos(db),
         features,
         chat_id: CHAT_ID_KIND.into(),
-        lang_code: LanguageCode::new("en".to_owned()),
+        lang_code: LanguageCode::default(),
     }
 }
 
@@ -113,27 +113,9 @@ fn opponent() -> UserInfo {
     }
 }
 
-/// The initiator and the opponent, each with a dick of the given length in the chat.
-async fn seed_players(db: &Pool<Postgres>, initiator_length: i64, opponent_length: i64) {
-    create_user(db).await;
-    create_dick(db).await;
-    create_user_and_dick_2(db, &CHAT_ID_KIND.into(), OPPONENT_NAME).await;
-    set_length(db, UID, CHAT_ID, initiator_length).await;
-    set_length(db, OPPONENT_UID, CHAT_ID, opponent_length).await;
-}
-
 /// The lengths of the initiator and the opponent, in that order.
 async fn lengths(db: &Pool<Postgres>) -> (i64, i64) {
-    (length_of(db, UID).await, length_of(db, OPPONENT_UID).await)
-}
-
-async fn length_of(db: &Pool<Postgres>, uid: i64) -> i64 {
-    sqlx::query_scalar!(
-        "SELECT d.length FROM Dicks d JOIN Chats c ON c.id = d.chat_id WHERE d.uid = $1 AND c.chat_id = $2",
-        uid, CHAT_ID)
-        .fetch_one(db)
-        .await
-        .expect("couldn't read the length")
+    (length_of(db, UID, CHAT_ID).await, length_of(db, OPPONENT_UID, CHAT_ID).await)
 }
 
 /// A loan of the initiator, taken the only way there is: from below zero.

@@ -131,14 +131,14 @@ async fn grow(db: &Pool<Postgres>) -> crate::handlers::TaggedReply {
     let incr = incrementor(db).await;
     let user = telegram_user(USER_ID, NAME);
     let chat_id = ChatIdPartiality::from(CHAT_ID_KIND);
-    grow_impl(&repos(db), incr, FromRefs(&user, &chat_id), &lang())
+    grow_impl(&repos(db), incr, FromRefs(&user, &chat_id), &LanguageCode::default())
         .await.expect("couldn't grow")
 }
 
 async fn top(db: &Pool<Postgres>, config: &AppConfig, page: Page) -> Top {
     let user = telegram_user(USER_ID, NAME);
     let chat_id = ChatIdPartiality::from(CHAT_ID_KIND);
-    top_impl(&repos(db), config, FromRefs(&user, &chat_id), &lang(), page)
+    top_impl(&repos(db), config, FromRefs(&user, &chat_id), &LanguageCode::default(), page)
         .await.expect("couldn't build the top")
 }
 
@@ -176,9 +176,6 @@ fn config(top_limit: u16) -> AppConfig {
     }
 }
 
-fn lang() -> LanguageCode {
-    LanguageCode::new("en".to_owned())
-}
 
 fn callbacks(keyboard: InlineKeyboardMarkup) -> Vec<String> {
     keyboard.inline_keyboard

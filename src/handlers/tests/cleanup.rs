@@ -222,7 +222,7 @@ fn actions_of(keyboard: InlineKeyboardMarkup) -> Vec<String> {
 }
 
 fn english() -> LanguageCode {
-    LanguageCode::new("en".to_owned())
+    LanguageCode::default()
 }
 
 fn viewer(lang_code: &LanguageCode) -> ButtonBuilder<'_> {

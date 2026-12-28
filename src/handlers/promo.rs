@@ -210,9 +210,33 @@ pub async fn promo_callback_handler(bot: ThrottledBot, query: CallbackQuery, dep
     Ok(())
 }
 
+/// A code the type refuses is answered here and never reaches the limit or the database.
+pub async fn parse_and_try_activate(
+    promo_repo: repo::Promo,
+    limiter: &RateLimiter,
+    user: &User,
+    code: String,
+    lang_code: &LanguageCode,
+) -> anyhow::Result<Option<HandlerImplResult<PromoCallbackData>>> {
+    match PromoCode::new(code) {
+        Ok(code) => try_activate(promo_repo, limiter, user, code, lang_code).await,
+        Err(e) => {
+            tracing::info!(error = flat!(e), "the promo code doesn't fit the format");
+            Ok(Some(refuse_malformed_code(lang_code)))
+        }
+    }
+}
+
+/// The answer to something that can't be a code at all.
+pub(super) fn refuse_malformed_code(lang_code: &LanguageCode) -> HandlerImplResult<PromoCallbackData> {
+    record_attempt(ActivationOutcome::InvalidFormat);
+    metrics::CMD_PROMO_REJECTED.rejected(RejectionReason::InvalidArgument);
+    HandlerImplResult::OnlyText(t!("commands.promo.errors.invalid_format", locale = lang_code).into_owned())
+}
+
 /// Every attempt is counted against the user's limit before it reaches the database. `None` is an
 /// attempt that gets no answer at all.
-pub(crate) async fn try_activate(
+async fn try_activate(
     promo_repo: repo::Promo,
     limiter: &RateLimiter,
     user: &User,
@@ -234,25 +258,6 @@ pub(crate) async fn try_activate(
     Ok(answer)
 }
 
-/// A code the type refuses is answered here and never reaches the limit or the database.
-async fn parse_and_try_activate(
-    promo_repo: repo::Promo,
-    limiter: &RateLimiter,
-    user: &User,
-    code: String,
-    lang_code: &LanguageCode,
-) -> anyhow::Result<Option<HandlerImplResult<PromoCallbackData>>> {
-    match PromoCode::new(code) {
-        Ok(code) => try_activate(promo_repo, limiter, user, code, lang_code).await,
-        Err(e) => {
-            tracing::info!(error = flat!(e), "the promo code doesn't fit the format");
-            record_attempt(ActivationOutcome::InvalidFormat);
-            metrics::CMD_PROMO_REJECTED.rejected(RejectionReason::InvalidArgument);
-            let text = t!("commands.promo.errors.invalid_format", locale = lang_code).into_owned();
-            Ok(Some(HandlerImplResult::OnlyText(text)))
-        }
-    }
-}
 
 /// Asks for a confirmation first when the code would take a lot away.
 async fn promo_activation_impl(

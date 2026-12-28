@@ -18,7 +18,7 @@ async fn the_chat_stats_are_of_this_chat_only() {
         .await.expect("couldn't build the incrementor");
     let from = telegram_user(USER_ID, NAME);
     let chat = chat(CHAT_ID);
-    let lang = LanguageCode::new("en".to_owned());
+    let lang = LanguageCode::default();
     let stats = |features| chat_stats_impl(&repos, &incr, FromRefs(&from, &chat), features, &lang);
 
     let text = stats(BattlesFeatureToggles::default())
@@ -47,7 +47,7 @@ async fn the_personal_stats_sum_up_every_chat() {
     seed(&db).await;
     let from = telegram_user(USER_ID, NAME);
     let private = chat(UID);
-    let lang = LanguageCode::new("en".to_owned());
+    let lang = LanguageCode::default();
 
     let text = personal_stats_impl(&repos(&db), FromRefs(&from, &private), &lang)
         .await.expect("couldn't build the stats");

@@ -67,7 +67,7 @@ fn round_trip(action: TopicsAction) -> TopicsCallbackData {
 
 /// The payloads the picker offers, in order. Language-independent, unlike the labels.
 fn keyboard_actions(allowed: &AllowedTopics, current: TopicId) -> Vec<String> {
-    build_keyboard(allowed, current, UserId(1), &LanguageCode::new("en".to_owned()))
+    build_keyboard(allowed, current, UserId(1), &LanguageCode::default())
         .inline_keyboard
         .into_iter()
         .flatten()

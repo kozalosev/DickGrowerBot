@@ -45,7 +45,7 @@ async fn a_refused_press_is_told_in_an_alert() {
 
     send_error_callback_answer(api.bot.clone(), query.clone(), "commands.pvp.errors.same_person")
         .await.expect("couldn't answer the press");
-    let english = LanguageCode::new("en".to_owned());
+    let english = LanguageCode::default();
     let params = EditMessageReqParamsKind::Chat(ChatId(SUPERGROUP_ID), MessageId(5));
     answer_callback_feature_disabled(api.bot.clone(), &query, params, english)
         .await.expect("couldn't answer the press");

@@ -112,16 +112,13 @@ impl TestBot {
     }
 }
 
-/// What Telegram answers: a sent or copied message comes back as one, the player and the bot are the
-/// chat's administrators, and anything else succeeds.
+/// What Telegram answers: a sent, copied or edited message comes back as one, the player and the
+/// bot are the chat's administrators, and anything else succeeds.
 pub fn answer(method: &str, body: &Value) -> Value {
     match method {
-        "SendMessage" => json!({ "ok": true, "result": {
-            "message_id": 100,
-            "date": Utc::now().timestamp(),
-            "chat": { "id": body["chat_id"], "type": "supergroup", "title": "Test" },
-            "text": body["text"],
-        }}),
+        "SendMessage" => sent_message(100, body),
+        // an inline message's edit comes back as `true`
+        "EditMessageText" if body.get("chat_id").is_some() => sent_message(body["message_id"].clone(), body),
         "CopyMessage" => json!({ "ok": true, "result": { "message_id": 101 } }),
         "GetChatAdministrators" => json!({ "ok": true, "result": [
             administrator(UID.try_into().expect("a positive id"), false),
@@ -212,11 +209,17 @@ pub fn inline_query_for(query: &str) -> Update {
 
 /// A press on a button under one of the bot's messages.
 pub fn press(chat: Chat, data: &str) -> Update {
+    press_by(chat, 1, data, from(NAME))
+}
+
+/// A press by `user` on a button under the bot's message `message_id`.
+pub fn press_by(chat: Chat, message_id: i32, data: &str, user: Value) -> Update {
     let mut message = message_json(chat, "a message with buttons", Utc::now(), NAME);
+    message["message_id"] = json!(message_id);
     message["from"] = json!({ "id": BOT_ID, "is_bot": true, "first_name": "Bot", "username": "DickGrowerBot" });
     update(json!({ "callback_query": {
         "id": "1",
-        "from": from(NAME),
+        "from": user,
         "chat_instance": "some-instance",
         "data": data,
         "message": message,
@@ -252,12 +255,27 @@ pub fn from(first_name: &str) -> Value {
     json!({ "id": UID, "is_bot": false, "first_name": first_name, "username": "some_player", "language_code": "en" })
 }
 
+/// Another player, without a username.
+pub fn other_user(uid: i64, first_name: &str) -> Value {
+    json!({ "id": uid, "is_bot": false, "first_name": first_name, "language_code": "en" })
+}
+
 /// The update, read from text: from a `Value`, an update comes out as `UpdateKind::Error`.
 pub fn update(mut update: Value) -> Update {
     update["update_id"] = json!(1);
     let update: Update = serde_json::from_str(&update.to_string()).expect("couldn't build the update");
     assert!(!matches!(update.kind, UpdateKind::Error(_)), "{:?}", update.kind);
     update
+}
+
+/// The bot's own user.
+pub fn me() -> Me {
+    serde_json::from_value(json!({
+        "id": BOT_ID, "is_bot": true, "first_name": "Bot", "username": "DickGrowerBot",
+        "can_join_groups": true, "can_read_all_group_messages": false,
+        "supports_inline_queries": true, "can_connect_to_business_account": false,
+        "has_main_web_app": false
+    })).expect("couldn't build the bot's own user")
 }
 
 /// A help with every optional paragraph left out.
@@ -281,11 +299,11 @@ fn help_context() -> help::Context {
     }
 }
 
-fn me() -> Me {
-    serde_json::from_value(json!({
-        "id": BOT_ID, "is_bot": true, "first_name": "Bot", "username": "DickGrowerBot",
-        "can_join_groups": true, "can_read_all_group_messages": false,
-        "supports_inline_queries": true, "can_connect_to_business_account": false,
-        "has_main_web_app": false
-    })).expect("couldn't build the bot's own user")
+fn sent_message(message_id: impl Into<Value>, body: &Value) -> Value {
+    json!({ "ok": true, "result": {
+        "message_id": message_id.into(),
+        "date": Utc::now().timestamp(),
+        "chat": { "id": body["chat_id"], "type": "supergroup", "title": "Test" },
+        "text": body["text"],
+    }})
 }

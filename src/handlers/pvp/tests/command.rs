@@ -8,15 +8,13 @@ use crate::config::BattlesFeatureToggles;
 use crate::domain::primitives::{Bet, DisplayName, LanguageCode, UserId, Username};
 use crate::fake_telegram::FakeApi;
 use crate::handlers::HandlerImplResult;
-use crate::repo::test::{create_dick, create_user, create_user_and_dick_2, fresh_db, repos, set_length};
-use crate::repo::test::{telegram_user, user_id, CHAT_ID, CHAT_ID_KIND, NAME, UID, USER_ID};
+use crate::repo::test::{create_user_and_dick_2, fresh_db, repos, seed_two_players, set_length};
+use crate::repo::test::{telegram_user, user_id, CHAT_ID, CHAT_ID_KIND, NAME, OPPONENT_NAME, OPPONENT_UID, UID, USER_ID};
 use super::super::battle::BattleParams;
 use super::super::shared::UserInfo;
 use super::{prepare_challenge, pvp_impl_start, BattleArgs, BattleCommands, BetOutOfRange, ChallengeError};
 use super::OpponentRefusal;
 
-const OPPONENT_UID: i64 = UID + 1;
-const OPPONENT_NAME: &str = "opponent";
 const DEFAULT_BET: Bet = Bet::new(10);
 
 #[test]
@@ -78,13 +76,29 @@ fn a_word_that_is_no_integer_stays_text() {
     }
 }
 
+/// Every refusal has a text in every language, with its values filled in.
 #[test]
-fn a_bet_out_of_range_is_told_the_range() {
-    let answer = OpponentRefusal::BetOutOfRange.answer(&LanguageCode::new("en".to_owned()));
-    let HandlerImplResult::OnlyText(text) = answer else {
-        panic!("a refusal has no keyboard")
-    };
-    assert!(text.contains("4294967295"), "{text}");
+fn every_refusal_is_told_with_its_values() {
+    for locale in rust_i18n::available_locales!() {
+        let refusals = [
+            (OpponentRefusal::NoBet, None),
+            (OpponentRefusal::BetOutOfRange, Some("4294967295")),
+            (OpponentRefusal::Unnamed, None),
+            (OpponentRefusal::Invalid, None),
+            (OpponentRefusal::SamePerson, None),
+            (OpponentRefusal::Unknown(literal!(Username = "some_player")), Some("some_player")),
+        ];
+        for (refusal, value) in refusals {
+            let case = format!("{refusal:?} in {locale}");
+            let HandlerImplResult::OnlyText(text) = refusal.answer(&LanguageCode::new(locale.to_string())) else {
+                panic!("a refusal has no keyboard")
+            };
+            assert!(!text.starts_with("commands.") && !text.contains("%{"), "{case}: {text}");
+            if let Some(value) = value {
+                assert!(text.contains(value), "{case}: {text}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -181,12 +195,9 @@ async fn who_cannot_be_challenged_is_refused() {
 #[tokio::test]
 async fn a_challenge_is_posted_only_when_both_can_pay_the_bet() {
     let db = fresh_db().await;
-    create_user(&db).await;
-    create_dick(&db).await;
-    create_user_and_dick_2(&db, &CHAT_ID_KIND.into(), OPPONENT_NAME).await;
+    seed_two_players(&db, 10, 100).await;
     let checking = BattlesFeatureToggles { check_acceptor_length: true, ..Default::default() };
 
-    set_length(&db, UID, CHAT_ID, 10).await;
     let answer = start(&db, checking).await;
     assert_eq!(answer.text(), t!("commands.pvp.errors.not_enough.initiator", locale = "en"));
 
@@ -229,7 +240,7 @@ async fn start(db: &Pool<Postgres>, features: BattlesFeatureToggles) -> HandlerI
         repos: repos(db),
         features,
         chat_id: CHAT_ID_KIND.into(),
-        lang_code: LanguageCode::new("en".to_owned()),
+        lang_code: LanguageCode::default(),
     };
     let initiator = UserInfo { uid: USER_ID, name: DisplayName::new(NAME.to_owned()) };
     pvp_impl_start(params, initiator, Bet::new(50), Some(opponent()))

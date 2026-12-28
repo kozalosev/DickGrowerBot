@@ -131,7 +131,7 @@ async fn attempts_past_the_limit_are_warned_and_then_ignored() {
     let mut answers = Vec::new();
     for _ in 0..3 {
         let promo = repo::Promo::new(db.clone());
-        let answer = try_activate(promo, &limiter, &user, literal!(PromoCode = CODE), &lang())
+        let answer = try_activate(promo, &limiter, &user, literal!(PromoCode = CODE), &LanguageCode::default())
             .await.expect("couldn't try the code");
         answers.push(answer.map(|answer| answer.text()));
     }
@@ -154,7 +154,7 @@ fn query(text: &str) -> InlineQuery {
 
 async fn activate(db: &Pool<Postgres>, limiter: &RateLimiter, code: &str) -> HandlerImplResult<PromoCallbackData> {
     let user = telegram_user(USER_ID, NAME);
-    parse_and_try_activate(repo::Promo::new(db.clone()), limiter, &user, code.to_owned(), &lang())
+    parse_and_try_activate(repo::Promo::new(db.clone()), limiter, &user, code.to_owned(), &LanguageCode::default())
         .await.expect("couldn't activate the code")
         .expect("an attempt within the limit is answered")
 }
@@ -195,9 +195,6 @@ async fn seed_player_in_two_chats(db: &Pool<Postgres>) {
         .await.expect("couldn't create a dick in the other chat");
 }
 
-fn lang() -> LanguageCode {
-    LanguageCode::new("en".to_owned())
-}
 
 fn callbacks(answer: &HandlerImplResult<PromoCallbackData>) -> Vec<String> {
     answer.keyboard()

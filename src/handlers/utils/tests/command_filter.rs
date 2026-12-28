@@ -2,11 +2,12 @@ use serde_json::{json, Value};
 use teloxide::dispatching::UpdateFilterExt;
 use teloxide::dptree;
 use teloxide::macros::BotCommands;
-use teloxide::types::{Me, Update, UpdateKind};
+use teloxide::types::{Update, UpdateKind};
 use domain_types::literal;
 use crate::domain::objects::BotNames;
 use crate::domain::primitives::Username;
 use crate::fake_telegram::FakeApi;
+use crate::test_bot;
 use super::{fetch_bot_names, BotCommandFilterExt};
 
 #[derive(BotCommands, Clone, Debug, PartialEq)]
@@ -48,13 +49,13 @@ async fn the_bot_answers_to_its_other_usernames_unless_telegram_cant_tell() {
             "unique_gifts": false, "premium_subscription": false
         }
     }})).await;
-    let names = fetch_bot_names(&api.bot, &me()).await;
+    let names = fetch_bot_names(&api.bot, &test_bot::me()).await;
     let expected = BotNames::new(literal!(Username = "DickGrowerBot"), [literal!(Username = "DickGrowerGame")]);
     assert_eq!(names, expected);
 
     let api = FakeApi::start(|_| json!({ "ok": false, "error_code": 400, "description": "Bad Request: chat not found" }))
         .await;
-    let names = fetch_bot_names(&api.bot, &me()).await;
+    let names = fetch_bot_names(&api.bot, &test_bot::me()).await;
     assert_eq!(names, BotNames::new(literal!(Username = "DickGrowerBot"), []));
 }
 
@@ -74,13 +75,4 @@ fn update(content: &Value) -> Update {
     let update: Update = serde_json::from_str(&json).expect("couldn't build the update");
     assert!(matches!(update.kind, UpdateKind::Message(_)), "{:?}", update.kind);
     update
-}
-
-fn me() -> Me {
-    serde_json::from_value(json!({
-        "id": 1, "is_bot": true, "first_name": "Bot", "username": "DickGrowerBot",
-        "can_join_groups": true, "can_read_all_group_messages": false,
-        "supports_inline_queries": true, "can_connect_to_business_account": false,
-        "has_main_web_app": false
-    })).expect("couldn't build the bot's own user")
 }

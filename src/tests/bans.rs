@@ -1,5 +1,5 @@
 use super::*;
-use crate::repo::test::{fresh_db, NAME, USER_ID};
+use crate::repo::test::{ban, fresh_db, unban, NAME, USER_ID};
 
 /// How long the listener is given to catch up before the test calls it broken. Generous, and
 /// spent only when the test is about to fail: `recv` and the loop below both stop as soon as
@@ -25,9 +25,7 @@ async fn a_ban_written_in_the_database_is_heard_without_the_timer() {
     // ban, and why the timer still exists for the gap around a reconnect.
     let mut listener = subscribe(&db).await.expect("couldn't subscribe to the ban notifications");
 
-    sqlx::query!("SELECT ban_user($1, 7)", USER_ID as UserId)
-        .execute(&db)
-        .await.expect("couldn't ban the user");
+    ban(&db, 7).await;
 
     let notification = next_notification(&mut listener).await;
     assert_eq!(notification, USER_ID.to_string(), "the payload must name the user");
@@ -36,9 +34,7 @@ async fn a_ban_written_in_the_database_is_heard_without_the_timer() {
     list.refresh().await;
     assert!(list.banned_until(USER_ID).is_some(), "the ban must be in the list");
 
-    sqlx::query!("SELECT unban_user($1)", USER_ID as UserId)
-        .execute(&db)
-        .await.expect("couldn't unban the user");
+    unban(&db).await;
 
     let notification = next_notification(&mut listener).await;
     assert_eq!(notification, USER_ID.to_string(), "lifting a ban must be announced too");
@@ -59,9 +55,7 @@ async fn the_listening_task_applies_a_ban_by_itself() {
     let deadline = tokio::time::Instant::now() + DEADLINE;
     // Banned again each round: a ban written before the task subscribes is heard by nobody.
     loop {
-        sqlx::query!("SELECT ban_user($1, 7)", USER_ID as UserId)
-            .execute(&db)
-            .await.expect("couldn't ban the user");
+        ban(&db, 7).await;
         if list.banned_until(USER_ID).is_some() {
             break
         }
@@ -80,9 +74,7 @@ async fn a_ban_ends_on_its_date_and_survives_an_unreachable_database() {
     let other = UserId::new(USER_ID.value() + 1);
     users.create_or_update(other, "other", None)
         .await.expect("couldn't create the other user");
-    sqlx::query!("SELECT ban_user($1, 7)", USER_ID as UserId)
-        .execute(&db)
-        .await.expect("couldn't ban the user");
+    ban(&db, 7).await;
     sqlx::query!("UPDATE Users SET banned_until = now() + interval '1 second' WHERE uid = $1", other as UserId)
         .execute(&db)
         .await.expect("couldn't ban the other user");

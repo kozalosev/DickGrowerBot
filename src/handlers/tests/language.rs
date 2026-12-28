@@ -82,7 +82,7 @@ async fn a_chat_language_is_set_and_cleared() {
     let service = init_language_service(&integrations, Duration::from_mins(1),
         Chats::new(db.clone(), Default::default()), cache, false).await;
     let chat = ChatIdPartiality::Specific(ChatIdKind::ID(TelegramChatId::new(CHAT_ID)));
-    let english = LanguageCode::new("en".to_owned());
+    let english = LanguageCode::default();
 
     let text = apply_chat_language(&service, &chat, Some(SupportedLanguage::RU), &english)
         .await.expect("couldn't set the language");
@@ -122,7 +122,7 @@ async fn a_personal_language_is_only_for_a_registered_user() {
     let db = fresh_db().await;
     let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
     let service = LanguageService::with_mocked_user_service(mock, Chats::new(db, Default::default()), cache);
-    let english = LanguageCode::new("en".to_owned());
+    let english = LanguageCode::default();
 
     let text = apply_user_language(&service, UserId(1), SupportedLanguage::IT, &english)
         .await.expect("couldn't set the language");
@@ -136,7 +136,7 @@ async fn a_personal_language_is_only_for_a_registered_user() {
 /// back to each user.
 #[test]
 fn only_the_chat_picker_offers_auto() {
-    let english = LanguageCode::new("en".to_owned());
+    let english = LanguageCode::default();
     for (scope, auto) in [(LanguageScope::User, false), (LanguageScope::Chat, true)] {
         let selections: Vec<String> = build_language_keyboard(scope, UserId(7), &english)
             .inline_keyboard.into_iter()
