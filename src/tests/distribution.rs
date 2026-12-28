@@ -1,6 +1,9 @@
+use std::sync::LazyLock;
 use serde_json::json;
+use teloxide::dispatching::WorkerBacklog;
 use teloxide::types::{ChatId, Update, UserId};
-use super::{queue_of, UpdateQueue};
+use crate::metrics::{render_metrics, DISPATCHER_BACKLOGGED_QUEUES, DISPATCHER_BACKLOGS};
+use super::{queue_of, report_backlog, UpdateQueue};
 
 const GROUP: i64 = -1001234567890;
 const OTHER_GROUP: i64 = -1009876543210;
@@ -47,6 +50,23 @@ fn presses_and_membership_queue_apart_from_messages() {
 #[test]
 fn inline_queries_have_no_queue() {
     assert_eq!(queue_of(&inline_query(42)), None);
+}
+
+/// A backlog counts once and stays in the gauge until its queue clears, whichever kind it is.
+#[test]
+fn a_backlog_is_counted_and_stays_in_the_gauge_until_it_clears() {
+    let (backlogs, backlogged) = backlog_metrics();
+    let queues = [UpdateQueue::Chat(ChatId(GROUP)), UpdateQueue::Presses(UserId(42))];
+
+    for queue in &queues {
+        report_backlog(queue, WorkerBacklog::Reached(30));
+    }
+    assert_eq!(backlog_metrics(), (backlogs + 2, backlogged + 2));
+
+    for queue in &queues {
+        report_backlog(queue, WorkerBacklog::Cleared);
+    }
+    assert_eq!(backlog_metrics(), (backlogs + 2, backlogged));
 }
 
 fn message(chat_id: i64, uid: u64) -> Update {
@@ -118,4 +138,18 @@ fn parse(json: serde_json::Value) -> Update {
     let update: Update = serde_json::from_str(&json.to_string()).expect("couldn't build the update");
     assert!(!matches!(update.kind, teloxide::types::UpdateKind::Error(_)), "{:?}", update.kind);
     update
+}
+
+/// The backlogs counted so far and the queues backlogged now.
+fn backlog_metrics() -> (u64, i64) {
+    LazyLock::force(&DISPATCHER_BACKLOGS);
+    LazyLock::force(&DISPATCHER_BACKLOGGED_QUEUES);
+    let rendered = render_metrics();
+    let value = |name: &str| rendered.lines()
+        .find_map(|line| line.strip_prefix(name)?.strip_prefix(' '))
+        .unwrap_or_else(|| panic!("{name} isn't exported"))
+        .to_owned();
+    let backlogs = value("dispatcher_backlogs_total").parse().expect("not a count");
+    let backlogged = value("dispatcher_backlogged_queues").parse().expect("not a number");
+    (backlogs, backlogged)
 }

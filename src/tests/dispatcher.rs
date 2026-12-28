@@ -1,6 +1,7 @@
 use std::time::Duration;
 use chrono::Utc;
 use rust_i18n::t;
+use serde_json::{json, Value};
 use teloxide::types::{Me, Update};
 use crate::config::{AppConfig, ThrottledBot};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TelegramChatId, TopicId};
@@ -9,7 +10,8 @@ use crate::handlers::BAN_DATE_FORMAT;
 use crate::handlers::utils::inline_message_id_of;
 use crate::help::HelpContainer;
 use crate::repo::test::{ban, count_dicks, create_user, NAME, UID};
-use crate::test_bot::{alerts, chosen_inline_result, inline_query, message, message_at, message_from, methods, press, texts};
+use crate::test_bot::{alerts, chosen_inline_result, inline_query, message, message_at, message_from, message_json, methods, press,
+    texts, update};
 use crate::test_bot::{Chat, TestBot, CHAT_INSTANCE, FORUM_TOPIC, GROUP_ID};
 use super::*;
 
@@ -47,9 +49,40 @@ async fn a_banned_user_reaches_only_what_writes_nothing() {
     let answer = bot.send(press(Chat::Group, "top:page:1")).await;
     assert_eq!(alerts(&answer), [ban.to_string()]);
 
+    let answer = bot.send(inline_query()).await;
+    let title = t!("errors.banned_inline_title", locale = "en");
+    assert_eq!(inline_articles(&answer), [(title.to_string(), ban.to_string())]);
+
     let answer = bot.send(message(Chat::Private, "/help")).await;
     let help = bot.deps.get::<HelpContainer>().get_help_message(&LanguageCode::default());
     assert_eq!(texts(&answer), [help], "/help is refused to a banned user");
+}
+
+/// A message sent on behalf of a chat, by an anonymous admin or a channel, is refused a game.
+#[tokio::test]
+async fn a_group_account_cant_play() {
+    let bot = TestBot::start(AppConfig::default()).await;
+    let mut message = message_json(Chat::Group, "/grow", Utc::now(), NAME);
+    message["from"] = json!({ "id": 1087968824, "is_bot": true, "first_name": "Group", "username": "GroupAnonymousBot" });
+    message["sender_chat"] = json!({ "id": GROUP_ID, "type": "supergroup", "title": "Test" });
+
+    let answer = bot.send(update(json!({ "message": message }))).await;
+    assert_eq!(texts(&answer), [t!("errors.group_account", locale = "en").to_string()]);
+    assert_eq!(count_dicks(&bot.db).await, 0, "the group account got a dick");
+}
+
+/// Outside a group an inline query has no chat to play in, so it gets no commands.
+#[tokio::test]
+async fn an_inline_query_outside_a_group_lists_nothing() {
+    let bot = TestBot::start(AppConfig::default()).await;
+    let query = update(json!({ "inline_query": {
+        "id": "1", "from": { "id": UID, "is_bot": false, "first_name": NAME }, "query": "", "offset": "",
+        "chat_type": "sender",
+    }}));
+
+    let answer = bot.send(query).await;
+    assert_eq!(inline_articles(&answer), []);
+    assert_eq!(methods(&answer), ["AnswerInlineQuery"]);
 }
 
 /// A message that is no command reaches no branch in a group, so the bot keeps quiet there.
@@ -144,7 +177,7 @@ async fn a_late_or_excessive_command_is_not_carried_out() {
     };
     config.rate_limit.user = RateLimit::new(1);
     config.rate_limit.window = Duration::from_mins(1);
-    config.rate_limit.warnings = Limit::new(1);
+    config.rate_limit.warnings = Limit::new(3);
     let bot = TestBot::start(config).await;
 
     let late = message_at(Chat::Group, "/grow", Utc::now() - chrono::Duration::hours(1));
@@ -152,6 +185,30 @@ async fn a_late_or_excessive_command_is_not_carried_out() {
     assert_eq!(count_dicks(&bot.db).await, 0, "the late command was carried out");
 
     bot.send(message(Chat::Group, "/grow")).await;
+    let limited = t!("errors.rate_limited", locale = "en").to_string();
     let answer = bot.send(message(Chat::Group, "/top")).await;
-    assert_eq!(texts(&answer), [t!("errors.rate_limited", locale = "en").to_string()]);
+    assert_eq!(texts(&answer), [limited.as_str()]);
+    let answer = bot.send(press(Chat::Group, "top:page:1")).await;
+    assert_eq!(alerts(&answer), [limited.as_str()]);
+    let answer = bot.send(inline_query()).await;
+    let title = t!("errors.rate_limited_inline_title", locale = "en").to_string();
+    assert_eq!(inline_articles(&answer), [(title, limited)]);
+
+    let answer = bot.send(message(Chat::Group, "/top")).await;
+    assert!(answer.is_empty(), "a request past the warnings was answered: {answer:?}");
+}
+
+/// The title and the text of every article an inline answer offers.
+fn inline_articles(answer: &[(String, Value)]) -> Vec<(String, String)> {
+    let (_, body) = answer.iter()
+        .find(|(path, _)| path.ends_with("AnswerInlineQuery"))
+        .expect("the inline query wasn't answered");
+    body["results"].as_array()
+        .expect("the answer has no results")
+        .iter()
+        .map(|article| {
+            let text = &article["input_message_content"]["message_text"];
+            (article["title"].as_str().unwrap_or_default().to_owned(), text.as_str().unwrap_or_default().to_owned())
+        })
+        .collect()
 }

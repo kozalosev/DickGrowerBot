@@ -1,4 +1,4 @@
-use crate::config::StreakGrades;
+use crate::config::{IncrementorConfig, StreakGrades};
 use crate::domain::primitives::DaysCount;
 
 #[test]
@@ -22,4 +22,16 @@ fn a_streak_reaches_every_grade_up_to_its_length() {
     assert_eq!(at(4), (2, Some(DaysCount::new(8))));
     assert_eq!(at(32), (5, None));
     assert_eq!(at(100), (5, None));
+}
+
+/// The help shows the range's ends; a range set the wrong way round holds no growth at all, so it
+/// shows zeros rather than ends it can never reach.
+#[test]
+fn the_growth_range_is_shown_by_its_ends() {
+    let config = IncrementorConfig { growth_range: -5..=10, ..IncrementorConfig::default() };
+    assert_eq!((config.growth_range_min(), config.growth_range_max()), (-5, 10));
+
+    #[allow(clippy::reversed_empty_ranges, reason = "a GROWTH_MIN above GROWTH_MAX builds this range")]
+    let config = IncrementorConfig { growth_range: 10..=-5, ..IncrementorConfig::default() };
+    assert_eq!((config.growth_range_min(), config.growth_range_max()), (0, 0));
 }

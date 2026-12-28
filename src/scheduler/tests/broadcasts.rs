@@ -2,13 +2,16 @@ use std::time::Duration;
 use chrono::NaiveDate;
 use serde_json::{json, Value};
 use sqlx::{Pool, Postgres};
+use teloxide::Bot;
 use teloxide::types::Seconds;
-use crate::config::{CacheConfig, CacheMode, IntegrationsConfig};
-use crate::domain::primitives::{AttemptsCount, Limit};
+use crate::config::{CacheConfig, CacheMode, ThrottleConfig, ThrottledBot};
+use crate::domain::primitives::{AttemptsCount, Limit, SupportedLanguage};
 use crate::domain::primitives::chat::{ChatIdPartiality, InternalChatId, TelegramChatId, TopicId};
 use crate::fake_telegram::FakeApi;
-use crate::repo::test::{create_chat, far_future, fresh_db, repos, CHAT_ID};
-use crate::users::init_language_service;
+use crate::repo::test::{create_chat, far_future, fresh_db, repos, seed_aged_dick, user_id, CHAT_ID};
+use crate::users::{LanguageService, UserService};
+use crate::users::fake::FakeUserService;
+use crate::users::generated::{User as ServiceUser, user::Options};
 use super::*;
 
 #[tokio::test]
@@ -106,6 +109,95 @@ async fn a_summary_goes_to_the_topic_the_chat_keeps_the_bot_in() {
     assert_eq!(calls[0].1["message_thread_id"], 42);
 }
 
+/// One run sends every summary that is due.
+#[tokio::test]
+async fn a_run_sends_every_due_summary() {
+    let db = fresh_db().await;
+    let repos = repos(&db);
+    let mut rows = vec![];
+    for telegram_id in [CHAT_ID, CHAT_ID - 1] {
+        let internal_id = create_chat(&db, telegram_id).await;
+        rows.push(queue(&db, internal_id, 0).await);
+    }
+    let api = FakeApi::start(|_| sent()).await;
+    let worker = Worker::new(&repos, UserService::Disabled, config()).await;
+
+    worker.run(&api.bot, &repos).await;
+    for row in rows {
+        assert_eq!(state_of(&db, row).await, "sent, 0 attempts");
+    }
+    assert_eq!(api.methods(), ["SendMessage", "SendMessage"]);
+}
+
+/// The language an earlier attempt chose wins. Otherwise the chat's own language decides, then what
+/// its players speak, then English.
+#[tokio::test]
+async fn a_summary_speaks_the_language_chosen_for_it() {
+    let db = fresh_db().await;
+    let repos = repos(&db);
+    let chats = [CHAT_ID, CHAT_ID - 1, CHAT_ID - 2, CHAT_ID - 3];
+    let (mut internal_ids, mut rows) = (vec![], vec![]);
+    for telegram_id in chats {
+        let internal_id = create_chat(&db, telegram_id).await;
+        internal_ids.push(internal_id);
+        rows.push(queue(&db, internal_id, 0).await);
+    }
+    for telegram_id in &chats[..2] {
+        let chat = ChatIdPartiality::Specific(TelegramChatId::new(*telegram_id).into());
+        repos.chats.set_chat_language(&chat, Some(SupportedLanguage::RU))
+            .await.expect("couldn't set the chat language");
+    }
+    sqlx::query!("UPDATE Scheduled_Shrink_Broadcasts SET lang_code = 'it' WHERE id = $1", rows[1])
+        .execute(&db).await.expect("couldn't store an earlier language");
+    let tallied_chat = internal_ids[2];
+    for uid in [101, 102, 103] {
+        repos.users.create_or_update(user_id(uid), "player", None)
+            .await.expect("couldn't create a player");
+        seed_aged_dick(&db, tallied_chat, uid, uid, 0).await;
+    }
+    let (_, client) = FakeUserService::start([
+        (101, speaking(1, "fa")), (102, speaking(2, "fa")), (103, speaking(3, "it")),
+    ]).await;
+    let api = FakeApi::start(|_| sent()).await;
+    let mut config = config();
+    config.features.most_popular_language_enabled = true;
+    let worker = Worker::new(&repos, UserService::Connected(client), config).await;
+
+    worker.run(&api.bot, &repos).await;
+
+    let mut languages = vec![];
+    for row in rows {
+        languages.push(language_of(&db, row).await);
+    }
+    assert_eq!(languages, ["ru", "it", "fa", "en"]);
+}
+
+/// Telegram out of reach costs the summary no attempt, while a send that hangs is one more failure.
+#[tokio::test]
+async fn an_unreachable_telegram_is_waited_out_and_a_hang_retried() {
+    let db = fresh_db().await;
+    let repos = repos(&db);
+    let offline = create_chat(&db, CHAT_ID).await;
+    let row = queue(&db, offline, 0).await;
+    let direct = reqwest::Client::builder().no_proxy().build().expect("couldn't build a client");
+    let nowhere = Bot::with_client("123:token", direct)
+        .set_api_url("http://127.0.0.1:1/".parse().expect("a valid url"));
+    let worker = Worker::new(&repos, UserService::Disabled, config()).await;
+
+    worker.run(&ThrottleConfig::from_env().wrap(nowhere), &repos).await;
+    assert_eq!(state_of(&db, row).await, "pending, 0 attempts");
+
+    let hanging = create_chat(&db, CHAT_ID - 1).await;
+    let row = queue(&db, hanging, 0).await;
+    let api = FakeApi::start(|_| sent()).await;
+    let mut config = config();
+    config.regular_shrink.broadcast.send_timeout = Duration::ZERO;
+    let worker = Worker::new(&repos, UserService::Disabled, config).await;
+
+    worker.run(&api.bot, &repos).await;
+    assert_eq!(state_of(&db, row).await, "pending, 1 attempts");
+}
+
 fn broadcast(chat_id: i64) -> ScheduledBroadcast {
     ScheduledBroadcast {
         id: ScheduledBroadcastId::new(1),
@@ -136,29 +228,71 @@ async fn state_of(db: &Pool<Postgres>, id: i64) -> String {
     format!("{}, {} attempts", row.state, row.attempts)
 }
 
-/// Claims the one summary that is due and sends it as the worker does, with two attempts allowed, so
-/// that the second failure gives it up.
-async fn send_the_due_summary(api: &FakeApi, repos: &Repositories) {
-    let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
-    let integrations = IntegrationsConfig { webhook_url: None, user_service: None };
-    let language_service = init_language_service(&integrations, Duration::from_mins(1),
-        repos.chats.clone(), cache.clone(), false).await;
-    let topics = TopicPolicy::new(repos.chats.clone(), cache.clone(), Duration::from_mins(1));
-    let mut config = AppConfig::default();
-    config.regular_shrink.broadcast.max_attempts = AttemptsCount::new(2);
-    let deps = BroadcastDeps {
-        bot: &api.bot,
-        repos,
-        language_service: &language_service,
-        topics: &topics,
-        cache: &cache,
-        config: &config,
-    };
+/// The language the row stored for its summary.
+async fn language_of(db: &Pool<Postgres>, id: i64) -> String {
+    sqlx::query_scalar!(
+        r#"SELECT lang_code::text AS "lang!" FROM Scheduled_Shrink_Broadcasts WHERE id = $1"#,
+        id)
+        .fetch_one(db).await.expect("couldn't read the summary")
+}
 
+/// Claims the one summary that is due and sends it as the worker does.
+async fn send_the_due_summary(api: &FakeApi, repos: &Repositories) {
+    let worker = Worker::new(repos, UserService::Disabled, config()).await;
     let claimed = repos.broadcasts.claim_due(Limit::new(10), far_future())
         .await.expect("couldn't claim the summary");
     let [summary] = claimed.try_into().expect("one summary is due");
-    send_and_record(deps, summary).await;
+    send_and_record(worker.deps(&api.bot, repos), summary).await;
+}
+
+/// Two attempts allowed, so that the second failure gives a summary up.
+fn config() -> AppConfig {
+    let mut config = AppConfig::default();
+    config.regular_shrink.broadcast.max_attempts = AttemptsCount::new(2);
+    config
+}
+
+fn speaking(id: i64, language_code: &str) -> ServiceUser {
+    ServiceUser {
+        id,
+        name: None,
+        options: Some(Options { language_code: Some(language_code.to_owned()), location: None }),
+        is_premium: false,
+    }
+}
+
+/// Owns what `BroadcastDeps` borrows, so a test can build them once and hand them out.
+struct Worker {
+    cache: Cache,
+    language_service: LanguageService,
+    topics: TopicPolicy,
+    config: AppConfig,
+}
+
+impl Worker {
+    async fn new(repos: &Repositories, users: UserService, config: AppConfig) -> Self {
+        let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
+        let language_service = LanguageService::with_user_service(users, repos.chats.clone(), cache.clone());
+        let topics = TopicPolicy::new(repos.chats.clone(), cache.clone(), Duration::from_mins(1));
+        Self { cache, language_service, topics, config }
+    }
+
+    /// One tick of the worker.
+    async fn run(&self, bot: &ThrottledBot, repos: &Repositories) {
+        run_pending_broadcasts(self.deps(bot, repos))
+            .await.expect("the run failed");
+    }
+
+    fn deps<'a>(&'a self, bot: &'a ThrottledBot, repos: &'a Repositories) -> BroadcastDeps<'a> {
+        BroadcastDeps {
+            bot,
+            repos,
+            language_service: &self.language_service,
+            topics: &self.topics,
+            cache: &self.cache,
+            config: &self.config,
+        }
+    }
 }
 
 fn sent() -> Value {
