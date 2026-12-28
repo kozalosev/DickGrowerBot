@@ -37,7 +37,7 @@ async fn a_loan_offered_inline_is_taken_or_refused_in_its_message() {
     let bot = TestBot::start(config).await;
     bot.send(test_bot::message(Chat::Group, "/grow")).await;
     set_length(&bot.db, UID, GROUP_ID, -10).await;
-    sqlx::query!("UPDATE Chats SET chat_instance = 'some-instance' WHERE chat_id = $1", GROUP_ID)
+    sqlx::query!("UPDATE Chats SET chat_instance = $1 WHERE chat_id = $2", test_bot::CHAT_INSTANCE, GROUP_ID)
         .execute(&bot.db)
         .await.expect("couldn't anchor the chat");
 
@@ -59,6 +59,27 @@ async fn a_loan_offered_inline_is_taken_or_refused_in_its_message() {
     assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
     let refused = t!("commands.loan.callback.refused", locale = "en");
     assert_eq!(answer[0].1["text"], refused.as_ref());
+}
+
+/// A player who grows back above zero between the offer and the press gets no loan.
+#[tokio::test]
+async fn a_loan_is_refused_to_whoever_grew_positive_since_the_offer() {
+    let bot = TestBot::start(config(false)).await;
+    bot.send(test_bot::message(Chat::Group, "/grow")).await;
+    set_length(&bot.db, UID, GROUP_ID, -10).await;
+
+    let offer = bot.send(test_bot::message(Chat::Group, "/loan")).await;
+    let confirm = offer[0].1["reply_markup"]["inline_keyboard"][0][0]["callback_data"].as_str()
+        .expect("the offer has no button").to_owned();
+    set_length(&bot.db, UID, GROUP_ID, 5).await;
+
+    let answer = bot.send(test_bot::press(Chat::Group, &confirm)).await;
+    let refusal = t!("commands.loan.errors.positive_length", locale = "en");
+    assert_eq!(answer[0].1["text"], refusal.as_ref());
+    let loans = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM Loans WHERE uid = $1"#, UID)
+        .fetch_one(&bot.db)
+        .await.expect("couldn't count the loans");
+    assert_eq!(loans, 0);
 }
 
 #[tokio::test]

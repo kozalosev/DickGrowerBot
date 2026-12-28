@@ -14,7 +14,6 @@ use super::{InlineOffer, InlineOfferError, InlineRefusal, PostedOfferRefusal};
 
 const DEFAULT: Bet = Bet::new(10);
 const OTHER_CHAT_ID: i64 = -13579;
-/// Plays in the test chat.
 /// Plays in another chat only.
 const STRANGER_UID: i64 = UID + 2;
 
@@ -161,8 +160,6 @@ async fn a_posted_offer_is_checked_only_in_a_chat_the_bot_can_tell() {
     }
 }
 
-/// The initiator, `@test_player`, and the opponent, `@some_player`, in the test chat; the stranger,
-/// `@stranger_player`, in another chat only.
 /// A posted offer its initiator is short of turns into the notice why, and goes away as one; an offer
 /// they can afford stays as posted and goes away as an offer.
 #[tokio::test]
@@ -214,6 +211,8 @@ async fn scheduled_groups(db: &Pool<Postgres>) -> Vec<String> {
         .await.expect("couldn't read the scheduled deletions")
 }
 
+/// The initiator, `@test_player`, and the opponent, `@some_player`, in the test chat; the stranger,
+/// `@stranger_player`, in another chat only.
 async fn seed_players(db: &Pool<Postgres>) {
     let players = [
         (UID, CHAT_ID, NAME, literal!(Username = "test_player")),

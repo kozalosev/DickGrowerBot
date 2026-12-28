@@ -30,7 +30,7 @@ async fn the_query_offers_only_the_commands_that_can_answer() {
 #[tokio::test]
 async fn every_chosen_command_answers_in_its_message() {
     let bot = TestBot::start(everything_on()).await;
-    sqlx::query!("INSERT INTO Chats (chat_id, chat_instance) VALUES ($1, 'some-instance')", GROUP_ID)
+    sqlx::query!("INSERT INTO Chats (chat_id, chat_instance) VALUES ($1, $2)", GROUP_ID, test_bot::CHAT_INSTANCE)
         .execute(&bot.db)
         .await.expect("couldn't create the chat");
 

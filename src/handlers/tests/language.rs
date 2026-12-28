@@ -110,6 +110,28 @@ async fn the_picker_sets_the_language_of_the_group_it_is_in() {
     assert_eq!(stored.as_deref(), Some("ru"));
 }
 
+/// The command, under either name, sets the group's language from its argument and refuses one it
+/// doesn't know; in a private chat it needs the user-service.
+#[tokio::test]
+async fn the_command_sets_the_language_its_argument_names() {
+    let bot = TestBot::start(Default::default()).await;
+
+    let answer = bot.send(test_bot::message(Chat::Group, "/lang ru")).await;
+    assert_eq!(test_bot::texts(&answer), [t!("commands.language.chat.success", locale = "ru").to_string()]);
+    let stored = sqlx::query_scalar!("SELECT settings->>'language' FROM Chats WHERE chat_id = $1", GROUP_ID)
+        .fetch_one(&bot.db)
+        .await.expect("the chat wasn't stored");
+    assert_eq!(stored.as_deref(), Some("ru"));
+
+    let answer = bot.send(test_bot::message(Chat::Group, "/language klingon")).await;
+    let unsupported = t!("commands.language.errors.unsupported", locale = "ru");
+    assert_eq!(test_bot::texts(&answer), [unsupported.to_string()]);
+
+    let answer = bot.send(test_bot::message(Chat::Private, "/language it")).await;
+    let unavailable = t!("commands.language.errors.unavailable", locale = "en");
+    assert_eq!(test_bot::texts(&answer), [unavailable.to_string()]);
+}
+
 /// Only a user the user-service knows gets a personal language, and the answer is in it.
 #[tokio::test]
 async fn a_personal_language_is_only_for_a_registered_user() {

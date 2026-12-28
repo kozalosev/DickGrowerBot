@@ -24,11 +24,13 @@ CHAT_TOPICS_CACHE_TIME=1h     # optional TTL for the per-chat allowed-topics cac
 BOT_ADMIN_CACHE_TIME=1h       # optional TTL for what is known about the bot's rights in a chat
 ```
 
-`checks::reject_forbidden_topic()` sits at the very top of the dispatcher tree, above even the ban
-gate, so **every** command is covered rather than the game ones only. Its twin,
-`reject_forbidden_topic_callback()`, does the same for the buttons, above the other callback
-branches: a keyboard outlives the message it came with, so without it the whole game could still be
-played from a forbidden topic by tapping an older message. They may sit there because they
+The gate, `checks::is_forbidden_topic` with `handle_forbidden_topic`, sits near the top of the
+dispatcher tree, above the ban gate and every command but `/topics`, so **every** command is
+covered rather than the game ones only. Above it are only the stale commands, the rate limit, the
+title keeper, the migration, the support relay and `/topics` itself. Its twin,
+`is_forbidden_topic_callback`, does the same for the buttons, above the other callback branches: a
+keyboard outlives the message it came with, so without it the whole game could still be played
+from a forbidden topic by tapping an older message. They may sit there because they
 write nothing for the sender — the property the ban gate's ordering depends on.
 
 `/topics` is registered *above* the gate, so a chat can't lock itself out of its own setting. That

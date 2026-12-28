@@ -52,6 +52,7 @@ pub use cleanup::CleanupCommands;
 pub use mentions::MentionsCommands;
 pub use info::InfoCommands;
 
+use crate::errors::handler::HandlerError;
 use crate::errors::moot::IgnoreMoot;
 use crate::config::{AppConfig, MessageGroup, ThrottledBot};
 use crate::domain::primitives::LanguageCode;
@@ -65,7 +66,7 @@ pub const BAN_DATE_FORMAT: &str = "%d.%m.%Y";
 
 const BANNED_SQL_CODE: &str = "GD3E1";
 
-pub type HandlerResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
+pub type HandlerResult = Result<(), HandlerError>;
 
 #[derive(Clone)]
 pub struct HandlerDeps {
@@ -261,6 +262,7 @@ pub mod checks {
     use teloxide::requests::Requester;
     use teloxide::types::{CallbackQuery, InlineQueryResultArticle, InputMessageContent, InputMessageContentText, Message, Update, UpdateKind};
     use teloxide::utils::command::BotCommands;
+    use crate::errors::handler::HandlerError;
     use crate::errors::moot::IgnoreMoot;
     use crate::bans::BanList;
     use crate::commands::COMMAND_NAMES;
@@ -307,7 +309,7 @@ pub mod checks {
 
     /// A sub-branch that rejects messages sent on behalf of a chat (see
     /// [`is_group_account`]) before they reach a command's endpoint.
-    pub fn reject_group_accounts() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
+    pub fn reject_group_accounts() -> UpdateHandler<HandlerError> {
         teloxide::dptree::filter(is_group_account).endpoint(handle_group_account)
     }
 
@@ -352,7 +354,7 @@ pub mod checks {
     ///
     /// Also covers groups the bot joined before this shipped: those emit no "added" event, so the
     /// setup message can only be triggered lazily, by the first command.
-    pub fn require_anchored_group() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
+    pub fn require_anchored_group() -> UpdateHandler<HandlerError> {
         teloxide::dptree::filter_async(needs_setup).endpoint(handle_needs_setup)
     }
 
@@ -589,7 +591,7 @@ pub mod checks {
     ///
     /// The command filter stays innermost on purpose — hoisting the checks above it would apply
     /// them to every group message, not just to these commands.
-    pub fn group_command<C>() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>>
+    pub fn group_command<C>() -> UpdateHandler<HandlerError>
     where
         C: BotCommands + Send + Sync + 'static
     {

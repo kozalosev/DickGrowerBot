@@ -2,7 +2,7 @@ use domain_types::literal;
 use domain_types::traits::SaturatingInto;
 use rust_i18n::t;
 use sqlx::{Pool, Postgres};
-use crate::config::{AppConfig, BattlesFeatureToggles};
+use crate::config::{AppConfig, BattlesFeatureToggles, FeatureToggles};
 use crate::domain::primitives::{Bet, Debt, DisplayName, LanguageCode, PayoutRatio};
 use crate::repo;
 use crate::repo::test::{fresh_db, length_of, repos, seed_two_players, set_length, user_id};
@@ -28,6 +28,34 @@ async fn the_winner_takes_the_bet_from_the_loser() {
             winner_name = winner_name, winner_length = 150, loser_length = 50, bet = BET);
         assert_eq!(result.alert, alert);
     }
+}
+
+/// With the stats and the whole top on, the result says where both players stand now and that the
+/// loser's streak is gone.
+#[tokio::test]
+async fn the_result_tells_the_places_and_the_lost_streak() {
+    let db = fresh_db().await;
+    seed_two_players(&db, 100, 100).await;
+    let config = AppConfig { features: FeatureToggles { top_unlimited: true, ..Default::default() }, ..Default::default() };
+    let p = BattleParams {
+        repos: repo::Repositories::new(&db, &config, Default::default()),
+        features: BattlesFeatureToggles { show_stats: true, ..Default::default() },
+        ..params(&db, Default::default())
+    };
+    for _ in 0..2 {
+        fight(&p, user_id(OPPONENT_UID), user_id(UID), &opponent(), BET)
+            .await.expect("couldn't fight");
+    }
+    set_length(&db, UID, CHAT_ID, 160).await;
+
+    let result = fight(&p, user_id(UID), user_id(OPPONENT_UID), &opponent(), BET)
+        .await.expect("couldn't fight");
+    let name = |name: &str| DisplayName::new(name.to_owned()).escaped();
+    let first = t!("commands.pvp.results.position.winner", locale = "en", name = name(NAME), pos = 1);
+    let second = t!("commands.pvp.results.position.loser", locale = "en", name = name(OPPONENT_NAME), pos = 2);
+    assert!(result.text.contains(&format!("{first}\n{second}")), "{}", result.text);
+    let lost = t!("commands.pvp.results.stats.lost_win_streak", locale = "en", lost_win_streak = 2);
+    assert!(result.text.ends_with(lost.as_ref()), "{}", result.text);
 }
 
 #[tokio::test]

@@ -27,7 +27,7 @@ async fn a_chat_that_refuses_the_bot_is_marked_unreachable() {
     let bot = TestBot::answering(AppConfig::default(), |method, body| match method {
         "SendMessage" => json!({ "ok": false, "error_code": 403,
             "description": "Forbidden: bot was kicked from the supergroup chat" }),
-        _ => test_bot::answer(method, body),
+        _ => test_bot::default_answer(method, body),
     }).await;
 
     let answer = bot.send(test_bot::message(Chat::Group, "/grow")).await;

@@ -14,11 +14,16 @@ use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPr
 use crate::metrics::FLOOD_WAIT_ANSWERS;
 use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
 use crate::handlers::utils::inline_message_id_of;
-use crate::repo::test::{count_scheduled_deletions, fresh_db, increment_of, length_of, repos, set_length, user_id, UID};
+use crate::repo::test::{count_scheduled_deletions, fresh_db, increment_of, length_of, repos, set_length, user_id};
+use crate::repo::test::{OPPONENT_NAME, OPPONENT_UID, UID};
 use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
 use super::super::shared::BattleCallbackData;
 use super::super::battle::BattleOutcome;
 use super::{offer_message, replay_unshown_result, show_battle_outcome};
+
+/// The id Telegram gives every message the bot sends.
+const MESSAGE_ID: i32 = 100;
+const INLINE_MESSAGE_ID: &str = "BAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 /// A press on one's own offer, or on an offer to someone else, is refused with the reason. The
 /// opponent's press fights the battle, shows it with the fighters' stats on the message and keeps
@@ -31,14 +36,14 @@ async fn only_the_one_an_offer_is_for_may_fight_it() {
     config.self_destruction.application = Duration::from_mins(5);
     let bot = TestBot::start(config).await;
     bot.send(test_bot::message(Chat::Group, "/grow")).await;
-    seed_other_player(&bot.db).await;
+    seed_opponent(&bot.db).await;
     let offer = |initiator: i64, opponent: Option<i64>| {
         BattleCallbackData::new(user_id(initiator), Bet::new(1), opponent.map(user_id)).to_data_string()
     };
 
     let cases = [
         ("one's own", offer(UID, None), "commands.pvp.errors.same_person"),
-        ("someone else's", offer(OTHER_PLAYER, Some(UID + 2)), "commands.pvp.errors.not_for_you"),
+        ("someone else's", offer(OPPONENT_UID, Some(UID + 2)), "commands.pvp.errors.not_for_you"),
     ];
     for (case, data, key) in cases {
         let answer = bot.send(test_bot::inline_press(&data)).await;
@@ -46,7 +51,7 @@ async fn only_the_one_an_offer_is_for_may_fight_it() {
     }
 
     schedule_offer(&bot.db).await;
-    let answer = bot.send(test_bot::inline_press(&offer(OTHER_PLAYER, Some(UID)))).await;
+    let answer = bot.send(test_bot::inline_press(&offer(OPPONENT_UID, Some(UID)))).await;
     assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
     let stats = t!("commands.pvp.results.stats.text", locale = "en",
         winner_win_rate = literal!(Percentage = 100), loser_win_rate = literal!(Percentage = 0),
@@ -68,20 +73,20 @@ async fn a_challenge_in_the_group_is_fought_on_its_message() {
     config.self_destruction.application = Duration::from_mins(5);
     let bot = TestBot::start(config).await;
     bot.send(test_bot::message(Chat::Group, "/grow")).await;
-    seed_other_player(&bot.db).await;
+    seed_opponent(&bot.db).await;
 
     let challenge = bot.send(test_bot::message(Chat::Group, "/pvp 1")).await;
     let data = challenge[0].1["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
         .as_str().expect("a challenge without a button");
     assert!(is_going_away(&bot.db, MESSAGE_ID).await, "the challenge isn't going away");
 
-    let acceptor = test_bot::other_user(OTHER_PLAYER, OTHER_NAME);
+    let acceptor = test_bot::other_user(OPPONENT_UID, OPPONENT_NAME);
     let answer = bot.send(test_bot::press_by(Chat::Group, MESSAGE_ID, data, acceptor)).await;
     assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
     assert_eq!(answer[0].1["chat_id"], GROUP_ID);
     assert_eq!(answer[0].1["message_id"], MESSAGE_ID);
     assert!(test_bot::alerts(&answer).is_empty(), "{answer:?}");
-    let lengths = (length_of(&bot.db, UID, GROUP_ID).await, length_of(&bot.db, OTHER_PLAYER, GROUP_ID).await);
+    let lengths = (length_of(&bot.db, UID, GROUP_ID).await, length_of(&bot.db, OPPONENT_UID, GROUP_ID).await);
     assert!(lengths == (2, 9) || lengths == (0, 11), "the bet didn't move: {lengths:?}");
     assert!(!is_going_away(&bot.db, MESSAGE_ID).await, "the fought challenge is still going away");
 }
@@ -199,23 +204,15 @@ async fn a_battle_that_wasnt_fought_is_never_remembered() {
     assert_eq!(remembered, None);
 }
 
-/// The id Telegram gives every message the bot sends.
-const MESSAGE_ID: i32 = 100;
-
-const INLINE_MESSAGE_ID: &str = "BAAAAAAAAAAAAAAAAAAAAAAAAAA";
-
-/// The other player, with 10 cm in the group.
-const OTHER_PLAYER: i64 = UID + 1;
-const OTHER_NAME: &str = "other";
-
-async fn seed_other_player(db: &Pool<Postgres>) {
+/// The opponent, with 10 cm in the group.
+async fn seed_opponent(db: &Pool<Postgres>) {
     let repos = repos(db);
     let chat_id = ChatIdKind::ID(TelegramChatId::new(GROUP_ID));
-    repos.users.create_or_update(user_id(OTHER_PLAYER), OTHER_NAME, None)
-        .await.expect("couldn't create the other player");
-    repos.dicks.create_or_grow(user_id(OTHER_PLAYER), &chat_id.into(), increment_of(0))
-        .await.expect("couldn't create the other player's dick");
-    set_length(db, OTHER_PLAYER, GROUP_ID, 10).await;
+    repos.users.create_or_update(user_id(OPPONENT_UID), OPPONENT_NAME, None)
+        .await.expect("couldn't create the opponent");
+    repos.dicks.create_or_grow(user_id(OPPONENT_UID), &chat_id.into(), increment_of(0))
+        .await.expect("couldn't create the opponent's dick");
+    set_length(db, OPPONENT_UID, GROUP_ID, 10).await;
 }
 
 async fn is_going_away(db: &Pool<Postgres>, message_id: i32) -> bool {

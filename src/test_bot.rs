@@ -32,8 +32,11 @@ pub const GROUP_ID: i64 = -1001234567890;
 pub const FORUM_TOPIC: u32 = 3;
 /// A basic group, which Telegram never encodes in an inline message's id.
 pub const LEGACY_GROUP_ID: i64 = -4012345678;
+/// The group's `chat_instance`. Telegram sends a number in a string, and the queries count on that.
+pub const CHAT_INSTANCE: &str = "-8945423457368521934";
 
-/// The tree with the services a test can reach, over a fresh database and a fake Telegram.
+/// The tree with the services a test can reach, over a fresh database and a fake Telegram. A growth
+/// is always 1 cm, whatever the config says, so a test knows every length.
 pub struct TestBot {
     pub api: FakeApi,
     pub db: Pool<Postgres>,
@@ -49,10 +52,10 @@ pub struct Services {
 
 impl TestBot {
     pub async fn start(app_config: AppConfig) -> Self {
-        Self::answering(app_config, answer).await
+        Self::answering(app_config, default_answer).await
     }
 
-    /// The bot, with Telegram answering as `telegram` says. [`answer`] is the usual one, to fall
+    /// The bot, with Telegram answering as `telegram` says. [`default_answer`] is the usual one, to fall
     /// back on.
     pub async fn answering(
         mut app_config: AppConfig,
@@ -114,7 +117,7 @@ impl TestBot {
 
 /// What Telegram answers: a sent, copied or edited message comes back as one, the player and the
 /// bot are the chat's administrators, and anything else succeeds.
-pub fn answer(method: &str, body: &Value) -> Value {
+pub fn default_answer(method: &str, body: &Value) -> Value {
     match method {
         "SendMessage" => sent_message(100, body),
         // an inline message's edit comes back as `true`
@@ -177,7 +180,7 @@ pub fn message_json(chat: Chat, text: &str, date: DateTime<Utc>, first_name: &st
     let mut message = json!({
         "message_id": 1,
         "date": date.timestamp(),
-        "from": from(first_name),
+        "from": sender(first_name),
         "text": text,
     });
     message["chat"] = match chat {
@@ -200,7 +203,7 @@ pub fn inline_query() -> Update {
 pub fn inline_query_for(query: &str) -> Update {
     update(json!({ "inline_query": {
         "id": "1",
-        "from": from(NAME),
+        "from": sender(NAME),
         "query": query,
         "offset": "",
         "chat_type": "supergroup",
@@ -209,7 +212,7 @@ pub fn inline_query_for(query: &str) -> Update {
 
 /// A press on a button under one of the bot's messages.
 pub fn press(chat: Chat, data: &str) -> Update {
-    press_by(chat, 1, data, from(NAME))
+    press_by(chat, 1, data, sender(NAME))
 }
 
 /// A press by `user` on a button under the bot's message `message_id`.
@@ -220,7 +223,7 @@ pub fn press_by(chat: Chat, message_id: i32, data: &str, user: Value) -> Update 
     update(json!({ "callback_query": {
         "id": "1",
         "from": user,
-        "chat_instance": "some-instance",
+        "chat_instance": CHAT_INSTANCE,
         "data": data,
         "message": message,
     }}))
@@ -230,8 +233,8 @@ pub fn press_by(chat: Chat, message_id: i32, data: &str, user: Value) -> Update 
 pub fn inline_press(data: &str) -> Update {
     update(json!({ "callback_query": {
         "id": "1",
-        "from": from(NAME),
-        "chat_instance": "some-instance",
+        "from": sender(NAME),
+        "chat_instance": CHAT_INSTANCE,
         "data": data,
         "inline_message_id": inline_message_id_of(GROUP_ID),
     }}))
@@ -245,14 +248,15 @@ pub fn chosen_inline_result(result_id: &str) -> Update {
 pub fn chosen_inline_result_for(result_id: &str, query: &str) -> Update {
     update(json!({ "chosen_inline_result": {
         "result_id": result_id,
-        "from": from(NAME),
+        "from": sender(NAME),
         "query": query,
         "inline_message_id": inline_message_id_of(GROUP_ID),
     }}))
 }
 
-pub fn from(first_name: &str) -> Value {
-    json!({ "id": UID, "is_bot": false, "first_name": first_name, "username": "some_player", "language_code": "en" })
+/// The player who sends every update, `UID` as `@test_player`.
+pub fn sender(first_name: &str) -> Value {
+    json!({ "id": UID, "is_bot": false, "first_name": first_name, "username": "test_player", "language_code": "en" })
 }
 
 /// Another player, without a username.

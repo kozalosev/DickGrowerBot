@@ -15,7 +15,6 @@ const TICKET_ID: i32 = 10;
 
 /// `/support` asks for the request, and asks again for anything but text. The request goes to the
 /// support chat, and the next one within a minute is refused. A command in its place cancels it.
-/// Without a support chat the command is refused.
 #[tokio::test]
 async fn a_request_goes_through_the_dialogue_to_the_support_chat() {
     let bot = TestBot::start(AppConfig {
@@ -42,7 +41,11 @@ async fn a_request_goes_through_the_dialogue_to_the_support_chat() {
     bot.send(test_bot::message(Chat::Private, "/support")).await;
     let answer = bot.send(test_bot::message(Chat::Private, "/grow")).await;
     assert_eq!(test_bot::texts(&answer), [t!("commands.support.cancelled", locale = "en").to_string()]);
+}
 
+/// Without a support chat the command is refused at once, instead of asking for a request.
+#[tokio::test]
+async fn without_a_support_chat_the_command_is_refused() {
     let bot = TestBot::start(AppConfig::default()).await;
     let answer = bot.send(test_bot::message(Chat::Private, "/support")).await;
     assert_eq!(test_bot::texts(&answer), [t!("errors.feature_disabled", locale = "en").to_string()]);

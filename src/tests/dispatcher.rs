@@ -4,12 +4,13 @@ use rust_i18n::t;
 use teloxide::types::{Me, Update};
 use crate::config::{AppConfig, ThrottledBot};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TelegramChatId, TopicId};
-use crate::domain::primitives::{Limit, RateLimit};
+use crate::domain::primitives::{LanguageCode, Limit, RateLimit};
 use crate::handlers::BAN_DATE_FORMAT;
 use crate::handlers::utils::inline_message_id_of;
+use crate::help::HelpContainer;
 use crate::repo::test::{ban, count_dicks, create_user, NAME, UID};
 use crate::test_bot::{alerts, chosen_inline_result, inline_query, message, message_at, message_from, methods, press, texts};
-use crate::test_bot::{Chat, TestBot, FORUM_TOPIC, GROUP_ID};
+use crate::test_bot::{Chat, TestBot, CHAT_INSTANCE, FORUM_TOPIC, GROUP_ID};
 use super::*;
 
 /// Every handler in the tree finds what it asks for, as the dispatcher checks when it is built.
@@ -47,8 +48,8 @@ async fn a_banned_user_reaches_only_what_writes_nothing() {
     assert_eq!(alerts(&answer), [ban.to_string()]);
 
     let answer = bot.send(message(Chat::Private, "/help")).await;
-    assert_eq!(texts(&answer).len(), 1);
-    assert_ne!(texts(&answer), [ban.to_string()], "/help is refused to a banned user");
+    let help = bot.deps.get::<HelpContainer>().get_help_message(&LanguageCode::default());
+    assert_eq!(texts(&answer), [help], "/help is refused to a banned user");
 }
 
 /// A command or a press in a topic the chat keeps the bot out of is refused before it does
@@ -69,9 +70,8 @@ async fn a_forbidden_topic_refuses_every_command_but_the_one_that_sets_it() {
     assert_eq!(answer.len(), 1, "the press did more than refuse: {answer:?}");
 
     let answer = bot.send(message(Chat::Forum, "/topics")).await;
-    let texts = texts(&answer);
-    assert_eq!(texts.len(), 1);
-    assert_ne!(texts[0], t!("errors.forbidden_topic", locale = "en"), "/topics is refused in its own topic");
+    let picker = t!("commands.topics.state.forbidden_here", locale = "en", count = 1);
+    assert_eq!(texts(&answer), [picker.to_string()], "/topics is refused in its own topic");
 }
 
 /// A game command grows a dick in a group and is turned away in a private chat.
@@ -104,14 +104,14 @@ async fn an_inline_query_lists_the_commands_and_remembers_the_player() {
     let username = sqlx::query_scalar!("SELECT username FROM Users WHERE uid = $1", UID)
         .fetch_one(&bot.db)
         .await.expect("couldn't read the user");
-    assert_eq!(username.as_deref(), Some("some_player"));
+    assert_eq!(username.as_deref(), Some("test_player"));
 }
 
 /// A chosen result is carried out in the chat its message is in, and the message shows the answer.
 #[tokio::test]
 async fn a_chosen_inline_result_grows_in_the_chat_of_its_message() {
     let bot = TestBot::start(AppConfig::default()).await;
-    sqlx::query!("INSERT INTO Chats (chat_id, chat_instance) VALUES ($1, 'some-instance')", GROUP_ID)
+    sqlx::query!("INSERT INTO Chats (chat_id, chat_instance) VALUES ($1, $2)", GROUP_ID, CHAT_INSTANCE)
         .execute(&bot.db)
         .await.expect("couldn't create the chat");
 

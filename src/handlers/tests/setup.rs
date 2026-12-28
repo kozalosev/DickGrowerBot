@@ -28,7 +28,7 @@ async fn a_legacy_group_plays_once_it_is_anchored() {
     let instance = sqlx::query_scalar!("SELECT chat_instance FROM Chats WHERE chat_id = $1", LEGACY_GROUP_ID)
         .fetch_one(&bot.db)
         .await.expect("the group wasn't stored");
-    assert_eq!(instance.as_deref(), Some("some-instance"));
+    assert_eq!(instance.as_deref(), Some(test_bot::CHAT_INSTANCE));
 
     bot.send(test_bot::message(Chat::LegacyGroup, "/grow")).await;
     assert_eq!(count_dicks(&bot.db).await, 1);
@@ -41,7 +41,7 @@ fn added_to_the_group() -> Update {
     };
     test_bot::update(json!({ "my_chat_member": {
         "chat": { "id": LEGACY_GROUP_ID, "type": "group", "title": "Test" },
-        "from": test_bot::from(NAME),
+        "from": test_bot::sender(NAME),
         "date": Utc::now().timestamp(),
         "old_chat_member": member("left"),
         "new_chat_member": member("member"),

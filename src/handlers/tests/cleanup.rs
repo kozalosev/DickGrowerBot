@@ -180,7 +180,7 @@ async fn a_delay_the_commands_cant_follow_is_set_only_when_confirmed() {
             "status": "member",
             "user": { "id": BOT_ID, "is_bot": true, "first_name": "Bot" },
         }}),
-        _ => test_bot::answer(method, body),
+        _ => test_bot::default_answer(method, body),
     }).await;
     let press = |action| {
         let data = CleanupCallbackData { uid: UserId(UID.try_into().expect("a positive id")), action };

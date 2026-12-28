@@ -1,18 +1,51 @@
+use chrono::Utc;
 use rust_i18n::t;
+use serde_json::json;
 use sqlx::{Pool, Postgres};
 use teloxide::types::{InlineKeyboardButtonKind, InlineKeyboardMarkup};
-use crate::config::{AppConfig, IncrementorConfig, MessageGroup};
+use crate::config::{AppConfig, FeatureToggles, IncrementorConfig, MessageGroup};
 use crate::domain::primitives::{DaysCount, DisplayName, LanguageCode, Limit, Page};
 use crate::domain::primitives::chat::ChatIdPartiality;
+use crate::handlers::utils;
 use crate::handlers::utils::{days_word_ru, Incrementor};
 use crate::repo;
 use crate::repo::test::{ban, create_chat, create_dick, create_user, create_user_and_dick_2, fresh_db};
 use crate::repo::test::{move_growths_to_yesterday, repos, seed_aged_dick, telegram_user};
-use crate::repo::test::{CHAT_ID, CHAT_ID_KIND, NAME, UID, USER_ID};
+use crate::repo::test::{set_length, CHAT_ID, CHAT_ID_KIND, NAME, OPPONENT_NAME, OPPONENT_UID, UID, USER_ID};
+use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
 use super::{build_pagination_keyboard, grow_impl, top_impl, FromRefs, Top};
 
 const GROWTH: i16 = 4;
 const OTHER_NAME: &str = "other";
+
+/// A page button under a top posted through inline mode turns the page of that very message, in
+/// the chat the message is in.
+#[tokio::test]
+async fn a_page_of_an_inline_top_is_turned_in_its_message() {
+    let config = AppConfig {
+        top_limit: Limit::new(1),
+        features: FeatureToggles { top_unlimited: true, ..Default::default() },
+        ..AppConfig::default()
+    };
+    let bot = TestBot::start(config).await;
+    bot.send(test_bot::message(Chat::Group, "/grow")).await;
+    let mut opponent = test_bot::message_json(Chat::Group, "/grow", Utc::now(), OPPONENT_NAME);
+    opponent["from"] = test_bot::other_user(OPPONENT_UID, OPPONENT_NAME);
+    bot.send(test_bot::update(json!({ "update_id": 2, "message": opponent }))).await;
+    set_length(&bot.db, UID, GROUP_ID, 5).await;
+    sqlx::query!("UPDATE Chats SET chat_instance = $1 WHERE chat_id = $2", test_bot::CHAT_INSTANCE, GROUP_ID)
+        .execute(&bot.db)
+        .await.expect("couldn't anchor the chat");
+
+    let answer = bot.send(test_bot::inline_press("top:page:1")).await;
+    let mut methods = test_bot::methods(&answer);
+    methods.sort_unstable();
+    assert_eq!(methods, ["AnswerCallbackQuery", "EditMessageText"]);
+    let edit = bot.api.body_of("EditMessageText").expect("the page wasn't edited");
+    assert_eq!(edit["inline_message_id"], utils::inline_message_id_of(GROUP_ID));
+    let text = edit["text"].as_str().expect("the edit has no text");
+    assert!(text.contains(OPPONENT_NAME) && !text.contains(NAME), "not the second page: {text}");
+}
 
 /// The first growth of the day is an event; a second one is sent away until tomorrow.
 #[tokio::test]
