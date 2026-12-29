@@ -11,15 +11,15 @@ use crate::domain::primitives::chat::InlineMessageId;
 use crate::errors::flood::{FloodWaitAnswer, ShownIn};
 use crate::fake_telegram::FakeApi;
 use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
-use crate::metrics::FLOOD_WAIT_ANSWERS;
+use crate::metrics::{RejectionReason, FLOOD_WAIT_ANSWERS};
 use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
 use crate::handlers::utils::inline_message_id_of;
 use crate::repo::test::{count_scheduled_deletions, fresh_db, increment_of, length_of, repos, set_length, user_id};
 use crate::repo::test::{NAME, OPPONENT_NAME, OPPONENT_UID, UID};
 use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
-use super::super::shared::BattleCallbackData;
+use super::super::shared::{BattleAction, BattleCallbackData};
 use super::super::battle::BattleOutcome;
-use super::{offer_message, replay_unshown_result, show_battle_outcome};
+use super::{decide, offer_message, Offer, OfferPress, OfferState, Rejection};
 
 /// The id Telegram gives every message the bot sends.
 const MESSAGE_ID: i32 = 100;
@@ -191,7 +191,7 @@ async fn a_result_telegram_wont_show_is_remembered_and_told_in_an_alert() {
     let before = FLOOD_WAIT_ANSWERS.count(FloodWaitAnswer::ResultAlert);
 
     let outcome = BattleOutcome::Fought(battle_result());
-    let shown = show_battle_outcome(&api.bot, &query(), &unshown_battles, Some(&target()), outcome)
+    let shown = offer(&api).show_outcome(&unshown_battles, outcome)
         .await.expect("couldn't show the outcome");
 
     assert_eq!(shown, ShownIn::Answer);
@@ -211,7 +211,7 @@ async fn a_result_on_its_message_is_not_remembered() {
     let unshown_battles = UnshownBattleResults::new(fresh_db().await);
 
     let outcome = BattleOutcome::Fought(battle_result());
-    let shown = show_battle_outcome(&api.bot, &query(), &unshown_battles, Some(&target()), outcome)
+    let shown = offer(&api).show_outcome(&unshown_battles, outcome)
         .await.expect("couldn't show the outcome");
 
     assert_eq!(shown, ShownIn::Message);
@@ -229,7 +229,7 @@ async fn a_later_press_still_refused_tells_the_result_in_a_notification() {
         .await.expect("couldn't store the result");
     let before = FLOOD_WAIT_ANSWERS.count(FloodWaitAnswer::ResultNotification);
 
-    let shown = replay_unshown_result(&api.bot, &query(), &unshown_battles, &target(), battle_result())
+    let shown = offer(&api).replay(&unshown_battles, battle_result())
         .await.expect("couldn't replay the result");
 
     assert_eq!(shown, ShownIn::Answer);
@@ -252,7 +252,7 @@ async fn a_later_press_shows_the_result_and_forgets_it() {
         .await.expect("couldn't store the result");
     let before = FLOOD_WAIT_ANSWERS.count(FloodWaitAnswer::ResultShownLater);
 
-    let shown = replay_unshown_result(&api.bot, &query(), &unshown_battles, &target(), battle_result())
+    let shown = offer(&api).replay(&unshown_battles, battle_result())
         .await.expect("couldn't replay the result");
 
     assert_eq!(shown, ShownIn::Message);
@@ -276,7 +276,7 @@ async fn a_battle_that_wasnt_fought_is_never_remembered() {
 
     let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
     let outcome = BattleOutcome::InitiatorShort("the initiator is short".to_owned());
-    let shown = show_battle_outcome(&api.bot, &query(), &unshown_battles, Some(&target()), outcome)
+    let shown = offer(&api).show_outcome(&unshown_battles, outcome)
         .await.expect("couldn't show the outcome");
     assert_eq!(shown, ShownIn::Message);
     let edit = api.body_of("EditMessageText").expect("the offer wasn't edited");
@@ -284,7 +284,7 @@ async fn a_battle_that_wasnt_fought_is_never_remembered() {
 
     let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
     let outcome = BattleOutcome::AcceptorShort("you are short".to_owned());
-    let shown = show_battle_outcome(&api.bot, &query(), &unshown_battles, Some(&target()), outcome)
+    let shown = offer(&api).show_outcome(&unshown_battles, outcome)
         .await.expect("couldn't show the outcome");
     assert_eq!(shown, ShownIn::Answer);
     assert_eq!(api.methods(), ["AnswerCallbackQuery"]);
@@ -295,6 +295,26 @@ async fn a_battle_that_wasnt_fought_is_never_remembered() {
     let remembered = unshown_battles.get(&target())
         .await.expect("couldn't read the unshown result");
     assert_eq!(remembered, None);
+}
+
+/// Either button of a refused offer is rejected, and shows the result of a fought battle; only an offer
+/// that stands is up to the button.
+#[test]
+fn the_state_of_an_offer_goes_before_its_button() {
+    let refused = || OfferPress::Rejected(
+        Rejection::new(RejectionReason::Withdrawn, "commands.pvp.errors.already_refused"));
+    let replay = || OfferPress::Replay(battle_result());
+    let cases = [
+        (true, None, refused(), refused()),
+        (true, Some(battle_result()), refused(), refused()),
+        (false, Some(battle_result()), replay(), replay()),
+        (false, None, OfferPress::Fight, OfferPress::Refuse),
+    ];
+    for (refused, unshown, on_accept, on_refuse) in cases {
+        let state = || OfferState { refused, unshown: unshown.clone() };
+        assert_eq!(decide(BattleAction::Accept, state()), on_accept);
+        assert_eq!(decide(BattleAction::Refuse, state()), on_refuse);
+    }
 }
 
 /// Offers go after 5 minutes, and a refused one after 15 seconds.
@@ -368,6 +388,10 @@ fn flood_waited_edits(method: &str) -> Value {
         }),
         _ => json!({ "ok": true, "result": true }),
     }
+}
+
+fn offer(api: &FakeApi) -> Offer {
+    Offer::new(api.bot.clone(), query())
 }
 
 fn query() -> teloxide::types::CallbackQuery {

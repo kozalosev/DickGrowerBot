@@ -143,6 +143,9 @@ The button's data is the offer's with one part more,
 `pvp:<initiator>:<bet>:<timestamp>:<opponent or nothing>:x` (`BattleCallbackData::refusal`). Data
 without the mark is the button that accepts.
 
+* **A press is decided first and carried out after.** Who pressed is checked before the lock, so a
+  stranger's press doesn't hold it. Then the offer's state is loaded, and `decide` picks one
+  `OfferPress` from it and the button, with no database or Telegram.
 * **Both buttons take one lock**, keyed by what they share (`offer_key`), so an offer can't be fought
   and called off at once.
 * **A refused message is remembered for `PVP_LOCK_TIME`** (`BattleLocks::remember_refusal`). A screen
