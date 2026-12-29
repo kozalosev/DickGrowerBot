@@ -17,18 +17,19 @@ RATE_LIMIT_USER_REQUESTS=20   # requests per window per user; 0 => off
 RATE_LIMIT_CHAT_REQUESTS=60   # requests per window per chat; 0 => off
 RATE_LIMIT_WINDOW=1m
 RATE_LIMIT_WARNINGS=3         # requests over a limit that are still told so
-SPAM_LIMIT_START_REQUESTS=1   # bare /start commands a chat is answered per window; 0 => off
+SPAM_LIMIT_START_REQUESTS=1   # /start commands a group is answered per window; 0 => off
 SPAM_LIMIT_START_WINDOW=10m
 SPAM_LIMIT_PROMO_REQUESTS=30  # promo code attempts a user gets per window; 0 => off
 SPAM_LIMIT_PROMO_WINDOW=1h
 ```
 
-**A bare `/start` has a limit of its own, per chat.** Spam bots fire `/start` at the bot through
+**A `/start` in a group has a limit of its own, per chat.** Spam bots fire `/start` at the bot through
 Telegram's guest mode, and the general limits let each of them have the full start message — so the
 bot spammed the chat in return. Over `SPAM_LIMIT_START_REQUESTS` the command is dropped **without a
 word**, unlike the general limit: a notice would be the very message this exists to suppress. A
-promo deeplink (`/start promo-…`) is exempt, since that is how a channel's readers activate a code;
-it stays under the general limits. The check is the first thing `start_cmd_handler` does, before
+private chat has only the general limits: nobody else reads the answer there, and the bot's own links
+open it with a `/start` that has to be answered every time, both a promo code's (`/start promo-…`) and
+the button of a refused inline PvP offer (`/start pvp-rejected-…`, see `pvp.md`). The check is the first thing `start_cmd_handler` does, before
 the language is resolved, and the dropped commands are counted in `start_spam_limited_total`.
 
 This protects the bot against a flood. One account sending `/help` at 150 a second used up

@@ -34,8 +34,7 @@ pub async fn start_cmd_handler(
     limiter: RateLimiter,
     deps: HandlerDeps,
 ) -> HandlerResult {
-    let StartCommands::Start(param) = &cmd;
-    if !param.starts_with(PROMO_START_PARAM_PREFIX) && limiter.start_exceeded(msg.chat.id.into()).await {
+    if !msg.chat.is_private() && limiter.start_exceeded(msg.chat.id.into()).await {
         metrics::START_SPAM_LIMITED.inc();
         return Ok(())
     }

@@ -13,24 +13,33 @@ use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
 
 const CODE: &str = "test10";
 
-/// Spam bots fire bare `/start`s at the bot through guest mode, so a chat gets one answer a window.
+/// Spam bots fire `/start`s at the bot through guest mode, so a group gets one answer a window.
 #[tokio::test]
-async fn a_bare_start_is_answered_once_a_window() {
+async fn a_start_is_answered_once_a_window_in_a_group() {
     let bot = TestBot::start(start_limited_to_one()).await;
 
-    let answer = bot.send(test_bot::message(Chat::Private, "/start")).await;
+    let answer = bot.send(test_bot::message(Chat::Group, "/start")).await;
     let help = bot.deps.get::<HelpContainer>();
     let greeting = help.get_start_message(DisplayName::new(NAME.to_owned()), &LanguageCode::default());
     assert_eq!(test_bot::texts(&answer), [greeting]);
 
-    let answer = bot.send(test_bot::message(Chat::Private, "/start")).await;
+    let answer = bot.send(test_bot::message(Chat::Group, "/start")).await;
     assert!(answer.is_empty());
 }
 
-/// A channel's readers activate a code through its link, so the limit of bare commands doesn't
-/// hold it back.
+/// The bot's own links send a `/start` in private too, and may be pressed again right away.
 #[tokio::test]
-async fn a_promo_link_activates_its_code_past_the_limit_of_bare_starts() {
+async fn a_start_in_private_is_always_answered() {
+    let bot = TestBot::start(start_limited_to_one()).await;
+    for start in ["/start", "/start", "/start pvp-rejected-not_found", "/start pvp-rejected-not_found"] {
+        let answer = bot.send(test_bot::message(Chat::Private, start)).await;
+        assert_eq!(test_bot::texts(&answer).len(), 1, "{start}");
+    }
+}
+
+/// A channel's readers activate a code through its link, right after a `/start` or not.
+#[tokio::test]
+async fn a_promo_link_activates_its_code_after_a_start() {
     let bot = TestBot::start(start_limited_to_one()).await;
     bot.send(test_bot::message(Chat::Group, "/grow")).await;
     repo::Promo::new(bot.db.clone())

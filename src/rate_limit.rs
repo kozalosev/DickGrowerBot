@@ -65,7 +65,7 @@ impl RateLimiter {
         self.config.commands.promo.window
     }
 
-    /// Counts a bare `/start` against its chat and tells whether it went over the limit.
+    /// Counts a `/start` against its chat and tells whether it went over the limit.
     pub async fn start_exceeded(&self, chat: ChatIdKind) -> bool {
         let CommandSpamLimit { requests: limit, window } = self.config.commands.start;
         if limit.is_zero() {
