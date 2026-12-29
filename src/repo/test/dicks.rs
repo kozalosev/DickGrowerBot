@@ -270,9 +270,10 @@ async fn a_second_election_on_the_same_day_is_refused() {
     assert_eq!(length, 10, "a refused election must grow nobody");
 }
 
-/// The once-a-day rule itself: the growth `create_or_grow` refuses is the one it answers `None` to.
+/// The once-a-day rule: the growth `create_or_grow` refuses is the one it answers `None` to, and a
+/// bought attempt pays for a second growth, and is spent doing so.
 #[tokio::test]
-async fn a_second_growth_on_the_same_day_is_refused() {
+async fn a_second_growth_on_the_same_day_takes_a_bonus_attempt() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
     users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
@@ -281,30 +282,16 @@ async fn a_second_growth_on_the_same_day_is_refused() {
         .await
         .expect("couldn't grow the dick")
         .expect("the first growth of the day must be allowed");
-
     let refused = dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(5))
         .await.expect("the second growth must be refused, not fail");
     assert!(refused.is_none(), "the second growth of the day must be refused");
-}
 
-/// The other half of the rule: a bought attempt pays for a second growth, and is spent doing so.
-#[tokio::test]
-async fn a_bonus_attempt_pays_for_a_second_growth() {
-    let db = fresh_db().await;
-    let repo::Repositories { dicks, users, .. } = repos(&db);
-    users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
-    dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(5))
-        .await
-        .expect("couldn't create the dick")
-        .expect("the first growth of the day must be allowed");
     let chat_id = internal_chat_id(&db).await;
     set_bonus_attempts(&db, UID, chat_id, 1).await;
-
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(5))
         .await
         .expect("couldn't grow the dick")
         .expect("a bonus attempt must pay for the second growth");
-
     assert_eq!(bonus_attempts_of(&db, UID, chat_id).await, 0, "the attempt must be spent");
 }
 
@@ -337,10 +324,11 @@ async fn the_first_growth_of_the_day_spends_no_bonus_attempt() {
         "the day's first growth must not spend an attempt");
 }
 
-/// A write that is not a growth leaves the counter of bought attempts alone: only `create_or_grow`
-/// spends one.
+/// Only `create_or_grow` spends a bought attempt. A write that is not a growth leaves the counter
+/// alone and moves neither `updated_at` nor the day with it, so the rule still holds after one.
+/// Without this the day would reopen on every lost battle.
 #[tokio::test]
-async fn a_write_that_is_not_a_growth_spends_no_bonus_attempt() {
+async fn a_write_that_is_not_a_growth_touches_neither_the_attempts_nor_the_day() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
     users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
@@ -351,28 +339,12 @@ async fn a_write_that_is_not_a_growth_spends_no_bonus_attempt() {
     let chat_id = internal_chat_id(&db).await;
     set_bonus_attempts(&db, UID, chat_id, 2).await;
 
-    dicks.grow_no_attempts_check(&CHAT_ID_KIND, USER_ID, increment_of(7))
-        .await.expect("couldn't grow without the attempts check");
-
-    assert_eq!(bonus_attempts_of(&db, UID, chat_id).await, 2,
-        "a write that is not a growth must not spend an attempt");
-}
-
-/// A non-growth write moves neither `updated_at` nor the day with it, so the rule still holds after
-/// one. Without this the day would reopen on every lost battle.
-#[tokio::test]
-async fn a_write_that_is_not_a_growth_does_not_reopen_the_day() {
-    let db = fresh_db().await;
-    let repo::Repositories { dicks, users, .. } = repos(&db);
-    users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
-    dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(100))
-        .await
-        .expect("couldn't create the dick")
-        .expect("the first growth of the day must be allowed");
-
     dicks.grow_no_attempts_check(&CHAT_ID_KIND, USER_ID, increment_of(-10))
         .await.expect("couldn't apply the non-growth change");
+    assert_eq!(bonus_attempts_of(&db, UID, chat_id).await, 2,
+        "a write that is not a growth must not spend an attempt");
 
+    set_bonus_attempts(&db, UID, chat_id, 0).await;
     let refused = dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(5))
         .await.expect("the growth must be refused, not fail");
     assert!(refused.is_none(), "the day must still be closed");

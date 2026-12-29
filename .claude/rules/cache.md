@@ -1,11 +1,15 @@
 ---
 paths:
   - "src/cache.rs"
+  - "src/tests/cache.rs"
   - "src/dialogue.rs"
+  - "src/tests/dialogue.rs"
   - "src/config/cache.rs"
   - "src/config/caches.rs"
   - "src/handlers/utils/locks.rs"
+  - "src/handlers/utils/tests/locks.rs"
   - "src/rate_limit.rs"
+  - "src/tests/rate_limit.rs"
   - "docker-compose.override.yml"
   - "docker-compose.yml"
 ---

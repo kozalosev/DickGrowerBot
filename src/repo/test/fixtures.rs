@@ -4,6 +4,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use domain_types::traits::SaturatingInto;
 use sqlx::{Pool, Postgres};
+use teloxide::types::User as TeloxideUser;
 use crate::domain::primitives::{DaysCount, Length, LengthChange, Limit, Offset, UserId};
 use crate::domain::primitives::chat::{ChatIdPartiality, TelegramChatId, TelegramMessageId};
 use crate::repo;
@@ -14,6 +15,9 @@ use crate::repo::{ChatIdKind, DeletionTarget};
 pub const UID: i64 = 12345;
 pub const CHAT_ID: i64 = -67890;
 pub const NAME: &str = "test";
+/// The second player, as [`create_user_and_dick_2`] creates them.
+pub const OPPONENT_UID: i64 = UID + 1;
+pub const OPPONENT_NAME: &str = "opponent";
 
 pub const USER_ID: UserId = UserId::new(UID as u64);
 pub const CHAT_ID_KIND: ChatIdKind = ChatIdKind::ID(TelegramChatId::new(CHAT_ID));
@@ -24,6 +28,20 @@ pub const INACTIVITY_DAYS: DaysCount = DaysCount::new(7);
 /// Such a value is not known while the code is compiled, so `literal!` does not fit.
 pub fn user_id(value: i64) -> UserId {
     UserId::new(value.saturating_into())
+}
+
+/// The user Telegram would send for [`USER_ID`] or anyone else, with nothing but an id and a name.
+pub fn telegram_user(uid: UserId, first_name: &str) -> TeloxideUser {
+    TeloxideUser {
+        id: uid.into(),
+        is_bot: false,
+        first_name: first_name.to_owned(),
+        last_name: None,
+        username: None,
+        language_code: None,
+        is_premium: false,
+        added_to_attachment_menu: false,
+    }
 }
 
 pub fn increment_of(value: i64) -> LengthChange {
@@ -69,6 +87,15 @@ pub async fn create_dick(db: &Pool<Postgres>) {
     dicks.create_or_grow(USER_ID, &chat_id.into(), increment_of(0))
         .await
         .expect("couldn't create a dick");
+}
+
+/// The players of [`UID`] and [`OPPONENT_UID`], each with a dick of the given length in [`CHAT_ID`].
+pub async fn seed_two_players(db: &Pool<Postgres>, length: i64, opponent_length: i64) {
+    create_user(db).await;
+    create_dick(db).await;
+    create_user_and_dick_2(db, &CHAT_ID_KIND.into(), OPPONENT_NAME).await;
+    set_length(db, UID, CHAT_ID, length).await;
+    set_length(db, OPPONENT_UID, CHAT_ID, opponent_length).await;
 }
 
 pub async fn create_user_and_dick_2(db: &Pool<Postgres>, chat_id: &ChatIdPartiality, name: &str) {
@@ -142,6 +169,26 @@ pub async fn set_length(db: &Pool<Postgres>, uid: i64, chat_id: i64, length: i64
         .expect("couldn't set the dick length directly");
 }
 
+pub async fn length_of(db: &Pool<Postgres>, uid: i64, chat_id: i64) -> i64 {
+    sqlx::query_scalar!("SELECT length FROM Dicks WHERE uid = $1 AND chat_id = (SELECT id FROM Chats WHERE chat_id = $2)",
+            uid, chat_id)
+        .fetch_one(db)
+        .await
+        .expect("couldn't read the dick length")
+}
+
+pub async fn count_dicks(db: &Pool<Postgres>) -> i64 {
+    sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM Dicks"#)
+        .fetch_one(db)
+        .await.expect("couldn't count the dicks")
+}
+
+pub async fn count_scheduled_deletions(db: &Pool<Postgres>) -> i64 {
+    sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM Scheduled_Message_Deletions"#)
+        .fetch_one(db)
+        .await.expect("couldn't count the scheduled deletions")
+}
+
 /// Moves every dick's last growth a day back, so that the next one is allowed.
 pub async fn move_growths_to_yesterday(db: &Pool<Postgres>) {
     sqlx::query!("UPDATE Dicks SET updated_at = updated_at - interval '1 day'")
@@ -155,4 +202,17 @@ pub async fn bonus_attempts_of(db: &Pool<Postgres>, uid: i64, internal_chat_id: 
         .fetch_one(db)
         .await
         .expect("couldn't read bonus_attempts")
+}
+
+/// Bans [`USER_ID`] for `days` days, the way an operator does.
+pub async fn ban(db: &Pool<Postgres>, days: i32) {
+    sqlx::query!("SELECT ban_user($1, $2)", USER_ID as UserId, days)
+        .execute(db)
+        .await.expect("couldn't ban the user");
+}
+
+pub async fn unban(db: &Pool<Postgres>) {
+    sqlx::query!("SELECT unban_user($1)", USER_ID as UserId)
+        .execute(db)
+        .await.expect("couldn't unban the user");
 }

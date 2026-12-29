@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/command_filter.rs"]
+mod tests;
+
 use teloxide::dispatching::DpHandlerDescription;
 use teloxide::dptree;
 use teloxide::dptree::Handler;

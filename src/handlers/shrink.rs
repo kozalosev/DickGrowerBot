@@ -1,6 +1,8 @@
+#[cfg(test)]
+#[path = "tests/shrink.rs"]
+mod tests;
 
 use anyhow::anyhow;
-use autometrics::autometrics;
 use chrono::NaiveDate;
 use derive_more::Display;
 use rust_i18n::t;
@@ -14,6 +16,7 @@ use crate::handlers::utils::{callbacks, days_word_ru, PageTurn};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::handlers::mentions::MentionsCallbackData;
 use crate::repo::{AdjacentDates, RecentShrink, Repositories};
+use crate::instrumentation::{autometrics, span};
 
 pub(crate) struct ShrinksPage {
     pub lines: String,
@@ -229,7 +232,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&q), uid = q.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&q), uid = q.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn shrink_callback_handler(
     bot: ThrottledBot,
     q: CallbackQuery,
@@ -260,42 +263,4 @@ pub async fn shrink_callback_handler(
     }
     callbacks::answer_and_edit_page(&bot, &q, &edit_msg_req_params, page.lines, keyboard).await?;
     Ok(())
-}
-
-#[cfg(test)]
-mod test {
-    use crate::config::AppConfig;
-    use crate::domain::primitives::{Length, LanguageCode, Limit, UserId, DisplayName};
-    use crate::repo::RecentShrink;
-    use super::{render_shrinks_page, ShrinkView};
-
-    #[test]
-    fn only_the_players_who_agreed_are_mentioned() {
-        let text = render(ShrinkView::Broadcast);
-        assert!(text.contains(r#"<b><a href="tg://user?id=1">"#));
-        assert!(!text.contains("tg://user?id=2"));
-        assert!(text.contains("Bob"));
-    }
-
-    #[test]
-    fn the_recent_view_mentions_nobody() {
-        let text = render(ShrinkView::Recent);
-        assert!(!text.contains("tg://user"));
-    }
-
-    fn render(view: ShrinkView) -> String {
-        let config = AppConfig { top_limit: Limit::new(10), ..Default::default() };
-        let rows = [shrink(1, "Alice", true), shrink(2, "Bob", false)];
-        render_shrinks_page(&rows, &config, &LanguageCode::new("en".to_owned()), view, false).lines
-    }
-
-    fn shrink(uid: u64, name: &str, shrink_mentions_enabled: bool) -> RecentShrink {
-        RecentShrink {
-            uid: UserId::new(uid),
-            owner_name: DisplayName::new(name.to_owned()),
-            lost_length: Length::new(3),
-            length: Length::new(30),
-            shrink_mentions_enabled,
-        }
-    }
 }

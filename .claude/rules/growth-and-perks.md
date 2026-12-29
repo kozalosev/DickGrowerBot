@@ -2,11 +2,15 @@
 paths:
   - "src/handlers/dick.rs"
   - "src/handlers/perks.rs"
+  - "src/handlers/tests/perks.rs"
   - "src/handlers/utils/incrementor.rs"
+  - "src/handlers/utils/tests/incrementor.rs"
   - "src/repo/dicks.rs"
   - "src/repo/perks.rs"
   - "src/repo/chats.rs"
+  - "src/repo/tests/chats.rs"
   - "src/config/incrementor.rs"
+  - "src/config/tests/incrementor.rs"
   - "migrations/41_create-perk-states-tables.sql"
   - "migrations/48_drop-dicks-timestamp-trigger.sql"
 ---

@@ -1,4 +1,7 @@
-use autometrics::autometrics;
+#[cfg(test)]
+#[path = "tests/privacy.rs"]
+mod tests;
+
 use teloxide::macros::BotCommands;
 use teloxide::prelude::Message;
 use crate::errors::unreachable::is_failure;
@@ -7,6 +10,7 @@ use crate::config::MessageGroup::Notice;
 use crate::domain::primitives::SupportedLanguage::{EN, RU, IT, FA, ZH};
 use crate::handlers::{HandlerDeps, HandlerResult, reply_html};
 use crate::{metrics, reply_html_ephemeral};
+use crate::instrumentation::{autometrics, span};
 
 static EN_POLICY: &str = include_str!("en.html");
 static RU_POLICY: &str = include_str!("ru.html");
@@ -22,7 +26,7 @@ pub enum PrivacyCommands {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn privacy_cmd_handler(
     bot: ThrottledBot,
     msg: Message,

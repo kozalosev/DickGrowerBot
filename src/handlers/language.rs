@@ -1,5 +1,8 @@
+#[cfg(test)]
+#[path = "tests/language.rs"]
+mod tests;
+
 use std::borrow::Cow;
-use autometrics::autometrics;
 use anyhow::anyhow;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
@@ -18,7 +21,8 @@ use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::metrics;
-use crate::users::{LanguageService, UserServiceClient};
+use crate::users::LanguageService;
+use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]
 #[command(rename_rule = "lowercase")]
@@ -50,7 +54,7 @@ impl LanguageCommands {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn language_cmd_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -75,7 +79,7 @@ pub async fn language_cmd_handler(
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = from_id.0, lang_code = %lang_code))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = from_id.0, lang_code = %lang_code))]
 async fn handle_personal_language(
     bot: ThrottledBot,
     msg: Message,
@@ -105,7 +109,7 @@ async fn handle_personal_language(
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = from_id.0, lang_code = %lang_code))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = from_id.0, lang_code = %lang_code))]
 async fn handle_chat_language(
     bot: ThrottledBot,
     msg: Message,
@@ -140,7 +144,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn language_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
@@ -185,9 +189,9 @@ pub async fn language_callback_handler(
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(uid = uid.0, lang = %lang))]
-async fn apply_user_language<'a, C: UserServiceClient>(
-    ls: &LanguageService<C>,
+#[span(skip_all, fields(uid = uid.0, lang = %lang))]
+async fn apply_user_language<'a>(
+    ls: &LanguageService,
     uid: UserId,
     lang: SupportedLanguage,
     current_lang: &LanguageCode,
@@ -208,9 +212,9 @@ async fn apply_user_language<'a, C: UserServiceClient>(
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = %chat_id, lang = ?selection))]
-async fn apply_chat_language<'a, C: UserServiceClient>(
-    ls: &LanguageService<C>,
+#[span(skip_all, fields(chat_id = %chat_id, lang = ?selection))]
+async fn apply_chat_language<'a>(
+    ls: &LanguageService,
     chat_id: &ChatIdPartiality,
     selection: Option<SupportedLanguage>,
     current_lang: &LanguageCode,
@@ -309,73 +313,5 @@ impl TryFrom<String> for LanguageCallbackData {
             code => LanguageSelection::Set(code.parse().map_err(|_| err.split_err())?),
         };
         Ok(Self { scope, uid, selection })
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use teloxide::types::UserId;
-    use crate::domain::primitives::SupportedLanguage;
-    use crate::handlers::language::{parse_language_arg, LanguageCallbackData, LanguageScope, LanguageSelection};
-    use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
-    use crate::users::mock::UserServiceClientMock;
-    use crate::users::generated::{User as ServiceUser, user::Options};
-    use crate::users::{UserService, UserServiceClient};
-
-    #[test]
-    fn test_parse_language_arg() {
-        assert_eq!(parse_language_arg("ru"), Some(SupportedLanguage::RU));
-        assert_eq!(parse_language_arg("RU"), Some(SupportedLanguage::RU));
-        assert_eq!(parse_language_arg("uk"), Some(SupportedLanguage::RU));
-        assert_eq!(parse_language_arg("en-US"), Some(SupportedLanguage::EN));
-        assert_eq!(parse_language_arg("🇷🇺"), Some(SupportedLanguage::RU));
-        assert_eq!(parse_language_arg("🇬🇧"), Some(SupportedLanguage::EN));
-        assert_eq!(parse_language_arg("🇨🇳"), Some(SupportedLanguage::ZH));
-        assert_eq!(parse_language_arg("xx"), None);
-        assert_eq!(parse_language_arg(""), None);
-    }
-
-    #[test]
-    fn test_callback_data_roundtrip() {
-        let uid = UserId(123456);
-        let user_data = LanguageCallbackData { scope: LanguageScope::User, uid, selection: LanguageSelection::Set(SupportedLanguage::RU) };
-        assert_eq!(user_data.to_data_string(), "lang:u:123456:ru");
-
-        let parsed = LanguageCallbackData::parse(&build_callback_query("lang:u:123456:ru".to_owned()))
-            .expect("user callback data must be parsed successfully");
-        assert_eq!(parsed.uid, uid);
-        assert_eq!(parsed.scope, LanguageScope::User);
-        assert!(matches!(parsed.selection, LanguageSelection::Set(SupportedLanguage::RU)));
-
-        let auto_data = LanguageCallbackData { scope: LanguageScope::Chat, uid, selection: LanguageSelection::Auto };
-        assert_eq!(auto_data.to_data_string(), "lang:c:123456:auto");
-
-        let parsed = LanguageCallbackData::parse(&build_callback_query("lang:c:123456:auto".to_owned()))
-            .expect("chat callback data must be parsed successfully");
-        assert_eq!(parsed.scope, LanguageScope::Chat);
-        assert!(matches!(parsed.selection, LanguageSelection::Auto));
-    }
-
-    #[tokio::test]
-    async fn test_set_language_registered_and_unregistered() {
-        let uid = UserId(1);
-        let unregistered = UserId(2);
-        let mock = match UserServiceClientMock::new() {
-            UserService::Connected(client) => client,
-            UserService::Disabled => panic!("mock must be connected"),
-        };
-        mock.insert(uid, ServiceUser {
-            id: 42,
-            name: Some("tester".to_owned()),
-            options: Some(Options::default()),
-            is_premium: false,
-        });
-
-        mock.set_language(uid, "ru").await.expect("registered user should be updated");
-        assert_eq!(mock.language_of(uid).as_deref(), Some("ru"));
-
-        // An unregistered user must not be created.
-        assert!(mock.set_language(unregistered, "ru").await.is_err());
-        assert!(mock.get(unregistered).await.expect("get must succeed").is_none());
     }
 }

@@ -1,7 +1,11 @@
+#[cfg(test)]
+#[path = "tests/command.rs"]
+mod tests;
+
 use std::convert::Infallible;
+use std::num::IntErrorKind;
 use std::str::FromStr;
 use anyhow::anyhow;
-use autometrics::autometrics;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
 use teloxide::requests::Requester;
@@ -17,6 +21,7 @@ use crate::errors::unreachable::is_failure;
 use crate::handlers::{reply_html, CallbackButton, HandlerDeps, HandlerImplResult, HandlerResult};
 use crate::metrics::RejectionReason;
 use crate::repo::Repositories;
+use crate::instrumentation::{autometrics, span};
 use super::battle::BattleParams;
 use super::shared::{BattleCallbackData, UserInfo};
 
@@ -44,31 +49,35 @@ impl BattleCommands {
 /// entities.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BattleArgs {
-    bet: Option<Bet>,
+    bet: Option<Result<Bet, BetOutOfRange>>,
     names_someone: bool,
 }
+
+/// An integer that no bet can be: negative or above [`Bet::MAX`].
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct BetOutOfRange;
 
 impl FromStr for BattleArgs {
     type Err = Infallible;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let s = s.trim();
-        let (bet, rest) = s.parse().ok()
+        let (bet, rest) = parse_bet(s)
             .map(|bet| (Some(bet), ""))
             .or_else(|| s.split_once(char::is_whitespace)
-                .and_then(|(first, rest)| first.parse().ok().map(|bet| (Some(bet), rest))))
+                .and_then(|(first, rest)| parse_bet(first).map(|bet| (Some(bet), rest))))
             .or_else(|| s.rsplit_once(char::is_whitespace)
-                .and_then(|(rest, last)| last.parse().ok().map(|bet| (Some(bet), rest))))
+                .and_then(|(rest, last)| parse_bet(last).map(|bet| (Some(bet), rest))))
             .unwrap_or((None, s));
         Ok(Self {
-            bet: bet.map(Bet::new),
+            bet,
             names_someone: !rest.trim().is_empty(),
         })
     }
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn pvp_cmd_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -110,11 +119,14 @@ async fn prepare_challenge(
     args: &BattleArgs,
     default_bet: Bet,
 ) -> Result<(Bet, Option<UserInfo>), ChallengeError> {
+    let bet = args.bet
+        .transpose()
+        .map_err(|BetOutOfRange| OpponentRefusal::BetOutOfRange)?;
     let opponent = match named_opponent(msg, args)? {
         Some(named) => Some(find_opponent(bot, repos, msg.chat.id, initiator, named).await?),
         None => None,
     };
-    let bet = args.bet
+    let bet = bet
         .or(opponent.is_some().then_some(default_bet))
         .ok_or(OpponentRefusal::NoBet)?;
     Ok((bet, opponent))
@@ -135,9 +147,12 @@ enum NamedOpponent {
 }
 
 /// Why a command can't be turned into a challenge.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 enum OpponentRefusal {
     /// Neither a bet nor an opponent.
     NoBet,
+    /// A number that can't be a bet.
+    BetOutOfRange,
     /// Text where an opponent would be, which names nobody.
     Unnamed,
     /// A bot, a channel or an anonymous administrator.
@@ -151,6 +166,7 @@ impl OpponentRefusal {
     fn answer(self, lang_code: &LanguageCode) -> HandlerImplResult<BattleCallbackData> {
         let (reason, key) = match &self {
             Self::NoBet => (RejectionReason::MissingArgument, "commands.pvp.errors.no_args"),
+            Self::BetOutOfRange => (RejectionReason::InvalidArgument, "commands.pvp.errors.bet_out_of_range"),
             Self::Unnamed => (RejectionReason::InvalidArgument, "commands.pvp.errors.no_args"),
             Self::Invalid => (RejectionReason::InvalidArgument, "commands.pvp.errors.invalid_opponent"),
             Self::SamePerson => (RejectionReason::SamePerson, "commands.pvp.errors.same_person"),
@@ -158,6 +174,7 @@ impl OpponentRefusal {
         };
         let text = match self {
             Self::Unknown(username) => t!(key, locale = lang_code, username = username),
+            Self::BetOutOfRange => t!(key, locale = lang_code, max = Bet::MAX),
             _ => t!(key, locale = lang_code),
         };
         metrics::CMD_PVP_REJECTED.rejected(reason);
@@ -281,5 +298,11 @@ async fn pvp_impl_start(
     Ok(HandlerImplResult::WithKeyboard { text, buttons: vec![CallbackButton::new(btn_label, btn_data)] })
 }
 
-#[cfg(test)]
-mod tests;
+/// A bet, an integer out of a bet's range, or `None` for a word that is no integer at all.
+fn parse_bet(word: &str) -> Option<Result<Bet, BetOutOfRange>> {
+    match word.parse::<i128>() {
+        Ok(number) => Some(u32::try_from(number).map(Bet::new).map_err(|_| BetOutOfRange)),
+        Err(e) if matches!(e.kind(), IntErrorKind::PosOverflow | IntErrorKind::NegOverflow) => Some(Err(BetOutOfRange)),
+        Err(_) => None,
+    }
+}

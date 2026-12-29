@@ -15,4 +15,5 @@ pub_use_modules!(
     env,
     help,
     integrations,
+    observability,
     cache);

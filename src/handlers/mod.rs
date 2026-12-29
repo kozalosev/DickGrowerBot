@@ -22,6 +22,10 @@ pub mod rights;
 pub mod titles;
 pub mod info;
 
+#[cfg(test)]
+#[path = "tests/handlers.rs"]
+mod tests;
+
 use derive_more::Constructor;
 use reqwest::Url;
 use rust_i18n::t;
@@ -48,6 +52,7 @@ pub use cleanup::CleanupCommands;
 pub use mentions::MentionsCommands;
 pub use info::InfoCommands;
 
+use crate::errors::handler::HandlerError;
 use crate::errors::moot::IgnoreMoot;
 use crate::config::{AppConfig, MessageGroup, ThrottledBot};
 use crate::domain::primitives::LanguageCode;
@@ -57,10 +62,11 @@ use crate::repo;
 use crate::repo::Repositories;
 use crate::users::LanguageResolver;
 
-const BANNED_SQL_CODE: &str = "GD3E1";
-const BAN_DATE_FORMAT: &str = "%d.%m.%Y";
+pub const BAN_DATE_FORMAT: &str = "%d.%m.%Y";
 
-pub type HandlerResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
+const BANNED_SQL_CODE: &str = "GD3E1";
+
+pub type HandlerResult = Result<(), HandlerError>;
 
 #[derive(Clone)]
 pub struct HandlerDeps {
@@ -70,14 +76,14 @@ pub struct HandlerDeps {
     pub lang_resolver: LanguageResolver,
 }
 
-/// A message sender's Telegram id for `#[tracing::instrument]` span fields
+/// A message sender's Telegram id for the fields of a `#[span]`
 /// (`None` for messages without a sender, e.g. anonymous/channel posts).
 pub(crate) fn msg_user_id(msg: &Message) -> Option<u64> {
     msg.from.as_ref().map(|u| u.id.0)
 }
 
 /// The chat id a callback query originated from, when its message is still accessible —
-/// for `#[tracing::instrument]` span fields.
+/// for the fields of a `#[span]`.
 pub(crate) fn cq_chat_id(query: &CallbackQuery) -> Option<i64> {
     query.message.as_ref().map(|m| m.chat().id.0)
 }
@@ -243,7 +249,10 @@ pub(crate) fn banned_until_of(e: &anyhow::Error) -> Option<String> {
 }
 
 pub mod checks {
-    use autometrics::autometrics;
+    #[cfg(test)]
+    #[path = "../tests/checks.rs"]
+    mod tests;
+
     use std::ops::Not;
     use std::time::Duration;
     use chrono::{DateTime, Utc};
@@ -253,6 +262,7 @@ pub mod checks {
     use teloxide::requests::Requester;
     use teloxide::types::{CallbackQuery, InlineQueryResultArticle, InputMessageContent, InputMessageContentText, Message, Update, UpdateKind};
     use teloxide::utils::command::BotCommands;
+    use crate::errors::handler::HandlerError;
     use crate::errors::moot::IgnoreMoot;
     use crate::bans::BanList;
     use crate::commands::COMMAND_NAMES;
@@ -268,6 +278,7 @@ pub mod checks {
     use crate::metrics;
     use crate::rate_limit::{Exceeded, RateLimiter};
     use crate::topics::TopicPolicy;
+    use crate::instrumentation::{autometrics, span};
     use domain_types::traits::SaturatingInto;
     use super::{reply_html, topics, HandlerResult, BAN_DATE_FORMAT};
 
@@ -280,7 +291,7 @@ pub mod checks {
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+    #[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
     pub async fn handle_not_group_chat(bot: ThrottledBot, msg: Message, deps: HandlerDeps) -> HandlerResult {
         let HandlerDeps { lang_resolver, .. } = deps;
         let lang_code = lang_resolver.execute().await;
@@ -298,12 +309,12 @@ pub mod checks {
 
     /// A sub-branch that rejects messages sent on behalf of a chat (see
     /// [`is_group_account`]) before they reach a command's endpoint.
-    pub fn reject_group_accounts() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
+    pub fn reject_group_accounts() -> UpdateHandler<HandlerError> {
         teloxide::dptree::filter(is_group_account).endpoint(handle_group_account)
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+    #[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
     async fn handle_group_account(
         bot: ThrottledBot,
         msg: Message,
@@ -324,7 +335,7 @@ pub mod checks {
     /// deliberately kept in separate rows, so there is nothing to pair up and nothing to gate.
     // No `#[autometrics]`: this returns a plain `bool` and deliberately swallows a DB error into
     // `false` (fail-open), so an error counter here would read zero exactly when the gate breaks.
-    #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0))]
+    #[span(skip_all, fields(chat_id = msg.chat.id.0))]
     async fn needs_setup(msg: Message, deps: HandlerDeps) -> bool {
         let HandlerDeps { repos, config, .. } = deps;
         if !config.features.chats_merging || !msg.chat.is_group() {
@@ -343,12 +354,12 @@ pub mod checks {
     ///
     /// Also covers groups the bot joined before this shipped: those emit no "added" event, so the
     /// setup message can only be triggered lazily, by the first command.
-    pub fn require_anchored_group() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
+    pub fn require_anchored_group() -> UpdateHandler<HandlerError> {
         teloxide::dptree::filter_async(needs_setup).endpoint(handle_needs_setup)
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg)))]
+    #[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg)))]
     async fn handle_needs_setup(bot: ThrottledBot, msg: Message) -> HandlerResult {
         let lang_code = LanguageCode::from_maybe_user(msg.from.as_ref());
         super::setup::send_setup_message(&bot, msg.chat.id, &lang_code).await?;
@@ -387,13 +398,13 @@ pub mod checks {
         COMMAND_NAMES.contains(&name.to_lowercase())
     }
 
-    #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, topic_id = %TopicId::from(msg.thread_id)))]
+    #[span(skip_all, fields(chat_id = msg.chat.id.0, topic_id = %TopicId::from(msg.thread_id)))]
     pub async fn is_forbidden_topic(msg: Message, topics: TopicPolicy) -> bool {
         !topics.allows(&msg.chat.id.into(), msg.thread_id.into()).await
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+    #[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
     pub async fn handle_forbidden_topic(
         bot: ThrottledBot,
         msg: Message,
@@ -433,7 +444,7 @@ pub mod checks {
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+    #[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
     pub async fn handle_forbidden_topic_callback(
         bot: ThrottledBot,
         query: CallbackQuery,
@@ -483,7 +494,7 @@ pub mod checks {
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(uid = ?upd.from().map(|u| u.id.0), ?verdict, lang_code = tracing::field::Empty))]
+    #[span(skip_all, fields(uid = ?upd.from().map(|u| u.id.0), ?verdict, lang_code = tracing::field::Empty))]
     pub async fn handle_rate_limited(
         bot: ThrottledBot,
         upd: Update,
@@ -537,7 +548,7 @@ pub mod checks {
     }
 
     #[autometrics(error_if = is_failure)]
-    #[tracing::instrument(skip_all, fields(uid = ?upd.from().map(|u| u.id.0), lang_code = tracing::field::Empty))]
+    #[span(skip_all, fields(uid = ?upd.from().map(|u| u.id.0), lang_code = tracing::field::Empty))]
     pub async fn handle_banned(bot: ThrottledBot, upd: Update, bans: BanList, deps: HandlerDeps) -> HandlerResult {
         let HandlerDeps { lang_resolver, self_destruction, .. } = deps;
         let Some(until) = banned_until(&upd, bans) else {
@@ -580,7 +591,7 @@ pub mod checks {
     ///
     /// The command filter stays innermost on purpose — hoisting the checks above it would apply
     /// them to every group message, not just to these commands.
-    pub fn group_command<C>() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>>
+    pub fn group_command<C>() -> UpdateHandler<HandlerError>
     where
         C: BotCommands + Send + Sync + 'static
     {
@@ -591,13 +602,13 @@ pub mod checks {
     }
 
     pub mod inline {
-        use autometrics::autometrics;
         use teloxide::payloads::AnswerInlineQuerySetters;
         use teloxide::prelude::{InlineQuery, Requester};
         use teloxide::types::ChatType;
         use crate::config::ThrottledBot;
         use crate::errors::moot::IgnoreMoot;
         use crate::errors::unreachable::is_failure;
+        use crate::instrumentation::{autometrics, span};
         use super::HandlerResult;
 
         pub fn is_group_chat(query: InlineQuery) -> bool {
@@ -611,175 +622,13 @@ pub mod checks {
         }
 
         #[autometrics(error_if = is_failure)]
-        #[tracing::instrument(skip_all, fields(uid = query.from.id.0))]
+        #[span(skip_all, fields(uid = query.from.id.0))]
         pub async fn handle_not_group_chat_inline(bot: ThrottledBot, query: InlineQuery) -> HandlerResult {
             bot.answer_inline_query(query.id, [])
                 .is_personal(true)
                 .cache_time(1)
                 .await.ignore_moot()?;
             Ok(())
-        }
-    }
-
-    #[cfg(test)]
-    mod test {
-        use teloxide::types::{CallbackQuery, Message};
-        use domain_types::literal;
-        use crate::domain::primitives::Username;
-        use crate::domain::objects::BotNames;
-        use crate::domain::primitives::chat::{ChatIdKind, TelegramChatId, TopicId};
-        use std::time::Duration;
-        use chrono::{DateTime, TimeDelta, Utc};
-        use super::{callback_topic, is_gated_by_topic, is_our_command, is_stale};
-
-        #[test]
-        fn test_our_command_in_a_forum_is_gated() {
-            assert!(is_gated_by_topic(message("/grow", true, Some(42)), names()));
-            // the General topic carries no thread id of its own
-            assert!(is_gated_by_topic(message("/grow", true, None), names()));
-            assert!(is_gated_by_topic(message("/grow@DickGrowerBot arg", true, Some(42)), names()));
-            // Telegram's menu is not consistent about the case of the username it appends
-            assert!(is_gated_by_topic(message("/grow@dickgrowerbot", true, Some(42)), names()));
-            assert!(is_gated_by_topic(message("/grow@DickGrowerGame", true, Some(42)), names()));
-        }
-
-        /// A group usually holds several bots. Answering for a command aimed at one of them would
-        /// be noise from a bot that was just told to be quieter, so the addressee is checked.
-        #[test]
-        fn test_another_bots_command_is_not_gated() {
-            assert!(!is_gated_by_topic(message("/grow@SomeOtherBot", true, Some(42)), names()));
-            assert!(!is_gated_by_topic(message("/start@SomeOtherBot", true, Some(42)), names()));
-        }
-
-        /// Same reasoning for a bare command we simply don't have: it belongs to someone else.
-        #[test]
-        fn test_a_command_we_dont_have_is_not_gated() {
-            assert!(!is_gated_by_topic(message("/roll 2d6", true, Some(42)), names()));
-            assert!(!is_gated_by_topic(message("/", true, Some(42)), names()));
-        }
-
-        /// Every message of a forbidden topic would otherwise get a notice, which is noisier than
-        /// the bot the setting was meant to quiet.
-        #[test]
-        fn test_an_ordinary_message_is_not_gated() {
-            assert!(!is_gated_by_topic(message("hello", true, Some(42)), names()));
-            assert!(!is_gated_by_topic(message("not a /grow", true, Some(42)), names()));
-        }
-
-        /// A supergroup linked to a channel puts a thread id on discussion-thread messages too,
-        /// and those aren't topics.
-        #[test]
-        fn test_a_non_forum_is_never_gated() {
-            assert!(!is_gated_by_topic(message("/grow", false, Some(42)), names()));
-            assert!(!is_gated_by_topic(message("/grow", false, None), names()));
-        }
-
-        /// `/topics` is not exempted here: it is a branch of its own above this gate, so a
-        /// `/topics` message never reaches the predicate at all. This pins that down — if the
-        /// branch is ever moved below the gate, the reminder is right here.
-        #[test]
-        fn test_the_topics_command_is_exempted_by_the_branch_order_only() {
-            assert!(is_gated_by_topic(message("/topics", true, Some(42)), names()));
-        }
-
-        /// The rate limiter counts the commands in every chat, a forum or not.
-        #[test]
-        fn test_our_commands_are_recognized_outside_forums_too() {
-            assert!(is_our_command(&message("/help", false, None), &names()));
-            assert!(is_our_command(&message("/help@DickGrowerBot", false, None), &names()));
-            assert!(is_our_command(&message("/help@dickgrowergame", false, None), &names()));
-            assert!(!is_our_command(&message("/help@SomeOtherBot", false, None), &names()));
-            assert!(!is_our_command(&message("help me", false, None), &names()));
-        }
-
-        #[test]
-        fn test_a_button_in_a_forum_is_judged_by_its_topic() {
-            let query = callback("pvp:1:2", Some(message("/pvp", true, Some(42))));
-            let topic = callback_topic(&query);
-            assert_eq!(topic, Some((ChatIdKind::ID(TelegramChatId::new(-1001847508954)), TopicId::new(42))));
-
-            // the General topic carries no thread id of its own
-            let query = callback("pvp:1:2", Some(message("/pvp", true, None)));
-            let topic = callback_topic(&query).map(|(_, topic)| topic);
-            assert_eq!(topic, Some(TopicId::GENERAL));
-        }
-
-        /// The picker's buttons are the way back out of a restriction, so they are never judged
-        /// by it — pressing one inside a forbidden topic has to keep working.
-        #[test]
-        fn test_the_pickers_own_buttons_are_never_judged() {
-            let query = callback("topics:1:0:all", Some(message("/topics", true, Some(42))));
-            assert_eq!(callback_topic(&query), None);
-        }
-
-        #[test]
-        fn test_a_button_outside_a_forum_is_never_judged() {
-            let query = callback("pvp:1:2", Some(message("/pvp", false, Some(42))));
-            assert_eq!(callback_topic(&query), None);
-        }
-
-        /// An inline message, or one too old for Telegram to attach, leaves nothing to judge by —
-        /// no chat kind and no topic — so the gate has to let it through rather than guess.
-        #[test]
-        fn test_a_button_without_a_message_is_never_judged() {
-            let query = callback("pvp:1:2", None);
-            assert_eq!(callback_topic(&query), None);
-        }
-
-        #[test]
-        fn a_command_older_than_the_limit_is_stale() {
-            let now = Utc::now();
-            let max_age = Duration::from_mins(10);
-            assert!(is_stale(now - TimeDelta::minutes(11), max_age, now));
-            assert!(!is_stale(now - TimeDelta::minutes(9), max_age, now));
-        }
-
-        #[test]
-        fn a_zero_limit_keeps_every_command() {
-            let now = Utc::now();
-            assert!(!is_stale(DateTime::UNIX_EPOCH, Duration::ZERO, now));
-        }
-
-        /// A clock behind Telegram's makes a fresh message look as if it came from the future.
-        #[test]
-        fn a_message_from_the_future_is_not_stale() {
-            let now = Utc::now();
-            assert!(!is_stale(now + TimeDelta::minutes(30), Duration::from_mins(10), now));
-        }
-
-        /// A message of the given text, in a supergroup that either is a forum or isn't. Built
-        /// from JSON because a `Message` has far more fields than a test wants to name.
-        fn message(text: &str, is_forum: bool, thread_id: Option<i32>) -> Message {
-            let thread = thread_id
-                .map(|id| format!(r#""message_thread_id":{id},"is_topic_message":true,"#))
-                .unwrap_or_default();
-            let json = format!(r#"{{
-                "chat": {{"id":-1001847508954,"is_forum":{is_forum},"title":"chat","type":"supergroup"}},
-                "date": 1675229140,
-                "from": {{"first_name":"tester","id":1253681278,"is_bot":false}},
-                {thread}"message_id": 5,
-                "text": "{text}"
-            }}"#);
-            serde_json::from_str(&json).expect("couldn't build the message")
-        }
-
-        /// The bot the commands are addressed to in the tests below.
-        fn names() -> BotNames {
-            BotNames::new(literal!(Username = "DickGrowerBot"), [literal!(Username = "DickGrowerGame")])
-        }
-
-        fn callback(data: &str, message: Option<Message>) -> CallbackQuery {
-            let message = message
-                .map(|msg| serde_json::to_string(&msg).expect("couldn't serialize the message"))
-                .unwrap_or_else(|| "null".to_owned());
-            let json = format!(r#"{{
-                "id": "1",
-                "from": {{"first_name":"tester","id":1253681278,"is_bot":false}},
-                "chat_instance": "1",
-                "data": "{data}",
-                "message": {message}
-            }}"#);
-            serde_json::from_str(&json).expect("couldn't build the callback query")
         }
     }
 }

@@ -73,14 +73,14 @@ commands:
   privacy:
     description: "Privacy Policy detailing what data we store"
   voucher:
-    description: "Transfer centimetres"
+    description: "Transfer centimeters"
   reset:
     description: "Reset the top"
     errors:
       admins_only: "Only chat administrators can reset the top."
   buy:
-    description: "Buy centimetres"
-    text: "🛒 <b>Centimetres are sold at auctions</b>\nPromo codes are auctioned in %{bot}: you bid Telegram Stars, only the winner pays, and everyone who was outbid gets their Stars back. Activate a code with /promo."
+    description: "Buy centimeters"
+    text: "🛒 <b>Centimeters are sold at auctions</b>\nPromo codes are auctioned in %{bot}: you bid Telegram Stars, only the winner pays, and everyone who was outbid gets their Stars back. Activate a code with /promo."
     button: "🔨 Go to the auction"
   donate:
     description: "Support the developers"
@@ -89,8 +89,8 @@ commands:
   support:
     description: "Write to the bot's owner"
     request: "Write your message and I'll pass it to my owner. Send any command to cancel."
-    sent: "Your message is sent. I'll bring you the answer in a private chat."
-    cancelled: "The request is cancelled."
+    sent: "Your message has been sent. I'll bring you the answer in a private chat."
+    cancelled: "The request has been canceled."
     too_often: "You've just sent a message. Please wait a minute before the next one."
     reply_button: "↩️ Reply"
   grow:
@@ -118,22 +118,22 @@ commands:
     empty: "Silence… No one has shrunk lately. Guess everybody's keeping up the pace 💪"
     mentions:
       button: "🔔/🔕 mentions"
-      stopped: "I won't tag you in this chat any more. Press again to undo."
+      stopped: "I won't tag you in this chat anymore. Press again to undo."
       resumed: "I'll tag you in this chat again."
       not_playing: "You don't play in this chat, so I don't tag you here anyway."
   dod:
-    description: "Elect the Dick of a Day"
-    result: "The Dick of the Day is <b><a href=\"tg://user?id=%{uid}\">%{name}</a></b>!\n\nHis dick has become longer for <b>%{growth} cm</b> and is <b>%{length}</b> cm long now."
+    description: "Elect the Dick of the Day"
+    result: "The Dick of the Day is <b><a href=\"tg://user?id=%{uid}\">%{name}</a></b>!\n\nHis dick has become longer by <b>%{growth} cm</b> and is <b>%{length}</b> cm long now."
     position: "His position in the top is <b>%{pos}</b>."
-    already_chosen: "The Dick of the Day has been already chosen for today! It's <b>%{name}</b>."
-    no_candidates: "There is no candidates for election. In this chat nobody is in the game yet 😢"
+    already_chosen: "The Dick of the Day has already been chosen for today! It's <b>%{name}</b>."
+    no_candidates: "There are no candidates for the election. In this chat nobody is in the game yet 😢"
   pvp:
     description: "Fight with your friend's dick!"
     results:
       start: "<b>%{name}</b> challenged the chat with a bet of <b>%{bet} cm</b>!"
       start_targeted: "<b>%{name}</b> challenged %{opponent} with a bet of <b>%{bet} cm</b>!"
-      finish: "The winner is <b>%{winner_name}</b>! His dick is now <b>%{winner_length} cm</b> long. The loser's one is <b>%{loser_length}</b>.\nThe bet was <b>%{bet} cm</b>."
-      alert: "🏆 The winner is %{winner_name}! His dick is now %{winner_length} cm long, the loser's one is %{loser_length} cm. The bet was %{bet} cm."
+      finish: "The winner is <b>%{winner_name}</b>! His dick is now <b>%{winner_length} cm</b> long. The loser's is <b>%{loser_length} cm</b>.\nThe bet was <b>%{bet} cm</b>."
+      alert: "🏆 The winner is %{winner_name}! His dick is now %{winner_length} cm long, the loser's is %{loser_length} cm. The bet was %{bet} cm."
       position:
         winner: "<b>%{name}</b>'s position in the top is <b>%{pos}</b>."
         loser: "<b>%{name}</b>'s position in the top is <b>%{pos}</b>."
@@ -147,6 +147,7 @@ commands:
       same_person: "You cannot fight with yourself! Put your opponent's username after the bet."
     errors:
       no_args: "Call the command with a number of centimeters you're willing to bet. To challenge a particular player, mention them or reply to their message as well."
+      bet_out_of_range: "The bet must be from 0 to %{max} cm."
       not_enough:
         initiator: "Meh. The initiator's dick is not long enough for such a big bet!"
         acceptor: "Your gun is not long enough 😣"
@@ -156,14 +157,14 @@ commands:
       unknown_opponent: "I don't know %{username} in this chat. Only someone who has played here can be challenged."
       unknown_player: "I don't know %{username}"
       invalid_opponent: "Only a player can be challenged, not a bot or a channel."
-      battle_already_in_progress: "The fight is in progress already! The message will be updated in a moment…"
+      battle_already_in_progress: "The fight is already in progress! The message will be updated in a moment…"
   stats:
     description: "Statistics"
     length: "Length: <b>%{length}</b>\nPosition in the top: <b>%{pos}</b>"
     streak: "Days in a row: <b>%{current}</b>\nThe longest series of growths: <b>%{max}</b>"
     pvp: "Win rate: <b>%{win_rate}</b>.\nFights: <b>%{battles}</b>.\nWins: <b>%{wins}</b>.\nMax win streak: <b>%{win_streak}</b>.\nAcquired length: <b>%{acquired} cm</b>.\nLost length: <b>%{lost} cm</b>."
     notice: "The collection of statistics started on July 2, 2024."
-    personal: "<i>Your personal statistics:</i>\n— Number of the chats in which you play: <b>%{chats}</b>.\n— Maximum length: <b>%{max_length}</b>.\n— Sum of dicks across all the chats: <b>%{total_length}</b>."
+    personal: "<i>Your personal statistics:</i>\n— Number of chats in which you play: <b>%{chats}</b>.\n— Maximum length: <b>%{max_length}</b>.\n— Sum of dicks across all the chats: <b>%{total_length}</b>."
   loan:
     description: "Minus? Take a loan!"
     debt: "Left to pay <b>%{debt} cm</b>"
@@ -176,9 +177,9 @@ commands:
     callback:
       success: "The microloan has been issued successfully!"
       refused: "The patient refused gender reassignment on credit."
-      payout_ratio_changed: "The payout rate has been changed since you sent the loan application. Please, invoke the command again."
+      payout_ratio_changed: "The payout rate has been changed since you sent the loan application. Please send the command again."
     errors:
-      positive_length: "Sorry, man, this social initiative is supposed only for girls have very very deep craves. I cannot make your big bro even longer :("
+      positive_length: "Sorry, man, this social initiative is meant only for girls with very, very deep holes. I cannot make your big bro even longer :("
   import:
     description: "Import dicks from other bots"
     result:
@@ -205,7 +206,7 @@ commands:
     description: "Activate a promo code"
     request: "Enter a promo code:"
     success:
-      template: "You has activated this promo code successfully! %{ending}"
+      template: "You have activated this promo code! %{ending}"
       grown:
         singular: "Your dick has grown by <b>%{growth}</b> cm in one chat."
         plural: "Your dick has grown by <b>%{growth}</b> cm in <b>%{affected_chats}</b> chats!"
@@ -218,9 +219,9 @@ commands:
       expired: "This promo code has expired 😞"
       exhausted: "This promo code exists, but every activation of it has already been used up 😞"
       invalid_format: "That doesn't look like a promo code 🤔 They are 3 to 16 characters long: letters, digits, hyphens and underscores."
-      already_activated: "It seems you already used this promocode earlier 🤨"
+      already_activated: "It seems you've already used this promo code 🤨"
       too_often: "Too many attempts to guess a promo code 🤚 Take a break and try again in %{minutes} minutes."
-      no_dicks: "It seems you don't have any dicks yet. 🤔 Right now is the time to add me into a chat and execute the <code>/grow</code> command!"
+      no_dicks: "It seems you don't have any dicks yet. 🤔 Now is the time to add me to a chat and send the <code>/grow</code> command!"
     inline:
       switch_button: "Activate promo code '%{code}'…"
     confirmation:
@@ -237,19 +238,19 @@ inline:
     titles:
       grow: "Grow your dick!"
       top: "Get the biggest dicks of the chat"
-      dick_of_day: "Elect the Dick of a Day"
+      dick_of_day: "Elect the Dick of the Day"
       pvp: "Challenge for %{bet} cm!"
       pvp_targeted: "Fight %{username} for %{bet} cm!"
       stats: "Win statistics"
       loan: "Minus? Take a loan!"
       shrinks: "See recent shrinks"
-      voucher: "Transfer centimetres"
-      buy: "Buy centimetres"
+      voucher: "Transfer centimeters"
+      buy: "Buy centimeters"
       donate: "Support the developers"
   callback:
     errors:
       another_user: "This message was sent by another person."
-      invalid_data: "Possibly this message was sent via an older version of the bot. Try to resend it again."
+      invalid_data: "Possibly this message was sent via an older version of the bot. Try sending it again."
       unknown_data: "Unknown command"
       no_data: "Something went wrong…"
 titles:
@@ -277,9 +278,9 @@ migration:
 errors:
   forbidden_topic_callback: "I don't work in this topic."
   forbidden_topic: "I don't work in this topic. An administrator can change that with /topics."
-  not_group_chat: "This bot is supposed to do its mission in group chats only!"
+  not_group_chat: "This bot works in group chats only!"
   group_account: "You can't play on behalf of a group or channel — switch off anonymous mode and try again!"
-  feature_disabled: "This feature is currently temporarily disabled."
+  feature_disabled: "This feature is temporarily disabled."
   internal: "Something went wrong on my side. Try again in a few minutes."
   flood_wait: "Telegram won't let me update this message right now. Wait %{seconds} s before pressing again."
   banned: "You can't play until %{date}. Write via /support if you think it's a mistake."

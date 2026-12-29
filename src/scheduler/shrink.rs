@@ -1,10 +1,14 @@
+#[cfg(test)]
+#[path = "tests/shrink.rs"]
+mod tests;
+
 use std::time::Duration;
-use autometrics::autometrics;
 use crate::config::AppConfig;
 use crate::domain::primitives::Limit;
 use crate::errors::flat::flat;
 use crate::metrics;
 use crate::repo::{BroadcastState, Repositories, ShrinkBatchOutcome};
+use crate::instrumentation::{autometrics, span};
 
 /// Runs the regular shrink: applies the decay to every stale dick and queues one summary per chat the
 /// bot can post to. Nothing is sent from here — the queue's worker does that, at its own pace.
@@ -17,7 +21,7 @@ use crate::repo::{BroadcastState, Repositories, ShrinkBatchOutcome};
 /// the `shrinks` inline command — and neither do the ones the bot is known to have lost access to.
 /// Both are counted, under the `inline_only` and `unreachable` labels of [`metrics::REGULAR_SHRINK`].
 #[autometrics]
-#[tracing::instrument(skip_all)]
+#[span(skip_all)]
 pub async fn run_regular_shrink(repos: Repositories, config: AppConfig) -> anyhow::Result<()> {
     let shrink_config = &config.regular_shrink;
     expire_superseded(&repos, shrink_config.expiry_batch_size, shrink_config.batch_delay).await;

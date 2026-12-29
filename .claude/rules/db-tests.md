@@ -43,7 +43,12 @@ load-bearing:
   fine.
 * **A template database.** The migrations run once per run into `test_template`; each test's
   database is `CREATE DATABASE … TEMPLATE test_template`, which is far cheaper than replaying every
-  migration 54 times.
+  migration for every test. A copy is migrated already, so a test only connects to it
+  (`repo::connect`), without the migrator's extra pool and lock.
+* **No flushes to disk.** The container runs with `fsync`, `synchronous_commit` and
+  `full_page_writes` off. Docker Desktop makes every flush slow, and the tests commit often: with
+  them on, the suite took two to three times as long. A container a test run left behind keeps the
+  command it was started with, so it gets the settings only once `task test:clean` has removed it.
 * **A reused container.** It is marked `ReuseDirective::Always` and deliberately outlives the run,
   so the next run finds it instead of paying the startup again. It is *only* removed by
   `task test:clean`. Its databases are named `test_run<pid>_<n>` and the ones left by earlier runs

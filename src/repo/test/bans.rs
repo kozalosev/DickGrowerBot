@@ -3,7 +3,7 @@ use domain_types::literal;
 use crate::handlers::banned_until_of;
 use crate::repo;
 use crate::domain::primitives::{UserId, Username};
-use crate::repo::test::{fresh_db, user_id, CHAT_ID, NAME, UID, USER_ID};
+use crate::repo::test::{ban, create_user, fresh_db, unban, user_id, CHAT_ID, NAME, UID, USER_ID};
 
 /// Every table `erase_user` must clear, as `(table, uid column)`. The guard test below fails when a
 /// new one appears in the schema, because then the function needs a new DELETE too.
@@ -145,6 +145,20 @@ async fn a_banned_user_cannot_be_upserted() {
     assert_eq!(user.name.value(), NAME, "the name must not have changed");
 }
 
+/// A player with no username sends the very row the bot already holds, so nothing changes, and
+/// that is not the username being taken away either.
+#[tokio::test]
+async fn a_banned_user_without_a_username_cannot_be_upserted_unchanged() {
+    let db = fresh_db().await;
+    create_user(&db).await;
+    ban(&db, 90).await;
+
+    let err = repo::Users::new(db.clone())
+        .create_or_update(USER_ID, NAME, None)
+        .await.expect_err("the upsert must be refused while the user is banned");
+    assert!(banned_until_of(&err).is_some(), "the refusal must be the ban");
+}
+
 #[tokio::test]
 async fn the_admin_functions_still_work_on_a_banned_user() {
     let db = fresh_db().await;
@@ -243,16 +257,4 @@ async fn erase(db: &Pool<Postgres>, days: i32) {
     sqlx::query!("SELECT erase_user($1, $2)", USER_ID as UserId, days)
         .execute(db)
         .await.expect("couldn't erase the user");
-}
-
-async fn ban(db: &Pool<Postgres>, days: i32) {
-    sqlx::query!("SELECT ban_user($1, $2)", USER_ID as UserId, days)
-        .execute(db)
-        .await.expect("couldn't ban the user");
-}
-
-async fn unban(db: &Pool<Postgres>) {
-    sqlx::query!("SELECT unban_user($1)", USER_ID as UserId)
-        .execute(db)
-        .await.expect("couldn't unban the user");
 }

@@ -22,7 +22,7 @@ fn due(target: DeletionTarget, kind: MessageKind) -> NewDeletion {
         target,
         kind,
         group: MessageGroup::Notice,
-        lang_code: LanguageCode::new("en".to_owned()),
+        lang_code: LanguageCode::default(),
         fire_after: Utc::now() - Duration::from_secs(1),
     }
 }
@@ -47,23 +47,10 @@ async fn only_the_due_messages_are_claimed() {
 }
 
 /// The whole point of the lease: a message being worked on is invisible to everyone else, and
-/// nothing here holds a lock long enough to do that on its own.
+/// nothing here holds a lock long enough to do that on its own. A worker that dies mid-batch must
+/// not take its messages down with it, though, so an expired lease gives the message back.
 #[tokio::test]
-async fn a_claimed_message_is_not_claimed_again() {
-    let db = fresh_db().await;
-    let repo = ScheduledDeletions::new(db);
-    repo.schedule(&[due(chat_message(1), MessageKind::Reply)])
-        .await.expect("couldn't schedule the deletion");
-
-    let claimed = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
-    assert_eq!(claimed.len(), 1);
-    let claimed_again = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
-    assert!(claimed_again.is_empty());
-}
-
-/// A worker that dies mid-batch must not take its messages down with it.
-#[tokio::test]
-async fn a_message_of_an_expired_lease_comes_back() {
+async fn a_claimed_message_is_hidden_until_its_lease_expires() {
     let db = fresh_db().await;
     let repo = ScheduledDeletions::new(db);
     repo.schedule(&[due(chat_message(1), MessageKind::Reply)])
@@ -75,6 +62,10 @@ async fn a_message_of_an_expired_lease_comes_back() {
     let claimed_again = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
     assert_eq!(claimed_again.len(), 1);
     assert_eq!(claimed_again[0].id, claimed[0].id);
+
+    let claimed_under_the_lease = repo.claim_due(Limit::new(10), far_future())
+        .await.expect("couldn't claim the deletions");
+    assert!(claimed_under_the_lease.is_empty());
 }
 
 #[tokio::test]
@@ -127,42 +118,31 @@ async fn a_warned_message_comes_back_at_the_end_of_the_grace_period() {
 }
 
 #[tokio::test]
-async fn a_postponed_message_counts_its_attempts() {
+async fn a_postponed_message_spends_an_attempt_and_a_deferred_one_does_not() {
     let db = fresh_db().await;
     let repo = ScheduledDeletions::new(db);
-    repo.schedule(&[due(chat_message(1), MessageKind::Reply)])
-        .await.expect("couldn't schedule the deletion");
+    repo.schedule(&[due(chat_message(1), MessageKind::Reply), due(chat_message(2), MessageKind::Reply)])
+        .await.expect("couldn't schedule the deletions");
     let claimed = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
+    let (postponed, deferred) = (claimed[0].id, claimed[1].id);
 
-    let attempts = repo.postpone(claimed[0].id, Utc::now() - Duration::from_secs(1))
+    let attempts = repo.postpone(postponed, Utc::now() - Duration::from_secs(1))
         .await.expect("couldn't postpone the deletion");
     assert_eq!(attempts, 1);
-    let attempts = repo.postpone(claimed[0].id, Utc::now() - Duration::from_secs(1))
+    let attempts = repo.postpone(postponed, Utc::now() - Duration::from_secs(1))
         .await.expect("couldn't postpone the deletion again");
     assert_eq!(attempts, 2);
+    repo.defer(deferred, Utc::now() - Duration::from_secs(1), Unanswered::Unreached)
+        .await.expect("couldn't defer the deletion");
 
     // The count the back-off is computed from has to survive the round trip, or every attempt
     // would rest as long as the first.
     let claimed_again = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
-    assert_eq!(claimed_again.len(), 1);
-    assert_eq!(claimed_again[0].attempts, 2);
-}
-
-#[tokio::test]
-async fn a_deferred_message_keeps_its_attempts() {
-    let db = fresh_db().await;
-    let repo = ScheduledDeletions::new(db);
-    repo.schedule(&[due(chat_message(1), MessageKind::Reply)])
-        .await.expect("couldn't schedule the deletion");
-    let claimed = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
-
-    repo.defer(claimed[0].id, Utc::now() - Duration::from_secs(1), Unanswered::Unreached)
-        .await.expect("couldn't defer the deletion");
-
-    let claimed_again = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
-    assert_eq!(claimed_again.len(), 1);
-    assert_eq!(claimed_again[0].attempts, 0);
-    assert!(!claimed_again[0].timed_out);
+    let state_of = |id| claimed_again.iter()
+        .find(|deletion| deletion.id == id)
+        .map(|deletion| (deletion.attempts.value(), deletion.timed_out));
+    assert_eq!(state_of(postponed), Some((2, false)));
+    assert_eq!(state_of(deferred), Some((0, false)));
 }
 
 /// A flood wait says nothing about the message: no attempt is spent, and an earlier timeout is

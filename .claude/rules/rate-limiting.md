@@ -1,10 +1,13 @@
 ---
 paths:
   - "src/rate_limit.rs"
+  - "src/tests/rate_limit.rs"
   - "src/config/rate_limit.rs"
   - "src/handlers/mod.rs"
+  - "src/handlers/tests/checks.rs"
   - "src/handlers/start.rs"
-  - "src/main.rs"
+  - "src/handlers/tests/start.rs"
+  - "src/dispatcher.rs"
 ---
 
 ## Optional: rate limiting

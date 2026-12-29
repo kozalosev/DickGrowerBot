@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/battle.rs"]
+mod tests;
+
 use anyhow::anyhow;
 use domain_types::traits::SaturatingInto;
 use futures::join;
@@ -48,55 +52,7 @@ pub(super) async fn pvp_impl_attack(
     let result = if enough_initiator && enough_acceptor {
         let acceptor_uid = acceptor.clone().into();
         let (winner, loser) = choose_winner(initiator, acceptor_uid);
-        let (loser_res, winner_res) = p.repos.dicks.move_length(&p.chat_id, loser, winner, bet).await?;
-
-        let battle_stats = p.repos.pvp_stats.send_battle_result(&p.chat_id.kind(), winner, loser, bet).await
-            .inspect_err(|e| tracing::error!(winner = %winner, loser = %loser, error = flat!(e), "couldn't send the battle statistics"))
-            .ok()
-            .filter(|_| p.features.show_stats)
-            .map(|BattleStats { winner: winner_stats, loser: loser_stats }| {
-                let mut stats_str = t!("commands.pvp.results.stats.text", locale = &p.lang_code,
-                    winner_win_rate = winner_stats.win_rate_percentage(), loser_win_rate = loser_stats.win_rate_percentage(),
-                    winner_win_streak = winner_stats.win_streak_current, winner_win_streak_max = winner_stats.win_streak_max,
-                ).into_owned();
-                if loser_stats.prev_win_streak > 1 {
-                    stats_str.push('\n');
-                    stats_str.push_str(&t!("commands.pvp.results.stats.lost_win_streak", locale = &p.lang_code,
-                        lost_win_streak = loser_stats.prev_win_streak));
-                }
-                stats_str
-            })
-            .map(|s| format!("\n\n{s}"))
-            .unwrap_or_default();
-        
-        let (winner_res, withheld_part) = pay_for_loan_if_needed(&p, winner, bet).await
-            .inspect_err(|e| tracing::error!(error = flat!(e), "couldn't pay for a loan from a battle award"))
-            .ok().flatten()
-            .filter(|(_, withheld)| *withheld > 0)
-            .map(|(res, withheld)| {
-                let withheld_part = format!("\n\n{}", t!("commands.pvp.results.withheld", locale = &p.lang_code, payout = withheld));
-                (res, withheld_part)
-            })
-            .unwrap_or((winner_res, String::default()));
-
-        let winner_info = get_user_info(&p.repos.users, winner, &acceptor).await?;
-        let loser_info = get_user_info(&p.repos.users, loser, &acceptor).await?;
-        let main_part = t!("commands.pvp.results.finish", locale = &p.lang_code,
-            winner_name = winner_info.name.escaped(), winner_length = winner_res.new_length, loser_length = loser_res.new_length, bet = bet);
-        let alert = t!("commands.pvp.results.alert", locale = &p.lang_code,
-            winner_name = winner_info.name.value(), winner_length = winner_res.new_length, loser_length = loser_res.new_length, bet = bet)
-            .into_owned();
-        let text = if let (Some(winner_pos), Some(loser_pos)) = (winner_res.pos_in_top, loser_res.pos_in_top) {
-            let winner_pos = t!("commands.pvp.results.position.winner", locale = &p.lang_code, name = winner_info.name.escaped(), pos = winner_pos);
-            let loser_pos = t!("commands.pvp.results.position.loser", locale = &p.lang_code, name = loser_info.name.escaped(), pos = loser_pos);
-            format!("{main_part}\n\n{winner_pos}\n{loser_pos}")
-        } else {
-            main_part.to_string()
-        };
-        BattleOutcome::Fought(UnshownBattleResult {
-            text: format!("{text}{withheld_part}{battle_stats}"),
-            alert,
-        })
+        BattleOutcome::Fought(fight(&p, winner, loser, &acceptor, bet).await?)
     } else if enough_acceptor {
         metrics::CMD_PVP_REJECTED.rejected(RejectionReason::NotEnoughInitiator);
         let text = t!("commands.pvp.errors.not_enough.initiator", locale = &p.lang_code).into_owned();
@@ -107,6 +63,65 @@ pub(super) async fn pvp_impl_attack(
         BattleOutcome::AcceptorShort(text)
     };
     Ok(result)
+}
+
+/// Moves the bet from the loser to the winner and describes what came of it.
+async fn fight(
+    p: &BattleParams,
+    winner: UserId,
+    loser: UserId,
+    acceptor: &UserInfo,
+    bet: Bet,
+) -> anyhow::Result<UnshownBattleResult> {
+    let (loser_res, winner_res) = p.repos.dicks.move_length(&p.chat_id, loser, winner, bet).await?;
+
+    let battle_stats = p.repos.pvp_stats.send_battle_result(&p.chat_id.kind(), winner, loser, bet).await
+        .inspect_err(|e| tracing::error!(winner = %winner, loser = %loser, error = flat!(e), "couldn't send the battle statistics"))
+        .ok()
+        .filter(|_| p.features.show_stats)
+        .map(|BattleStats { winner: winner_stats, loser: loser_stats }| {
+            let mut stats_str = t!("commands.pvp.results.stats.text", locale = &p.lang_code,
+                winner_win_rate = winner_stats.win_rate_percentage(), loser_win_rate = loser_stats.win_rate_percentage(),
+                winner_win_streak = winner_stats.win_streak_current, winner_win_streak_max = winner_stats.win_streak_max,
+            ).into_owned();
+            if loser_stats.prev_win_streak > 1 {
+                stats_str.push('\n');
+                stats_str.push_str(&t!("commands.pvp.results.stats.lost_win_streak", locale = &p.lang_code,
+                    lost_win_streak = loser_stats.prev_win_streak));
+            }
+            stats_str
+        })
+        .map(|s| format!("\n\n{s}"))
+        .unwrap_or_default();
+
+    let (winner_res, withheld_part) = pay_for_loan_if_needed(p, winner, bet).await
+        .inspect_err(|e| tracing::error!(error = flat!(e), "couldn't pay for a loan from a battle award"))
+        .ok().flatten()
+        .filter(|(_, withheld)| *withheld > 0)
+        .map(|(res, withheld)| {
+            let withheld_part = format!("\n\n{}", t!("commands.pvp.results.withheld", locale = &p.lang_code, payout = withheld));
+            (res, withheld_part)
+        })
+        .unwrap_or((winner_res, String::default()));
+
+    let winner_info = get_user_info(&p.repos.users, winner, acceptor).await?;
+    let loser_info = get_user_info(&p.repos.users, loser, acceptor).await?;
+    let main_part = t!("commands.pvp.results.finish", locale = &p.lang_code,
+        winner_name = winner_info.name.escaped(), winner_length = winner_res.new_length, loser_length = loser_res.new_length, bet = bet);
+    let alert = t!("commands.pvp.results.alert", locale = &p.lang_code,
+        winner_name = winner_info.name.value(), winner_length = winner_res.new_length, loser_length = loser_res.new_length, bet = bet)
+        .into_owned();
+    let text = if let (Some(winner_pos), Some(loser_pos)) = (winner_res.pos_in_top, loser_res.pos_in_top) {
+        let winner_pos = t!("commands.pvp.results.position.winner", locale = &p.lang_code, name = winner_info.name.escaped(), pos = winner_pos);
+        let loser_pos = t!("commands.pvp.results.position.loser", locale = &p.lang_code, name = loser_info.name.escaped(), pos = loser_pos);
+        format!("{main_part}\n\n{winner_pos}\n{loser_pos}")
+    } else {
+        main_part.to_string()
+    };
+    Ok(UnshownBattleResult {
+        text: format!("{text}{withheld_part}{battle_stats}"),
+        alert,
+    })
 }
 
 fn choose_winner<T>(initiator: T, acceptor: T) -> (T, T) {

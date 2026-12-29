@@ -1,6 +1,9 @@
+#[cfg(test)]
+#[path = "tests/inline.rs"]
+mod tests;
+
 use std::borrow::Cow;
 use anyhow::{anyhow, Context};
-use autometrics::autometrics;
 use rust_i18n::t;
 use teloxide::payloads::{AnswerInlineQuerySetters, EditMessageTextInlineSetters};
 use teloxide::requests::Requester;
@@ -21,6 +24,7 @@ use crate::handlers::utils::SelfDestructionService;
 use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
 use crate::metrics::RejectionReason;
 use crate::repo::Repositories;
+use crate::instrumentation::{autometrics, span};
 use super::command::BattleCommands;
 use super::shared::BattleCallbackData;
 
@@ -37,7 +41,7 @@ pub fn chosen_inline_result_filter(result: ChosenInlineResult, config: AppConfig
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn pvp_inline_handler(bot: ThrottledBot, query: InlineQuery, deps: HandlerDeps) -> HandlerResult {
     let HandlerDeps { repos, lang_resolver, config, .. } = deps;
     let lang_code = lang_resolver.execute().await;
@@ -83,7 +87,7 @@ pub fn build_inline_keyboard_article_result(
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(uid = result.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(uid = result.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn pvp_inline_chosen_handler(
     bot: ThrottledBot,
     result: ChosenInlineResult,
@@ -257,6 +261,7 @@ impl<'a> OfferTexts<'a> {
 }
 
 /// Why a posted inline offer can't stand.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 enum PostedOfferRefusal {
     InitiatorShort,
     OpponentShort,
@@ -296,6 +301,7 @@ enum InlineOfferError {
 }
 
 /// Why an inline query can't become an offer for the player it names.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 enum InlineRefusal {
     /// No player the bot knows has this username, or it isn't one.
     Unknown(String),
@@ -387,6 +393,3 @@ fn is_battle_command(word: &str) -> bool {
     BattleCommands::bot_commands().iter()
         .any(|cmd| cmd.command.trim_start_matches('/').eq_ignore_ascii_case(word))
 }
-
-#[cfg(test)]
-mod tests;

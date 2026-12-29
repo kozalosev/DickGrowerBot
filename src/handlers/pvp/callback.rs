@@ -1,5 +1,8 @@
+#[cfg(test)]
+#[path = "tests/callback.rs"]
+mod tests;
+
 use anyhow::anyhow;
-use autometrics::autometrics;
 use teloxide::payloads::AnswerCallbackQuerySetters;
 use teloxide::requests::Requester;
 use teloxide::types::CallbackQuery;
@@ -17,6 +20,7 @@ use crate::handlers::utils::locks::BattleLocks;
 use crate::handlers::utils::SelfDestructionService;
 use crate::metrics::RejectionReason;
 use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
+use crate::instrumentation::{autometrics, span};
 use super::battle::{pvp_impl_attack, BattleOutcome, BattleParams};
 use super::shared::BattleCallbackData;
 
@@ -25,7 +29,7 @@ pub fn callback_filter(query: CallbackQuery) -> bool {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn pvp_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
@@ -166,6 +170,3 @@ async fn keep_offer_message(self_destruction: &SelfDestructionService, query: &C
         (None, None) => {},
     }
 }
-
-#[cfg(test)]
-mod tests;

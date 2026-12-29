@@ -1,4 +1,3 @@
-use autometrics::autometrics;
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use itertools::Itertools;
@@ -7,6 +6,7 @@ use crate::domain::primitives::{AttemptsCount, Count, LanguageCode, Limit, Sched
 use crate::domain::primitives::chat::{InlineMessageId, TelegramChatId, TelegramMessageId};
 use crate::errors::flat::flat;
 use crate::repository;
+use crate::instrumentation::{autometrics, span};
 
 /// What the row is about: the bot's own answer, the command that caused it, or an inline message.
 /// A command is told apart from an answer because only it can be refused by Telegram for a reason
@@ -140,7 +140,7 @@ repository!(ScheduledDeletions,
     /// and schedules it again. `ON CONFLICT DO NOTHING` keeps the moment it was given the first
     /// time; moving it is [`Self::extend`]'s job.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(count = deletions.len()))]
+    #[span(skip_all, fields(count = deletions.len()))]
     pub async fn schedule(&self, deletions: &[NewDeletion]) -> anyhow::Result<()> {
         if deletions.is_empty() {
             return Ok(())
@@ -181,7 +181,7 @@ repository!(ScheduledDeletions,
     /// Rows a concurrent claim holds are skipped rather than waited for; they are the claim's to
     /// finish.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(limit = %limit))]
+    #[span(skip_all, fields(limit = %limit))]
     pub async fn expire_stale(&self, created_before: DateTime<Utc>, limit: Limit) -> anyhow::Result<Vec<ExpiredDeletions>> {
         let rows = sqlx::query!(
             r#"WITH expired AS (
@@ -215,7 +215,7 @@ repository!(ScheduledDeletions,
     /// being worked on. A worker that dies mid-batch leaves its messages to be claimed again once
     /// the lease runs out, rather than for ever.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(limit = %limit))]
+    #[span(skip_all, fields(limit = %limit))]
     pub async fn claim_due(&self, limit: Limit, lease_until: DateTime<Utc>) -> anyhow::Result<Vec<ScheduledDeletion>> {
         let rows = sqlx::query!(
             r#"UPDATE Scheduled_Message_Deletions SET fire_after = $2
@@ -268,7 +268,7 @@ repository!(ScheduledDeletions,
     /// visible before the chats are. The finished rows are left out: they are history, and counting
     /// them would make the gauge grow on its own until the cleaning process runs.
     #[autometrics]
-    #[tracing::instrument(skip_all)]
+    #[span(skip_all)]
     pub async fn count_pending(&self) -> anyhow::Result<Count<ScheduledDeletion>> {
         sqlx::query_scalar!(
             r#"SELECT count(*) AS "count!: Count<ScheduledDeletion>"
@@ -280,7 +280,7 @@ repository!(ScheduledDeletions,
 
     /// Records that the message now carries the warning and moves it to the end of the grace period.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(id = %id))]
+    #[span(skip_all, fields(id = %id))]
     pub async fn mark_warned(&self, id: ScheduledDeletionId, fire_after: DateTime<Utc>) -> anyhow::Result<()> {
         sqlx::query!("UPDATE Scheduled_Message_Deletions SET state = 'warned', fire_after = $2, timed_out = false
                     WHERE id = $1",
@@ -293,7 +293,7 @@ repository!(ScheduledDeletions,
 
     /// Counts one failed attempt and pushes the row back by `retry_after`.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(id = %id))]
+    #[span(skip_all, fields(id = %id))]
     pub async fn postpone(&self, id: ScheduledDeletionId, retry_after: DateTime<Utc>) -> anyhow::Result<AttemptsCount> {
         let attempts = sqlx::query_scalar!(
             r#"UPDATE Scheduled_Message_Deletions SET attempts = attempts + 1, fire_after = $2
@@ -308,7 +308,7 @@ repository!(ScheduledDeletions,
     /// Pushes the row back to `retry_after` without counting an attempt. A timeout is remembered
     /// until the next step, since the request may still have been carried out.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(id = %id))]
+    #[span(skip_all, fields(id = %id))]
     pub async fn defer(&self, id: ScheduledDeletionId, retry_after: DateTime<Utc>, why: Unanswered) -> anyhow::Result<()> {
         sqlx::query!(
             "UPDATE Scheduled_Message_Deletions SET fire_after = $2, timed_out = timed_out OR $3 WHERE id = $1",
@@ -326,7 +326,7 @@ repository!(ScheduledDeletions,
     /// Says what state the waiting row was in, `None` if none was. A `warned` row is left alone:
     /// the message is already on its way out.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(target = ?target, fire_after = %fire_after))]
+    #[span(skip_all, fields(target = ?target, fire_after = %fire_after))]
     pub async fn extend(
         &self,
         target: &DeletionTarget,
@@ -370,7 +370,7 @@ repository!(ScheduledDeletions,
     /// did — and what it couldn't do — can be read out of the table until the cleaning process
     /// takes it away.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(id = %id, state = %state))]
+    #[span(skip_all, fields(id = %id, state = %state))]
     pub async fn finish(&self, id: ScheduledDeletionId, state: DeletionState) -> anyhow::Result<()> {
         sqlx::query!(
             "UPDATE Scheduled_Message_Deletions SET state = $2, finished_at = current_timestamp WHERE id = $1",
@@ -383,7 +383,7 @@ repository!(ScheduledDeletions,
 
     /// Removes the rows that were finished before `older_than`, and says how many went.
     #[autometrics]
-    #[tracing::instrument(skip_all)]
+    #[span(skip_all)]
     pub async fn delete_finished(&self, older_than: DateTime<Utc>) -> anyhow::Result<u64> {
         let result = sqlx::query!(
             "DELETE FROM Scheduled_Message_Deletions WHERE finished_at IS NOT NULL AND finished_at < $1",
@@ -397,7 +397,7 @@ repository!(ScheduledDeletions,
     /// Calls the self-destruction off — for a message that has just become worth keeping, like an
     /// application answered before it could expire.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(target = ?target))]
+    #[span(skip_all, fields(target = ?target))]
     pub async fn cancel(&self, target: &DeletionTarget) -> anyhow::Result<()> {
         let (chat_id, message_id, inline_message_id) = target.columns();
         sqlx::query!(

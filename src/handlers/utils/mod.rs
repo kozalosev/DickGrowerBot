@@ -5,6 +5,10 @@ mod tghack;
 mod incrementor;
 mod self_destruction;
 
+#[cfg(test)]
+#[path = "tests/utils.rs"]
+mod tests;
+
 pub use command_filter::*;
 pub use tghack::*;
 pub use incrementor::*;
@@ -15,6 +19,7 @@ use teloxide::types::{Chat, ChatKind, LinkPreviewOptions, Message, PublicChatKin
 use crate::config::ThrottledBot;
 use crate::domain::primitives::{DaysCount, DisplayName, Username};
 use crate::errors::flat::flat;
+use crate::instrumentation::span;
 
 pub fn disabled_link_preview() -> LinkPreviewOptions {
     LinkPreviewOptions {
@@ -44,7 +49,7 @@ pub fn is_forum(chat: &Chat) -> bool {
 /// Whether the user may change a chat-wide setting. Asked again on every button press: the
 /// callback's owner check only proves who invoked the picker, and rights can be taken away
 /// between the message and the tap.
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = user_id.0))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = user_id.0))]
 pub async fn is_chat_admin(bot: &ThrottledBot, msg: &Message, user_id: UserId) -> anyhow::Result<bool> {
     let admins = bot.get_chat_administrators(msg.chat.id).await?;
     Ok(admins.into_iter().any(|member| member.user.id == user_id))
@@ -117,32 +122,5 @@ pub mod date {
                     hours = hrs, minutes = mins)
             })
             .unwrap_or(t!("titles.time_till_next_day.none", locale = lang_code))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::domain::primitives::LanguageCode;
-    use super::*;
-
-    #[test]
-    fn get_time_till_next_day_string() {
-        let expected = "<b>1</b>h <b>49</b>m.";
-        let lang_code = LanguageCode::of("en");
-        let actual = date::get_time_till_next_day_string(&lang_code);
-        let actual = &actual[actual.len()-expected.len()..];
-        assert_eq!(expected, actual)
-    }
-
-    #[test]
-    fn days_word_ru_declines_by_the_last_two_digits() {
-        let cases = [
-            (1, "день"), (21, "день"),
-            (2, "дня"), (4, "дня"), (24, "дня"),
-            (5, "дней"), (0, "дней"), (11, "дней"), (12, "дней"), (14, "дней"), (111, "дней"),
-        ];
-        for (n, expected) in cases {
-            assert_eq!(days_word_ru(DaysCount::new(n)), expected, "n = {n}");
-        }
     }
 }

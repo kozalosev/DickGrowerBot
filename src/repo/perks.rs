@@ -1,5 +1,4 @@
 use rustc_hash::FxHashMap;
-use autometrics::autometrics;
 use chrono::NaiveDate;
 use domain_types::traits::SaturatingInto;
 use sqlx::types::JsonValue;
@@ -10,6 +9,7 @@ use crate::domain::primitives::{PerkId, PerkName, UserId};
 use crate::errors::details::{DetailedContext, Details};
 use crate::errors::flat::flat;
 use crate::repository;
+use crate::instrumentation::{autometrics, span};
 
 /// What the perks of one dick know before it changes: each perk's own state, and the day the
 /// database is having.
@@ -30,7 +30,7 @@ impl PerkStatesSnapshot {
 repository!(PerkStates,
     /// Gives every perk the id its states are keyed by, creating the rows a first run needs.
     #[autometrics]
-    #[tracing::instrument(skip_all)]
+    #[span(skip_all)]
     pub async fn register_all(&self, names: &[PerkName]) -> anyhow::Result<FxHashMap<PerkName, PerkId>> {
         let texts: Vec<String> = names.iter()
             .map(|name| name.value().to_owned())
@@ -57,7 +57,7 @@ repository!(PerkStates,
     },
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = uid.value(), chat_id = %chat_id))]
+    #[span(skip_all, fields(uid = uid.value(), chat_id = %chat_id))]
     pub async fn read(&self, uid: UserId, chat_id: &ChatIdKind) -> anyhow::Result<PerkStatesSnapshot> {
         let row = sqlx::query!(
                 r#"SELECT current_date AS "today!", agg.states AS "states?"
@@ -79,7 +79,7 @@ repository!(PerkStates,
 
     /// What the perks of a dick know as the transaction sees it.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = uid.value(), internal_chat_id = %chat_id))]
+    #[span(skip_all, fields(uid = uid.value(), internal_chat_id = %chat_id))]
     pub async fn read_internal(
         conn: &mut PgConnection,
         uid: UserId,
@@ -105,7 +105,7 @@ repository!(PerkStates,
     /// connection so that the states are written together with the length they were computed for,
     /// or not at all.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(internal_chat_id = %chat_id, uid = uid.value(), perks = states.len()))]
+    #[span(skip_all, fields(internal_chat_id = %chat_id, uid = uid.value(), perks = states.len()))]
     pub async fn write_all_internal(
         conn: &mut PgConnection,
         chat_id: InternalChatId,

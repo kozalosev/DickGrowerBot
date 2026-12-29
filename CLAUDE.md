@@ -51,6 +51,25 @@ The same gap hides dead code, since an unused function only warns on the non-tes
 that exists for the tests is marked `#[cfg(test)]` rather than left `pub` — `Cache::get_json` and
 `CacheConfig::redis` are the two of those.
 
+### New code comes with tests
+
+**Every new path gets a reasonable test in the same change**: a new branch of a handler, a query,
+a parser, a worker's outcome. Test what a user or Telegram can really send, and check what the
+path is for (the reply, the stored row, the request to Telegram), not only that it ran. A test
+that would still pass with the code broken tests nothing: break the code once and watch the
+test fail.
+
+Some paths aren't worth a test: wiring and startup (`main.rs`, registering the metrics), a
+fallback that only logs, a case the types or the bot itself rule out. Leave such a path
+untested only on purpose, and tell the user which paths and why when presenting the change.
+
+Where a test goes is in *Feature-oriented handler/repo pairing* below. `test_bot::TestBot` drives
+a whole update through the dispatcher (see `dispatcher.md`), and `repo/test/` holds the
+repositories' fixtures.
+
+`#[autometrics]` and `#[span]`, which is `tracing::instrument`, are imported from
+`crate::instrumentation`, or the coverage can't see the function's body (see `observability.md`).
+
 ### Adding a new environment variable
 
 **Reading the variable in `config/` is only the first of four places.** A variable that works locally
@@ -212,12 +231,28 @@ A feature too big for one file becomes a directory split by purpose, as `handler
 command, the inline mode, the button press, the fight, and what they share. `mod.rs` only declares
 the modules and re-exports what the rest of the bot uses, so the callers' paths don't change.
 
-**A module's tests go into a `tests.rs` beside it** (`pvp/inline/tests.rs`, declared by
-`#[cfg(test)] mod tests;` at the end of `pvp/inline.rs`) when they should leave the code's file.
-That makes them a *child* module, which reaches private items as an inline `mod test` does; a
-sibling directory like `repo/test/` would see only what is `pub(super)`, and the handlers' unit
-tests exercise private parsers and helpers. `repo/test/` can be a sibling because those tests
-go through the repositories' public methods.
+**A module's unit tests live in a `tests/` folder beside the module's file**, named after the
+module, and the module points at them at its top, below its other `mod` declarations:
+
+```rust
+// src/handlers/loan.rs
+#[cfg(test)]
+#[path = "tests/loan.rs"]
+mod tests;
+```
+
+`#[path]` only says where the file is read from; the module is still `loan::tests`, a *child* of
+`loan`, so it reaches private items, and the module's own file stays where it was. A folder holds
+the tests of all its modules (`handlers/tests/loan.rs`, `handlers/tests/perks.rs`, …), so a
+directory gets one such folder whatever its number of modules, and a code file holds code only. The
+path is relative to the directory of the file that declares it, so a `foo/mod.rs` writes
+`"tests/foo.rs"` too and gets `foo/tests/foo.rs` (`users`, `help`, `scheduler`, `handlers/info`,
+`handlers/utils`). The one `../` is `checks`, declared inline in `handlers/mod.rs`: its path counts
+from `handlers/checks/`, which doesn't exist, so it writes `"../tests/checks.rs"`. The module is
+always named `tests`, and a module has one.
+
+`repo/test/` is different: a real module, sibling to the repositories, holding the fixtures they
+share and tests that go through their public methods.
 
 ### Dependency injection
 
@@ -314,19 +349,20 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
   reasoning is worth keeping, it goes in this file, in a topic of `.claude/rules/`, or in the
   commit message.
 
-- **A file reads from its public surface downwards.** Constants and statics first, then the types,
-  then the functions; within each group, what callers use comes before what only this file uses. A
+- **A file reads from its public surface downwards.** The `mod` declarations open it, the tests'
+  among them, then come the constants and statics, the types and the functions; within each group,
+  what callers use comes before what only this file uses. A
   private helper — a small constructor, a one-line wrapper around a library call — belongs near the
   bottom, under the thing it serves.
 
   ```rust
   // ✅ src/cache.rs
+  #[cfg(test)] #[path = "tests/cache.rs"] mod tests;  // the tests, in src/tests/cache.rs
   pub enum Cache { … }          // what the rest of the bot sees
   impl Cache { … }
   trait CacheKey: Display {}    // how it spells its keys
   struct BotAdminKey(…);
   async fn connect_to(…) { … }  // a helper of one call site
-  #[cfg(test)] mod test { … }
   ```
 
   Not a rule to follow off a cliff: a type that only makes sense next to its user stays next to it,

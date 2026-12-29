@@ -1,11 +1,16 @@
 ---
 paths:
   - "src/domain/objects/bot_names.rs"
+  - "src/domain/objects/tests/bot_names.rs"
   - "src/handlers/utils/command_filter.rs"
   - "src/handlers/utils/mod.rs"
+  - "src/handlers/utils/tests/utils.rs"
   - "src/domain/primitives/username.rs"
+  - "src/domain/primitives/tests/username.rs"
   - "src/domain/primitives/display_name.rs"
+  - "src/domain/primitives/tests/display_name.rs"
   - "src/handlers/mod.rs"
+  - "src/handlers/tests/checks.rs"
   - "src/repo/users.rs"
   - "migrations/54_users-username.sql"
   - "clippy.toml"

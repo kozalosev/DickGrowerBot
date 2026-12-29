@@ -1,15 +1,22 @@
 ---
 paths:
   - "src/metrics.rs"
+  - "src/tests/metrics.rs"
   - "src/handlers/info/mod.rs"
+  - "src/handlers/info/tests/info.rs"
   - "src/handlers/privacy/mod.rs"
   - "src/handlers/utils/callbacks.rs"
   - "src/handlers/utils/command_filter.rs"
   - "src/handlers/utils/incrementor.rs"
+  - "src/handlers/utils/tests/incrementor.rs"
   - "src/handlers/utils/locks.rs"
+  - "src/handlers/utils/tests/locks.rs"
   - "src/handlers/utils/mod.rs"
+  - "src/handlers/utils/tests/utils.rs"
   - "src/handlers/utils/self_destruction.rs"
+  - "src/handlers/utils/tests/self_destruction.rs"
   - "src/handlers/utils/tghack.rs"
+  - "src/handlers/utils/tests/tghack.rs"
 ---
 
 ## How a command is counted
@@ -41,5 +48,6 @@ too.
 
 A new command that can refuse gets a `RejectionCounter` with its reasons, adding to
 `RejectionReason` only a refusal no other command gives, and joins the `LazyLock::force` list in
-`metrics::force_registration`.
+`metrics::force_registration`. `every_declared_metric_is_exported_from_the_start` fails for a static
+left out of it, unless it is one of the few listed there as lazy on purpose.
 

@@ -1,9 +1,11 @@
 ---
 paths:
   - "src/handlers/info/mod.rs"
+  - "src/handlers/info/tests/info.rs"
   - "src/handlers/info/reset"
   - "src/handlers/info/voucher"
   - "src/commands.rs"
+  - "src/tests/commands.rs"
   - "src/handlers/inline.rs"
   - "locales/en.yml"
   - "locales/fa.yml"

@@ -1,4 +1,3 @@
-use autometrics::autometrics;
 use domain_types::traits::SaturatingInto;
 use sqlx::{PgConnection, Postgres, Transaction};
 
@@ -8,6 +7,7 @@ use crate::domain::primitives::{Debt, LengthChange, LoanId, LoanPayout, PayoutRa
 use crate::domain::primitives::chat::InternalChatId;
 use crate::errors::details::{DetailedContext, Details};
 use crate::repo::{ensure_only_one_row_updated, ChatIdKind, Chats, Dicks};
+use crate::instrumentation::{autometrics, span};
 
 struct LoanEntity {
     id: LoanId,
@@ -45,7 +45,7 @@ impl Loans {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = uid.value(), chat_id = %chat_id))]
+    #[span(skip_all, fields(uid = uid.value(), chat_id = %chat_id))]
     pub async fn get_active_loan(&self, uid: UserId, chat_id: &ChatIdKind) -> anyhow::Result<Option<Loan>> {
         let maybe_loan = sqlx::query_as!(LoanEntity,
             r#"SELECT id AS "id: LoanId", debt AS "debt: Debt", payout_ratio AS "payout_ratio: PayoutRatio" FROM loans
@@ -61,7 +61,7 @@ impl Loans {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = user_id.value(), chat_id = %chat_id, value = %value))]
+    #[span(skip_all, fields(uid = user_id.value(), chat_id = %chat_id, value = %value))]
     pub async fn borrow(&self, user_id: UserId, chat_id: &ChatIdKind, value: Debt) -> anyhow::Result<BorrowResult> {
         let chat_internal_id = self.chats.get_internal_id(chat_id).await?;
         let mut tx = self.pool.begin().await?;
@@ -85,7 +85,7 @@ impl Loans {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = uid.value(), chat_id = %chat_id, value = %value))]
+    #[span(skip_all, fields(uid = uid.value(), chat_id = %chat_id, value = %value))]
     pub async fn pay(&self, uid: UserId, chat_id: &ChatIdKind, value: LoanPayout) -> anyhow::Result<()> {
         sqlx::query!("UPDATE Loans SET debt = debt - $3
                         WHERE uid = $1 AND
@@ -102,7 +102,7 @@ impl Loans {
     }
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = uid.value(), internal_chat_id = %chat_id, value = %value))]
+    #[span(skip_all, fields(uid = uid.value(), internal_chat_id = %chat_id, value = %value))]
     pub async fn pay_internal(
         conn: &mut PgConnection,
         chat_id: InternalChatId,
@@ -123,7 +123,7 @@ impl Loans {
 
     /// The loan of the dick with its row locked, so the debt can't change under whoever pays it.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = uid.value(), internal_chat_id = %chat_id))]
+    #[span(skip_all, fields(uid = uid.value(), internal_chat_id = %chat_id))]
     pub async fn get_active_loan_internal_for_update(
         conn: &mut PgConnection,
         uid: UserId,
@@ -136,7 +136,7 @@ impl Loans {
 }
 
 #[autometrics]
-#[tracing::instrument(skip_all, fields(uid = uid.value(), internal_chat_id = %chat_internal_id))]
+#[span(skip_all, fields(uid = uid.value(), internal_chat_id = %chat_internal_id))]
 async fn fetch_length_locked(
     tx: &mut Transaction<'_, Postgres>,
     uid: UserId,
@@ -150,7 +150,7 @@ async fn fetch_length_locked(
 }
 
 #[autometrics]
-#[tracing::instrument(skip_all, fields(uid = uid.value(), internal_chat_id = %chat_internal_id))]
+#[span(skip_all, fields(uid = uid.value(), internal_chat_id = %chat_internal_id))]
 async fn lock_active_loan_internal(
     conn: &mut PgConnection,
     uid: UserId,
@@ -168,7 +168,7 @@ async fn lock_active_loan_internal(
 }
 
 #[autometrics]
-#[tracing::instrument(skip_all, fields(uid = uid.value(), internal_chat_id = %chat_internal_id, value = %value, payout_ratio = payout_ratio.value()))]
+#[span(skip_all, fields(uid = uid.value(), internal_chat_id = %chat_internal_id, value = %value, payout_ratio = payout_ratio.value()))]
 async fn create_loan(
     tx: &mut Transaction<'_, Postgres>,
     chat_internal_id: InternalChatId,
@@ -187,7 +187,7 @@ async fn create_loan(
 }
 
 #[autometrics]
-#[tracing::instrument(skip_all, fields(loan_id = id.value(), value = %value, payout_ratio = payout_ratio.value()))]
+#[span(skip_all, fields(loan_id = id.value(), value = %value, payout_ratio = payout_ratio.value()))]
 async fn refinance_loan(
     tx: &mut Transaction<'_, Postgres>,
     id: LoanId,

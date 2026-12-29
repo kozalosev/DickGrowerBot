@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/self_destruction.rs"]
+mod tests;
+
 use std::time::Duration;
 use chrono::{DateTime, Utc};
 use teloxide::prelude::Requester;
@@ -12,6 +16,7 @@ use crate::domain::primitives::chat::{ChatIdKind, InlineMessageId, TelegramChatI
 use crate::cache::Cache;
 use crate::cleanup::CleanupPolicy;
 use crate::repo::{DeletionState, DeletionTarget, MessageKind, NewDeletion, ScheduledDeletions};
+use crate::instrumentation::span;
 
 /// Estimated time needed to read `char_count` visible characters at `cpm` characters per
 /// minute. Returns zero when `cpm` is zero (reading-time adjustment disabled).
@@ -76,7 +81,7 @@ impl SelfDestructionService {
     ///
     /// A failure to write the rows is logged and swallowed: the answer has already been sent, and
     /// a message that outlives its welcome is a far smaller problem than a command that fails.
-    #[tracing::instrument(skip_all, fields(group = %group, chat_id = %sent.chat.id, message_id = %sent.id))]
+    #[span(skip_all, fields(group = %group, chat_id = %sent.chat.id, message_id = %sent.id))]
     pub async fn schedule(
         &self,
         bot: &ThrottledBot,
@@ -136,7 +141,7 @@ impl SelfDestructionService {
     ///
     /// `chat` is `None` where the update doesn't name one: a legacy group without an anchor, or a
     /// chosen result whose `inline_message_id` encodes no chat. Then the bot's own settings apply.
-    #[tracing::instrument(skip_all, fields(group = %group, inline_message_id = %inline_message_id, chat_id = ?chat))]
+    #[span(skip_all, fields(group = %group, inline_message_id = %inline_message_id, chat_id = ?chat))]
     pub async fn schedule_inline(
         &self,
         inline_message_id: InlineMessageId,
@@ -171,7 +176,7 @@ impl SelfDestructionService {
     /// would put the page back over the warning, and the message would go with nothing said.
     ///
     /// `chat` is the chat the query came from, whose settings decide the delay.
-    #[tracing::instrument(skip_all, fields(group = %group))]
+    #[span(skip_all, fields(group = %group))]
     pub async fn extend_page(
         &self,
         q: &CallbackQuery,
@@ -233,7 +238,7 @@ impl SelfDestructionService {
 
     /// Calls off the self-destruction of an inline message that has become worth keeping — an
     /// application answered before it could expire.
-    #[tracing::instrument(skip_all, fields(inline_message_id = %inline_message_id))]
+    #[span(skip_all, fields(inline_message_id = %inline_message_id))]
     pub async fn cancel_inline(&self, inline_message_id: InlineMessageId) {
         if !self.config.enabled() {
             return
@@ -243,7 +248,7 @@ impl SelfDestructionService {
 
     /// The same for a message of a chat: an application that has just been answered is no longer
     /// one, and its outcome is worth as much as any other event.
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, message_id = %message_id))]
+    #[span(skip_all, fields(chat_id = %chat_id, message_id = %message_id))]
     pub async fn cancel_message(&self, chat_id: ChatId, message_id: MessageId) {
         if !self.config.enabled() {
             return
@@ -346,68 +351,5 @@ fn target_of(msg: &Message) -> DeletionTarget {
     DeletionTarget::ChatMessage {
         chat_id: TelegramChatId::from(msg.chat.id),
         message_id: TelegramMessageId::from(msg.id),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use sqlx::{Pool, Postgres};
-    use crate::config::{CacheConfig, CacheMode, DeletionMode, InlineGroups};
-    use crate::handlers::utils::tghack;
-    use crate::repo::Chats;
-    use crate::repo::test::fresh_db;
-    use super::*;
-
-    #[test]
-    fn reading_time_scales_with_length() {
-        // 1000 chars/min => 1000 chars take a minute, 2000 take two.
-        assert_eq!(reading_time(CharCount::new(0), 1000), Duration::ZERO);
-        assert_eq!(reading_time(CharCount::new(1000), 1000), Duration::from_mins(1));
-        assert_eq!(reading_time(CharCount::new(2000), 1000), Duration::from_mins(2));
-    }
-
-    #[test]
-    fn reading_time_zero_speed_disables_adjustment() {
-        assert_eq!(reading_time(CharCount::new(5000), 0), Duration::ZERO);
-    }
-
-    /// The bot opens no group for the placeholder, so only a message it can delete is scheduled.
-    #[tokio::test]
-    async fn only_a_deletable_inline_message_ignores_the_placeholder_policy() {
-        const CHAT_ID: i64 = -1001100294568;
-        let db = fresh_db().await;
-        let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
-        let service = service(&db, &cache);
-        let lang_code = LanguageCode::new("en".to_owned());
-        let schedule = |id: String| service.schedule_inline(InlineMessageId::new(id), None, MessageGroup::Report,
-                                                            CharCount::new(0), &lang_code);
-
-        schedule("AgAAAOEcAABzXwsRJ0Cs2A".to_owned()).await;
-        assert_eq!(scheduled(&db).await, 0, "an id that names no chat can only be shrunk");
-
-        schedule(tghack::inline_message_id_of(CHAT_ID)).await;
-        assert_eq!(scheduled(&db).await, 1, "a supergroup's message is deleted on the ordinary delay");
-
-        rights::remember_deletion_right(&cache, ChatId(CHAT_ID - 1), false, Duration::from_hours(1)).await;
-        schedule(tghack::inline_message_id_of(CHAT_ID - 1)).await;
-        assert_eq!(scheduled(&db).await, 1, "a chat known to refuse can only be shrunk");
-    }
-
-    fn service(db: &Pool<Postgres>, cache: &Cache) -> SelfDestructionService {
-        let config = SelfDestructionConfig {
-            mode: DeletionMode::Enabled,
-            report: Duration::from_mins(2),
-            inline_groups: InlineGroups::default(),
-            ..Default::default()
-        };
-        let cleanup = CleanupPolicy::new(Chats::new(db.clone(), Default::default()), cache.clone(), Duration::from_hours(1));
-        SelfDestructionService::new(config, ScheduledDeletions::new(db.clone()), cleanup, cache.clone(),
-                                    TeloxideUserId(1), Duration::from_hours(1))
-    }
-
-    async fn scheduled(db: &Pool<Postgres>) -> i64 {
-        sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM Scheduled_Message_Deletions"#)
-            .fetch_one(db)
-            .await.expect("couldn't count the scheduled deletions")
     }
 }

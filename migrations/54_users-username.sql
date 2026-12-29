@@ -73,7 +73,8 @@ BEGIN
     -- else touching a banned user's row is the bot trying to take them back.
     IF OLD.banned_until > current_timestamp
         AND NEW.banned_until IS NOT DISTINCT FROM OLD.banned_until
-        AND NOT (NEW.username IS NULL AND to_jsonb(NEW) - 'username' = to_jsonb(OLD) - 'username')
+        AND NOT (OLD.username IS NOT NULL AND NEW.username IS NULL
+                 AND to_jsonb(NEW) - 'username' = to_jsonb(OLD) - 'username')
     THEN
         RAISE EXCEPTION '%', to_char(OLD.banned_until AT TIME ZONE 'UTC', 'DD.MM.YYYY')
             USING ERRCODE = 'GD3E1';

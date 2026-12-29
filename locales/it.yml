@@ -147,6 +147,7 @@ commands:
       same_person: "Non puoi sfidarti da solo! Scrivi lo username del tuo avversario dopo la scommessa."
     errors:
       no_args: "Chiama il comando con un numero di centimetri che sei disposto a scommettere. Per sfidare un giocatore in particolare, menzionalo o rispondi a un suo messaggio."
+      bet_out_of_range: "Si può scommettere da 0 a %{max} cm."
       not_enough:
         initiator: "Meh. Il pisello dello sfidante non è lungo abbastanza per una tale scommessa!"
         acceptor: "Il tuo pisello non è abbastanza lungo 😣"

@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/topics.rs"]
+mod tests;
+
 use std::time::Duration;
 use derive_more::Constructor;
 use crate::cache::{Cache, CacheKey};
@@ -6,6 +10,7 @@ use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TopicId};
 use crate::errors::flat::flat;
 use crate::metrics;
 use crate::repo::Chats;
+use crate::instrumentation::span;
 
 /// Keyed by chat, because a forum's topics are its own.
 #[derive(derive_more::Display)]
@@ -31,7 +36,7 @@ impl TopicPolicy {
     ///
     /// A failed read reports the chat as unrestricted: a database the bot can't reach must not
     /// lock a chat out of it.
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn allowed(&self, chat_id: &ChatIdKind) -> AllowedTopics {
         self.cache.read_through(TopicsKey(chat_id.clone()), self.ttl, &metrics::CHAT_TOPICS, || async {
             self.chats.get_allowed_topics(chat_id).await

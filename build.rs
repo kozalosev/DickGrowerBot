@@ -16,13 +16,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Generate the gRPC client for the user-service microservice from the
-    // vendored proto contract (the `user-service-proto` git submodule).
+    // vendored proto contract (the `user-service-proto` git submodule), and the server
+    // for the tests' fake service.
     // Requires `protoc` to be available at build time.
     let proto = "user-service-proto/service.proto";
     if std::path::Path::new(proto).exists() {
         println!("cargo:rerun-if-changed=user-service-proto");
         tonic_prost_build::configure()
-            .build_server(false)
+            .build_server(true)
+            .server_mod_attribute(".", "#[cfg(test)]")
             .compile_protos(&[proto], &["user-service-proto"])?;
     } else {
         // The submodule isn't checked out (e.g. cargo-chef's dependency-only "cook"

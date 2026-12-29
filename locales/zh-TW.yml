@@ -84,6 +84,7 @@ commands:
       same_person: "你不能和自己PK！在賭注後面寫上對手的使用者名稱。"
     errors:
       no_args: "發起PK要下注。想挑戰某位玩家，就再提及他，或回覆他的訊息。"
+      bet_out_of_range: "賭注只能在 0 到 %{max} 公分之間。"
       not_enough:
         initiator: "呃。發起者的老二不夠長，無法下這麼大的賭注！"
         acceptor: "你的老二不夠長 😣"

@@ -22,9 +22,19 @@ fn the_button_carries_the_opponent_when_there_is_one() {
     assert!(data.len() <= 64, "Telegram takes up to 64 bytes of callback data, got {}: {data}", data.len());
 }
 
+/// A button posted before the opponent, or before the timestamp, still parses, and so does one
+/// whose missing timestamp was written back as `OLDVER`.
 #[test]
 fn an_old_button_without_the_opponent_still_parses() {
-    let parsed = BattleCallbackData::try_from("1:5:12345".to_owned())
-        .expect("couldn't parse a button posted before targeted challenges");
-    assert_eq!(parsed.opponent, None);
+    let cases = [
+        ("before targeted challenges", "1:5:12345"),
+        ("before the timestamp", "1:5"),
+        ("written back", "1:5:OLDVER"),
+    ];
+    for (case, data) in cases {
+        let parsed = BattleCallbackData::try_from(data.to_owned())
+            .unwrap_or_else(|e| panic!("{case}: {e}"));
+        assert_eq!((parsed.initiator, parsed.bet, parsed.opponent), (UserId::new(1), Bet::new(5), None), "{case}");
+    }
+    assert!(BattleCallbackData::try_from("1:x".to_owned()).is_err(), "a malformed bet");
 }

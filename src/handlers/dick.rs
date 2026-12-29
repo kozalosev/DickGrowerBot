@@ -1,4 +1,6 @@
-use autometrics::autometrics;
+#[cfg(test)]
+#[path = "tests/dick.rs"]
+mod tests;
 
 use anyhow::anyhow;
 use chrono::{Datelike, Utc};
@@ -19,6 +21,7 @@ use crate::errors::unreachable::is_failure;
 use crate::handlers::{answer_callback_feature_disabled, banned_until_of, send_error_callback_answer, HandlerDeps, HandlerResult,
                       TaggedReply, reply_html, utils};
 use crate::handlers::utils::{callbacks, days_word_ru, Incrementor, PageTurn};
+use crate::instrumentation::{autometrics, span};
 
 const CALLBACK_PREFIX_TOP_PAGE: &str = "top:page:";
 
@@ -32,7 +35,7 @@ pub enum DickCommands {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn dick_cmd_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -210,7 +213,7 @@ pub fn page_callback_filter(query: CallbackQuery) -> bool {
 }
 
 #[autometrics(error_if = is_failure)]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&q), uid = q.from.id.0, lang_code = tracing::field::Empty))]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&q), uid = q.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn page_callback_handler(
     bot: ThrottledBot,
     q: CallbackQuery,

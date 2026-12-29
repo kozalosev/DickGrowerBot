@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/shared.rs"]
+mod tests;
+
 use std::fmt::{Display, Formatter};
 use teloxide::types::User as TeloxideUser;
 use crate::domain::objects::User;
@@ -107,6 +111,3 @@ impl Into<UserId> for UserInfo {
 fn new_short_timestamp() -> NewLayoutValue<i64> {
     NewLayoutValue::Some(chrono::Utc::now().timestamp_millis() - TIMESTAMP_MILLIS_SINCE_2024)
 }
-
-#[cfg(test)]
-mod tests;

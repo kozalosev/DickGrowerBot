@@ -1,5 +1,8 @@
+#[cfg(test)]
+#[path = "tests/broadcasts.rs"]
+mod tests;
+
 use std::time::Duration;
-use autometrics::autometrics;
 use chrono::Utc;
 use futures::{stream, StreamExt};
 use teloxide::{ApiError, RequestError};
@@ -21,6 +24,7 @@ use crate::repo::{BroadcastState, Repositories, ScheduledBroadcast};
 use super::{backoff, never_reached_telegram};
 use crate::topics::TopicPolicy;
 use crate::users::LanguageService;
+use crate::instrumentation::{autometrics, span};
 
 /// Keyed by chat, because what is cached is which language that chat's players speak.
 #[derive(derive_more::Display)]
@@ -57,7 +61,7 @@ enum Outcome {
 
 /// Takes one batch of summaries whose time has come and sends each of them.
 #[autometrics]
-#[tracing::instrument(skip_all)]
+#[span(skip_all)]
 pub async fn run_pending_broadcasts(deps: BroadcastDeps<'_>) -> anyhow::Result<()> {
     let config = &deps.config.regular_shrink.broadcast;
     let due = deps.repos.broadcasts
@@ -89,7 +93,7 @@ pub async fn run_pending_broadcasts(deps: BroadcastDeps<'_>) -> anyhow::Result<(
 /// did, so how long they are kept is a decision of its own, and clearing them must never be part of
 /// the run that produced them.
 #[autometrics]
-#[tracing::instrument(skip_all)]
+#[span(skip_all)]
 pub async fn clean_finished_broadcasts(repos: &Repositories, retention: Duration) -> anyhow::Result<()> {
     let older_than = Utc::now() - retention;
     tracing::debug!(%older_than, ?retention, "cleaning the finished shrink summaries up");
@@ -104,7 +108,7 @@ pub async fn clean_finished_broadcasts(repos: &Repositories, retention: Duration
 ///
 /// A span per chat, so it is `debug`: a run reaches every chat that is owed a summary, and at `info`
 /// one midnight would be a few hundred thousand spans. `OTEL_SPAN_FILTER=debug` brings them back.
-#[tracing::instrument(level = "debug", skip_all, fields(id = %broadcast.id, chat_id = %broadcast.chat_id, date = %broadcast.shrink_date))]
+#[span(level = "debug", skip_all, fields(id = %broadcast.id, chat_id = %broadcast.chat_id, date = %broadcast.shrink_date))]
 async fn send_and_record(deps: BroadcastDeps<'_>, broadcast: ScheduledBroadcast) {
     let config = &deps.config.regular_shrink.broadcast;
     let id = broadcast.id;
@@ -257,7 +261,7 @@ fn is_final(error: &RequestError) -> bool {
 /// the first night and a hit on the ones after, which is the difference the cache is here for.
 ///
 /// Called once per chat, so it is `debug` for the same reason as [`send_and_record`].
-#[tracing::instrument(level = "debug", skip_all)]
+#[span(level = "debug", skip_all)]
 async fn resolve_broadcast_language(
     deps: BroadcastDeps<'_>,
     chat: &ChatIdKind,

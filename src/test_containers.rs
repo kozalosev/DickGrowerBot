@@ -36,6 +36,8 @@ pub struct SharedContainer {
     /// Waited out after those lines, for a server whose port opens a moment behind them.
     settle_millis: u64,
     env: &'static [(&'static str, &'static str)],
+    /// Replaces the image's command when not empty.
+    cmd: &'static [&'static str],
     started: OnceCell<(ContainerAsync<GenericImage>, u16)>,
 }
 
@@ -51,6 +53,7 @@ impl SharedContainer {
             service, image, tag, port, ready,
             settle_millis: 0,
             env: &[],
+            cmd: &[],
             started: OnceCell::const_new(),
         }
     }
@@ -62,6 +65,11 @@ impl SharedContainer {
 
     pub const fn with_env(mut self, env: &'static [(&'static str, &'static str)]) -> Self {
         self.env = env;
+        self
+    }
+
+    pub const fn with_cmd(mut self, cmd: &'static [&'static str]) -> Self {
+        self.cmd = cmd;
         self
     }
 
@@ -87,6 +95,9 @@ impl SharedContainer {
             .with_reuse(ReuseDirective::Always);
         for (key, value) in self.env {
             image = image.with_env_var(*key, *value);
+        }
+        if !self.cmd.is_empty() {
+            image = image.with_cmd(self.cmd.iter().copied());
         }
 
         let container = image.start()
