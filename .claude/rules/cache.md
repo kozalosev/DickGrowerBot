@@ -6,8 +6,8 @@ paths:
   - "src/tests/dialogue.rs"
   - "src/config/cache.rs"
   - "src/config/caches.rs"
-  - "src/handlers/utils/locks.rs"
-  - "src/handlers/utils/tests/locks.rs"
+  - "src/handlers/pvp/locks.rs"
+  - "src/handlers/pvp/tests/locks.rs"
   - "src/rate_limit.rs"
   - "src/tests/rate_limit.rs"
   - "docker-compose.override.yml"
@@ -19,7 +19,7 @@ paths:
 Everything the bot keeps briefly lives in `src/cache.rs`, which is the one place that keeps
 anything: the three per-chat settings (`topics.rs`, `cleanup.rs`, the chat language in
 `users/mod.rs`), the users fetched from user-service, what is known about the bot's rights in a
-chat, the PVP locks (`handlers/utils/locks.rs`) and the dialogue states (`dialogue.rs`).
+chat, the PVP locks (`handlers/pvp/locks.rs`) and the dialogue states (`dialogue.rs`).
 
 ```
 REDIS_HOST=localhost    # unset => the values are kept in this process

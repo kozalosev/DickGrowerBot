@@ -10,7 +10,7 @@ use crate::domain::primitives::{Bet, DisplayName, LanguageCode, UserId};
 use crate::handlers::{utils, CallbackButton};
 use crate::handlers::utils::callbacks;
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackDataBuilder, NewLayoutValue};
-use crate::handlers::utils::locks::OfferKey;
+use super::locks::OfferKey;
 
 // let's calculate time offsets from 22.06.2024
 const TIMESTAMP_MILLIS_SINCE_2024: i64 = 1719014400000;

@@ -19,12 +19,12 @@ use crate::errors::unreachable::is_failure;
 use crate::handlers::{send_error_callback_answer, utils, HandlerDeps, HandlerResult};
 use crate::handlers::utils::callbacks;
 use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
-use crate::handlers::utils::locks::BattleLocks;
 use crate::handlers::utils::SelfDestructionService;
 use crate::metrics::RejectionReason;
 use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
 use crate::instrumentation::{autometrics, span};
 use super::battle::{pvp_impl_attack, BattleOutcome, BattleParams};
+use super::locks::BattleLocks;
 use super::shared::{BattleAction, BattleCallbackData};
 
 pub fn callback_filter(query: CallbackQuery) -> bool {

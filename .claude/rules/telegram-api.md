@@ -25,8 +25,6 @@ paths:
   - "src/handlers/utils/command_filter.rs"
   - "src/handlers/utils/incrementor.rs"
   - "src/handlers/utils/tests/incrementor.rs"
-  - "src/handlers/utils/locks.rs"
-  - "src/handlers/utils/tests/locks.rs"
   - "src/handlers/utils/mod.rs"
   - "src/handlers/utils/tests/utils.rs"
   - "src/handlers/utils/self_destruction.rs"

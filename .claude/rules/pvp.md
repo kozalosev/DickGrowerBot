@@ -1,8 +1,6 @@
 ---
 paths:
   - "src/handlers/pvp/**"
-  - "src/handlers/utils/locks.rs"
-  - "src/handlers/utils/tests/locks.rs"
   - "src/repo/unshown_battles.rs"
   - "migrations/55_unshown-battle-results.sql"
 ---

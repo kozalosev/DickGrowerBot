@@ -1,5 +1,4 @@
 pub mod callbacks;
-pub mod locks;
 mod command_filter;
 mod tghack;
 mod incrementor;
