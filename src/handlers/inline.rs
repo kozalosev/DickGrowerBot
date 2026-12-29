@@ -2,10 +2,8 @@
 #[path = "tests/inline.rs"]
 mod tests;
 
-use rustc_hash::FxHashSet;
 use std::fmt::Debug;
 use std::str::FromStr;
-use std::sync::LazyLock;
 use anyhow::{anyhow, Context};
 use futures::TryFutureExt;
 use rust_i18n::t;
@@ -155,36 +153,12 @@ impl InlineCommand {
 
 type ExternalVariantBuilder = fn(&InlineQuery, &LanguageCode, &AppConfig, &DisplayName) -> InlineQueryResult;
 
-struct ExternalVariant {
-    result_id: &'static str,
-    builder: ExternalVariantBuilder
-}
-
-struct ExternalVariants {
-    result_ids: FxHashSet<&'static str>,
-    builders: Vec<ExternalVariantBuilder>
-}
-impl ExternalVariants {
-    fn new(variants: &'static [ExternalVariant]) -> Self {
-        let result_ids = variants.iter()
-            .map(|v| v.result_id)
-            .collect();
-        let builders = variants.iter()
-            .map(|v| v.builder)
-            .collect();
-        Self { result_ids, builders }
+static EXTERNAL_VARIANTS: [ExternalVariantBuilder; 1] = [
+    |query, lang_code, app_config, name| {
+        pvp::build_inline_keyboard_article_result(DomainUserId::from(&query.from), lang_code, name,
+            app_config.pvp_default_bet, None)
     }
-}
-
-static EXTERNAL_VARIANTS: LazyLock<ExternalVariants> = LazyLock::new(|| ExternalVariants::new(&[
-    ExternalVariant {
-        result_id: "pvp",
-        builder: |query, lang_code, app_config, name| {
-            pvp::build_inline_keyboard_article_result(DomainUserId::from(&query.from), lang_code, name,
-                app_config.pvp_default_bet, None)
-        }
-    }
-]));
+];
 
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
@@ -239,7 +213,7 @@ pub async fn inline_handler(
             InlineQueryResult::Article(article)
         })
         .collect();
-    for builder in &EXTERNAL_VARIANTS.builders {
+    for builder in &EXTERNAL_VARIANTS {
         results.push(builder(&query, &lang_code, &app_config, &name))
     }
 
@@ -263,10 +237,6 @@ pub async fn inline_chosen_handler(
     let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
     let lang_code = lang_resolver.execute().await;
     metrics::INLINE_COUNTER.finished();
-
-    if EXTERNAL_VARIANTS.result_ids.contains(result.result_id.as_str()) {
-        return Ok(())
-    }
 
     let maybe_chat_in_sync = result.inline_message_id.as_deref()
         .and_then(utils::try_resolve_chat_id)

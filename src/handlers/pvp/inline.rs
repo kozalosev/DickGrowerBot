@@ -31,13 +31,15 @@ use super::shared::BattleCallbackData;
 /// How the `/start` parameter of the button shown instead of a refused inline offer begins. The
 /// reason of the refusal follows it.
 const INLINE_REFUSAL_START_PREFIX: &str = "pvp-rejected-";
+/// The id of every inline offer among the results, by which the chosen one is recognized.
+const OFFER_RESULT_ID: &str = "pvp";
 
 pub fn inline_filter(query: InlineQuery, config: AppConfig) -> bool {
     inline_offer(&query.query, config.pvp_default_bet).is_some()
 }
 
-pub fn chosen_inline_result_filter(result: ChosenInlineResult, config: AppConfig) -> bool {
-    inline_offer(&result.query, config.pvp_default_bet).is_some()
+pub fn chosen_inline_result_filter(result: ChosenInlineResult) -> bool {
+    result.result_id == OFFER_RESULT_ID
 }
 
 #[autometrics(error_if = is_failure)]
@@ -79,7 +81,7 @@ pub fn build_inline_keyboard_article_result(
     let texts = OfferTexts::new(lang_code, name, bet, opponent.map(|o| &o.username));
     let content = InputMessageContent::Text(InputMessageContentText::new(texts.text).parse_mode(ParseMode::Html));
     let btn_data = BattleCallbackData::new(uid, bet, opponent.map(|p| p.uid)).to_data_string();
-    InlineQueryResultArticle::new("pvp", texts.title, content)
+    InlineQueryResultArticle::new(OFFER_RESULT_ID, texts.title, content)
         .reply_markup(InlineKeyboardMarkup::new([[
             InlineKeyboardButton::callback(texts.button, btn_data)
         ]]))
@@ -105,8 +107,9 @@ pub async fn pvp_inline_chosen_handler(
     let AppConfig { features, pvp_default_bet, .. } = config;
     let lang_code = lang_resolver.execute().await;
     let chat = determine_offer_chat(features, &inline_message_id);
+    // A query that asks for no offer lists every command, an open offer at the default bet among them.
     let offer = inline_offer(&result.query, pvp_default_bet)
-        .ok_or(anyhow!("the chosen inline result holds no bet"))?;
+        .unwrap_or(InlineOffer { bet: pvp_default_bet, opponent: None });
     let (opponent, refusal) = check_posted_offer(&repos, features.pvp, &chat, &result.from, &offer).await?;
     let name = utils::get_full_name(&result.from);
     let texts = OfferTexts::new(&lang_code, &name, offer.bet, opponent.as_ref().map(|o| &o.username));

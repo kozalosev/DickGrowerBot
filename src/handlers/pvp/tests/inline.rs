@@ -164,15 +164,7 @@ async fn a_posted_offer_is_checked_only_in_a_chat_the_bot_can_tell() {
 /// they can afford stays as posted and goes away as an offer.
 #[tokio::test]
 async fn a_posted_offer_stays_only_if_the_initiator_can_afford_it() {
-    let features = FeatureToggles {
-        pvp: BattlesFeatureToggles { check_inline_offer: true, ..Default::default() },
-        ..FeatureToggles::default()
-    };
-    let mut config = AppConfig { features, ..AppConfig::default() };
-    config.self_destruction.inline_groups = "notice,application".parse().expect("couldn't parse the groups");
-    config.self_destruction.notice = Duration::from_mins(1);
-    config.self_destruction.application = Duration::from_mins(5);
-    let bot = TestBot::start(config).await;
+    let bot = TestBot::start(checking_config()).await;
     bot.send(test_bot::message(Chat::Group, "/grow")).await;
 
     let answer = bot.send(test_bot::chosen_inline_result_for("pvp", "pvp 5")).await;
@@ -181,13 +173,34 @@ async fn a_posted_offer_stays_only_if_the_initiator_can_afford_it() {
     assert_eq!(answer[0].1["text"], refusal.as_ref());
     assert_eq!(scheduled_groups(&bot.db).await, ["notice"]);
 
-    sqlx::query!("DELETE FROM Scheduled_Message_Deletions")
-        .execute(&bot.db)
-        .await.expect("couldn't forget the refused offer");
+    forget_scheduled(&bot.db).await;
     set_length(&bot.db, UID, GROUP_ID, 10).await;
     let answer = bot.send(test_bot::chosen_inline_result_for("pvp", "pvp 5")).await;
     assert!(answer.is_empty(), "{answer:?}");
     assert_eq!(scheduled_groups(&bot.db).await, ["application"]);
+}
+
+/// The full list offers a battle at the default bet, whatever was typed to get the list. Such an
+/// offer is checked and scheduled like any other.
+#[tokio::test]
+async fn an_offer_picked_from_the_full_list_is_followed_up() {
+    let bot = TestBot::start(checking_config()).await;
+    bot.send(test_bot::message(Chat::Group, "/grow")).await;
+    let refusal = t!("commands.pvp.errors.not_enough.initiator", locale = "en");
+
+    for query in ["", "abc"] {
+        set_length(&bot.db, UID, GROUP_ID, 9).await;
+        let answer = bot.send(test_bot::chosen_inline_result_for("pvp", query)).await;
+        assert_eq!(test_bot::edited_text(&answer), refusal, "{query:?}");
+        assert_eq!(scheduled_groups(&bot.db).await, ["notice"], "{query:?}");
+        forget_scheduled(&bot.db).await;
+
+        set_length(&bot.db, UID, GROUP_ID, 10).await;
+        let answer = bot.send(test_bot::chosen_inline_result_for("pvp", query)).await;
+        assert!(answer.is_empty(), "{query:?}: {answer:?}");
+        assert_eq!(scheduled_groups(&bot.db).await, ["application"], "{query:?}");
+        forget_scheduled(&bot.db).await;
+    }
 }
 
 /// An offer to one player says whom it is for, in the list and in the message.
@@ -204,11 +217,30 @@ async fn an_offer_to_one_player_names_them() {
     assert!(text.contains("@stranger_player"), "{text}");
 }
 
+/// Checks the posted offers against a default bet of 10 and schedules both kinds of answers.
+fn checking_config() -> AppConfig {
+    let features = FeatureToggles {
+        pvp: BattlesFeatureToggles { check_inline_offer: true, ..Default::default() },
+        ..FeatureToggles::default()
+    };
+    let mut config = AppConfig { features, pvp_default_bet: DEFAULT, ..AppConfig::default() };
+    config.self_destruction.inline_groups = "notice,application".parse().expect("couldn't parse the groups");
+    config.self_destruction.notice = Duration::from_mins(1);
+    config.self_destruction.application = Duration::from_mins(5);
+    config
+}
+
 /// The groups of the messages scheduled to go away.
 async fn scheduled_groups(db: &Pool<Postgres>) -> Vec<String> {
     sqlx::query_scalar!(r#"SELECT message_group::text AS "group!" FROM Scheduled_Message_Deletions ORDER BY id"#)
         .fetch_all(db)
         .await.expect("couldn't read the scheduled deletions")
+}
+
+async fn forget_scheduled(db: &Pool<Postgres>) {
+    sqlx::query!("DELETE FROM Scheduled_Message_Deletions")
+        .execute(db)
+        .await.expect("couldn't forget the scheduled deletions");
 }
 
 /// The initiator, `@test_player`, and the opponent, `@some_player`, in the test chat; the stranger,
