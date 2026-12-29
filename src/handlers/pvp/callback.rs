@@ -25,7 +25,7 @@ use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
 use crate::instrumentation::{autometrics, span};
 use super::battle::{pvp_impl_attack, BattleOutcome, BattleParams};
 use super::locks::BattleLocks;
-use super::shared::{BattleAction, BattleCallbackData};
+use super::shared::{BattleAction, BattleCallbackData, OfferSide};
 
 pub fn callback_filter(query: CallbackQuery) -> bool {
     BattleCallbackData::check_prefix(query)
@@ -58,8 +58,14 @@ pub async fn pvp_callback_handler(
     let shown = match decide(callback_data.action, state) {
         OfferPress::Rejected(rejection) => return offer.reject(rejection).await,
         OfferPress::Refuse => {
-            let text = refusal_text(&callback_data, &offer.query, &lang_code);
+            let side = if callback_data.initiator == offer.query.from.id {
+                OfferSide::Initiator
+            } else {
+                OfferSide::Opponent
+            };
+            let text = refusal_text(side, &offer.query, &lang_code);
             offer.refuse(&battle_locker, text).await?;
+            metrics::PVP_OFFERS_CALLED_OFF.record(side);
             self_destruction.count_as_warned(&offer.query).await;
             return Ok(())
         },
@@ -135,12 +141,11 @@ fn wrong_presser(data: &BattleCallbackData, presser: TeloxideUserId) -> Option<R
 }
 
 /// What the offer turns into: the initiator withdrew it, or the opponent declined.
-fn refusal_text(data: &BattleCallbackData, query: &CallbackQuery, lang_code: &LanguageCode) -> LocalizedText {
+fn refusal_text(side: OfferSide, query: &CallbackQuery, lang_code: &LanguageCode) -> LocalizedText {
     let name = utils::get_full_name(&query.from).escaped();
-    if data.initiator == query.from.id {
-        t!("commands.pvp.results.withdrawn", locale = lang_code, name = name)
-    } else {
-        t!("commands.pvp.results.declined", locale = lang_code, name = name)
+    match side {
+        OfferSide::Initiator => t!("commands.pvp.results.withdrawn", locale = lang_code, name = name),
+        OfferSide::Opponent => t!("commands.pvp.results.declined", locale = lang_code, name = name),
     }
 }
 

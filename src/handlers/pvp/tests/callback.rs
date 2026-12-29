@@ -11,13 +11,13 @@ use crate::domain::primitives::chat::InlineMessageId;
 use crate::errors::flood::{FloodWaitAnswer, ShownIn};
 use crate::fake_telegram::FakeApi;
 use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
-use crate::metrics::{RejectionReason, FLOOD_WAIT_ANSWERS};
+use crate::metrics::{RejectionReason, FLOOD_WAIT_ANSWERS, PVP_OFFERS_CALLED_OFF};
 use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
 use crate::handlers::utils::inline_message_id_of;
 use crate::repo::test::{count_scheduled_deletions, fresh_db, increment_of, length_of, repos, set_length, user_id};
 use crate::repo::test::{NAME, OPPONENT_NAME, OPPONENT_UID, UID};
 use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
-use super::super::shared::{BattleAction, BattleCallbackData};
+use super::super::shared::{BattleAction, BattleCallbackData, OfferSide};
 use super::super::battle::BattleOutcome;
 use super::{decide, offer_message, Offer, OfferPress, OfferState, Rejection};
 
@@ -107,7 +107,9 @@ async fn a_withdrawn_challenge_goes_and_cant_be_fought() {
     assert_eq!(test_bot::alerts(&answer), [t!("inline.callback.errors.another_user", locale = "en")]);
     assert_eq!(deletion_of_offer(&bot.db).await, Some(("created".to_owned(), 300)));
 
+    let before = PVP_OFFERS_CALLED_OFF.count(OfferSide::Initiator);
     let answer = bot.send(test_bot::press_by(Chat::Group, MESSAGE_ID, &refuse, test_bot::sender(NAME))).await;
+    assert!(PVP_OFFERS_CALLED_OFF.count(OfferSide::Initiator) > before, "the withdrawal wasn't counted");
     assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
     assert_eq!(test_bot::edited_text(&answer), withdrawn_text());
     assert!(answer[0].1["reply_markup"].is_null(), "the buttons are still there: {answer:?}");
@@ -129,7 +131,9 @@ async fn the_opponent_may_decline_an_offer() {
     schedule_offer(&bot.db).await;
     let offer = BattleCallbackData::new(user_id(OPPONENT_UID), Bet::new(1), Some(user_id(UID)));
 
+    let before = PVP_OFFERS_CALLED_OFF.count(OfferSide::Opponent);
     let answer = bot.send(test_bot::inline_press(&offer.refusal().to_data_string())).await;
+    assert!(PVP_OFFERS_CALLED_OFF.count(OfferSide::Opponent) > before, "the decline wasn't counted");
     assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
     let name = DisplayName::new(NAME.to_owned()).escaped();
     assert_eq!(test_bot::edited_text(&answer), t!("commands.pvp.results.declined", locale = "en", name = name));

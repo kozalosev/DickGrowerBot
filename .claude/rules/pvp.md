@@ -137,7 +137,8 @@ The second button under an offer, `/pvp` or inline, calls it off. The initiator 
 and the opponent it is aimed at may decline it, each with a text of their own (`results.withdrawn`,
 `results.declined`); anyone else gets the `another_user` alert. The message loses its buttons and
 goes `MSG_SELFDESTRUCT_WARNING` later, if it was going to go at all (`SelfDestructionService::count_as_warned`,
-see `self-destruction.md`). It is the user's own decision, so it isn't counted as a rejection.
+see `self-destruction.md`). It is the user's own decision, so it isn't counted as a rejection:
+`pvp_offers_called_off_total{side}` counts it, as `initiator` or `opponent`, once the message says so.
 
 The button's data is the offer's with one part more,
 `pvp:<initiator>:<bet>:<timestamp>:<opponent or nothing>:x` (`BattleCallbackData::refusal`). Data

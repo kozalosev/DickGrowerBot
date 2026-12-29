@@ -45,6 +45,15 @@ pub enum BattleAction {
     Refuse,
 }
 
+/// One of the two players of an offer. The `Display` strings are the values of the `side` label of
+/// `pvp_offers_called_off_total`.
+#[derive(Copy, Clone, Debug, PartialEq, strum_macros::Display, strum_macros::EnumIter)]
+#[strum(serialize_all = "snake_case")]
+pub enum OfferSide {
+    Initiator,
+    Opponent,
+}
+
 impl BattleCallbackData {
     pub(super) fn new(initiator: UserId, bet: Bet, opponent: Option<UserId>) -> Self {
         Self {

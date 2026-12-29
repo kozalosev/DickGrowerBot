@@ -18,7 +18,7 @@ use crate::domain::primitives::{SupportedLanguage, Username};
 use crate::errors::flood::FloodWaitAnswer;
 use crate::errors::moot::Moot;
 use crate::handlers::ActivationOutcome;
-use crate::handlers::pvp::Digits;
+use crate::handlers::pvp::{Digits, OfferSide};
 use crate::repo::{BroadcastState, ChatMigrationOutcome, DeletionState, MessageKind};
 
 /// Additional metrics of our own are registered into this registry by the constructors below.
@@ -71,6 +71,8 @@ pub static PVP_DOUBLE_ATTACKS_BLOCKED: LazyLock<Counter> = LazyLock::new(||
     Counter::new("pvp_double_attacks_blocked_total", "count of answers to a battle offer that were refused because another answer to the same offer was still being resolved. A user tapping twice is the ordinary cause; read it against command_pvp_usage_total{mode=\"inline\"}, which counts the answers that went through"));
 pub static PVP_TYPED_BETS: LazyLock<TypedBetCounter> = LazyLock::new(||
     TypedBetCounter::new("pvp_typed_bets_total", "count of bets typed after /pvp or in a posted inline offer, by the digits they are written in"));
+pub static PVP_OFFERS_CALLED_OFF: LazyLock<CalledOffOfferCounter> = LazyLock::new(||
+    CalledOffOfferCounter::new("pvp_offers_called_off_total", "count of battle offers called off with their second button, by who did it: the initiator withdrew the offer, or the opponent declined it"));
 pub static FLOOD_WAIT_ANSWERS: LazyLock<FloodWaitAnswerCounter> = LazyLock::new(||
     FloodWaitAnswerCounter::new("flood_wait_answers_total", "count of answers to a button press given in place of an edit Telegram refused with a flood wait: result_alert when an outcome was told in an alert, result_notification when a later press on an unshown battle result was refused again and told it in a notification, result_shown_later when a later press put that result on its message, apology when errors.flood_wait was answered instead of an outcome"));
 pub static CMD_STATS: LazyLock<BothModesCounters> = LazyLock::new(||
@@ -327,6 +329,7 @@ fn force_registration() {
     LazyLock::force(&CMD_PVP_COUNTER);
     LazyLock::force(&PVP_DOUBLE_ATTACKS_BLOCKED);
     LazyLock::force(&PVP_TYPED_BETS);
+    LazyLock::force(&PVP_OFFERS_CALLED_OFF);
     LazyLock::force(&FLOOD_WAIT_ANSWERS);
     LazyLock::force(&CMD_STATS);
     LazyLock::force(&CMD_SHRINKS);
@@ -1165,6 +1168,28 @@ impl TypedBetCounter {
     #[cfg(test)]
     pub fn count(&self, digits: Digits) -> u64 {
         self.0.counter(&[&digits.to_string()]).0.get()
+    }
+}
+
+/// Counts the battle offers that were called off, by who did it.
+pub struct CalledOffOfferCounter(CounterVec);
+
+impl CalledOffOfferCounter {
+    fn new(name: &str, help: &str) -> Self {
+        let vec = CounterVec::new(name, help, &["side"]);
+        for side in OfferSide::iter() {
+            vec.counter(&[&side.to_string()]);
+        }
+        Self(vec)
+    }
+
+    pub fn record(&self, side: OfferSide) {
+        self.0.counter(&[&side.to_string()]).inc()
+    }
+
+    #[cfg(test)]
+    pub fn count(&self, side: OfferSide) -> u64 {
+        self.0.counter(&[&side.to_string()]).0.get()
     }
 }
 
