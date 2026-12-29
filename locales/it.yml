@@ -70,6 +70,14 @@ commands:
       enable: "🔔 Taggami"
       disable: "🔕 Non taggarmi"
     group_hint: "Per non essere più taggato in questa chat, premi 🔕 sotto un promemoria sull'accorciamento. Per cambiarlo in tutte le chat, mandami /mentions in privato."
+  keep:
+    description: "Non eliminare il messaggio a cui rispondi"
+    kept: "🗿 Questo messaggio resta."
+    errors:
+      not_reply: "Rispondi con questo comando al mio messaggio che deve restare."
+      not_initiator: "Solo chi ha lanciato la sfida può tenerla."
+      not_found: "Posso tenere solo un mio messaggio che sta per essere eliminato."
+      too_late: "🧹 Troppo tardi: questo messaggio viene già eliminato."
   privacy:
     description: "Informativa sulla privacy che descrive quali dati memorizziamo"
   voucher:

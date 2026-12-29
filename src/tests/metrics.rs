@@ -11,7 +11,7 @@ use super::{CHAT_MIGRATION, REGULAR_SHRINK, DB_POOL_CONNECTIONS_OPENED, DB_POOL_
     render_metrics, PROMO_ATTEMPTS, PROMO_ATTEMPT_USERS, RATE_LIMIT_CHAT_WINDOWS, RATE_LIMIT_USER_WINDOWS,
     ThresholdCurve, RejectionCounter, RejectionReason, CMD_GROW_REJECTED, CMD_TOP_REJECTED, CMD_LOAN_REJECTED,
     CMD_DOD_REJECTED, CMD_PVP_REJECTED, CMD_PROMO_REJECTED, CMD_LANGUAGE_REJECTED, CMD_TOPICS_REJECTED,
-    CMD_CLEANUP_REJECTED, CMD_MENTIONS_REJECTED, CMD_SUPPORT_REJECTED};
+    CMD_CLEANUP_REJECTED, CMD_MENTIONS_REJECTED, CMD_KEEP_REJECTED, CMD_SUPPORT_REJECTED};
 
 /// The outcomes worth alerting on are the ones that should never be incremented, so they have
 /// to be exported at zero rather than spring into existence the first time a chat is lost.
@@ -76,6 +76,7 @@ fn every_rejection_reason_is_exported() {
     assert_exported(&CMD_TOPICS_REJECTED);
     assert_exported(&CMD_CLEANUP_REJECTED);
     assert_exported(&CMD_MENTIONS_REJECTED);
+    assert_exported(&CMD_KEEP_REJECTED);
     assert_exported(&CMD_SUPPORT_REJECTED);
 }
 

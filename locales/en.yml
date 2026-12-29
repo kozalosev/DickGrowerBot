@@ -70,6 +70,14 @@ commands:
       enable: "🔔 Tag me"
       disable: "🔕 Don't tag me"
     group_hint: "To stop me tagging you in this chat, press 🔕 under a shrink reminder. To change it for every chat, send me /mentions in a private chat."
+  keep:
+    description: "Keep the message you reply to"
+    kept: "🗿 This message stays."
+    errors:
+      not_reply: "Reply with this command to the message of mine that should stay."
+      not_initiator: "Only the one who offered the battle can keep it."
+      not_found: "I can only keep a message of mine that is about to be deleted."
+      too_late: "🧹 Too late: this message is already being deleted."
   privacy:
     description: "Privacy Policy detailing what data we store"
   voucher:

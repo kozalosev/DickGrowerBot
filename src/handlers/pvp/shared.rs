@@ -3,7 +3,7 @@
 mod tests;
 
 use std::fmt::{Display, Formatter};
-use teloxide::types::User as TeloxideUser;
+use teloxide::types::{InlineKeyboardButtonKind, Message, User as TeloxideUser};
 use crate::domain::objects::User;
 use crate::domain::primitives::{Bet, DisplayName, UserId};
 use crate::handlers::utils;
@@ -99,6 +99,18 @@ impl Digits {
                 _ => None,
             })
     }
+}
+
+/// Who offered the battle on this message, read off its button; `None` if it carries no offer.
+pub fn offer_initiator(message: &Message) -> Option<UserId> {
+    message.reply_markup()?
+        .inline_keyboard.iter()
+        .flatten()
+        .find_map(|button| match &button.kind {
+            InlineKeyboardButtonKind::CallbackData(data) => BattleCallbackData::from_data_string(data).ok(),
+            _ => None,
+        })
+        .map(|offer| offer.initiator)
 }
 
 #[derive(Clone)]

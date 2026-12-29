@@ -72,6 +72,10 @@ counted as `another_user`. A button without that part, every one posted before, 
 as it always was. `the_button_carries_the_opponent_when_there_is_one` checks that the widest data
 still fits Telegram's 64 bytes.
 
+The button is read in one more place: `/keep` takes the initiator from it (`offer_initiator`) to
+let only them keep the offer (see `self-destruction.md`). A change to the layout has to keep the
+initiator first.
+
 **An `@username` is found in two steps**, because the Bot API can't turn a username into an id. The
 bot looks it up in `Users.username` among the members of the chat, that is, whoever has a dick there
 (see `bot-names-and-usernames.md`). That is only what it saw last, so it then asks `getChatMember`

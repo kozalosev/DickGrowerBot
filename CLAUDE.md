@@ -35,6 +35,9 @@ cargo build && cargo clippy --tests && cargo test
 # Regenerate sqlx offline query cache
 cargo sqlx prepare -- --tests
 
+# Coverage of every file, with the lines no test reached (cargo-llvm-cov, as in CI)
+cargo llvm-cov --workspace --show-missing-lines
+
 # Start via Docker Compose
 docker-compose up
 ```
@@ -62,6 +65,11 @@ test fail.
 Some paths aren't worth a test: wiring and startup (`main.rs`, registering the metrics), a
 fallback that only logs, a case the types or the bot itself rule out. Leave such a path
 untested only on purpose, and tell the user which paths and why when presenting the change.
+
+**A finished feature ends with a coverage report**, given to the user with the change: run
+`cargo llvm-cov --workspace --show-missing-lines` and show, for each file the feature added or
+changed, its line coverage and which of the *new* lines no test reached, each with the reason it
+was left. Lines that were uncovered before the change are not part of the report.
 
 Where a test goes is in *Feature-oriented handler/repo pairing* below. `test_bot::TestBot` drives
 a whole update through the dispatcher (see `dispatcher.md`), and `repo/test/` holds the

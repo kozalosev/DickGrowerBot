@@ -166,6 +166,35 @@ async fn an_answered_application_is_kept() {
     assert_eq!(scheduled_in(&db, SUPERGROUP_ID).await, []);
 }
 
+/// A command with no answer of its own goes after its group's delay, as long as the bot may delete
+/// it; never in a private chat, nor for a group kept forever.
+#[tokio::test]
+async fn a_lone_command_goes_where_the_bot_may_delete_it() {
+    let db = fresh_db().await;
+    let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
+    let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
+    let service = service(&db, &cache, config(DeletionMode::Enabled));
+    let schedule = async |chat_id, group| {
+        let (command, _) = answer_to_a_command(chat_id, "a report");
+        service.schedule_command(&api.bot, &command, group, &LanguageCode::default()).await;
+    };
+
+    schedule(SUPERGROUP_ID, MessageGroup::Report).await;
+    assert_eq!(scheduled_in(&db, SUPERGROUP_ID).await, [("command".to_owned(), REPORT_SECS)]);
+
+    schedule(PRIVATE_CHAT_ID, MessageGroup::Report).await;
+    assert_eq!(scheduled_in(&db, PRIVATE_CHAT_ID).await, []);
+
+    schedule(SUPERGROUP_ID - 1, MessageGroup::Notice).await;
+    assert_eq!(scheduled_in(&db, SUPERGROUP_ID - 1).await, [], "a notice is kept for ever here");
+
+    rights::remember_deletion_right(&cache, ChatId(SUPERGROUP_ID - 2), false, Duration::from_hours(1)).await;
+    schedule(SUPERGROUP_ID - 2, MessageGroup::Report).await;
+    assert_eq!(scheduled_in(&db, SUPERGROUP_ID - 2).await, [], "the bot may not delete the command");
+
+    assert!(api.methods().is_empty(), "nothing was asked of Telegram");
+}
+
 /// Report messages go after two minutes and notices are kept for ever, each warned for half a minute
 /// first; the reading time is not counted.
 fn config(mode: DeletionMode) -> SelfDestructionConfig {

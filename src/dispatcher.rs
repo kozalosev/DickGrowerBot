@@ -19,7 +19,7 @@ use crate::errors;
 use crate::errors::handler::HandlerError;
 use crate::handlers;
 use crate::handlers::{checks, HandlerDeps, HelpCommands, InfoCommands, LanguageCommands, LoanCommands, PrivacyCommands, PromoCommandState, StartCommands, SupportCommandState, SupportCommands};
-use crate::handlers::{CleanupCommands, DickCommands, DickOfDayCommands, ImportCommands, MentionsCommands, PromoCommands, TopicsCommands};
+use crate::handlers::{CleanupCommands, DickCommands, DickOfDayCommands, ImportCommands, KeepCommands, MentionsCommands, PromoCommands, TopicsCommands};
 use crate::handlers::SupportService;
 use crate::handlers::pvp::BattleCommands;
 use crate::handlers::stats::StatsCommands;
@@ -149,6 +149,7 @@ pub fn schema() -> UpdateHandler<HandlerError> {
         .branch(checks::group_command::<LoanCommands>().endpoint(handlers::loan::loan_cmd_handler))
         .branch(checks::group_command::<ImportCommands>().endpoint(handlers::import_cmd_handler))
         .branch(checks::group_command::<CleanupCommands>().endpoint(handlers::cleanup::cleanup_cmd_handler))
+        .branch(checks::group_command::<KeepCommands>().endpoint(handlers::keep::keep_cmd_handler))
         .branch(Update::filter_message().filter_bot_command::<StatsCommands>().branch(checks::require_anchored_group()).endpoint(handlers::stats::stats_cmd_handler))
         .branch(Update::filter_message().filter_bot_command::<PromoCommands>().filter(checks::is_not_group_chat).enter_dialogue::<Message, CachedDialogueStorage<PromoCommandState>, PromoCommandState>()
             .branch(dptree::case![PromoCommandState::Start].endpoint(handlers::promo_cmd_handler)))

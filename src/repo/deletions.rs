@@ -99,6 +99,17 @@ pub enum Unanswered {
     RateLimited,
 }
 
+/// What became of a request to keep a message from its self-destruction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keeping {
+    /// The message no longer self-destructs.
+    Kept,
+    /// The message already carries the warning, or got it while it was being kept.
+    TooLate,
+    /// Nothing of the bot's waits for its deletion there.
+    NotFound,
+}
+
 /// The messages of one group and kind that one statement finished as expired.
 #[derive(Clone, Copy, Debug)]
 pub struct ExpiredDeletions {
@@ -364,6 +375,35 @@ repository!(ScheduledDeletions,
                 .await
                 .context("couldn't extend the deletion of an inline message"),
         }
+    },
+
+    /// Calls off the self-destruction of one of the bot's own messages in a chat, unless it has
+    /// already been warned: then its text is the warning, and there is nothing left worth keeping.
+    ///
+    /// The state is checked on the row being deleted, not on the one found, so a warning or an
+    /// ending the worker writes meanwhile is seen and the row is left alone.
+    #[autometrics]
+    #[span(skip_all, fields(message_id = %message_id))]
+    pub async fn keep(&self, chat_id: TelegramChatId, message_id: TelegramMessageId) -> anyhow::Result<Keeping> {
+        let kept = sqlx::query_scalar!(
+            r#"WITH found AS (
+                    SELECT id FROM Scheduled_Message_Deletions
+                    WHERE chat_id = $1 AND message_id = $2 AND message_kind = 'reply' AND finished_at IS NULL
+                ), kept AS (
+                    DELETE FROM Scheduled_Message_Deletions d
+                    USING found WHERE d.id = found.id AND d.state = 'created' AND d.finished_at IS NULL
+                    RETURNING d.id
+                )
+                SELECT EXISTS (SELECT 1 FROM kept) AS "kept!" FROM found"#,
+                chat_id as TelegramChatId, message_id as TelegramMessageId)
+            .fetch_optional(&self.pool)
+            .await
+            .context("couldn't keep a message from its self-destruction")?;
+        Ok(match kept {
+            Some(true) => Keeping::Kept,
+            Some(false) => Keeping::TooLate,
+            None => Keeping::NotFound,
+        })
     },
 
     /// Leaves the row behind in a terminal state instead of dropping it, so that what the worker

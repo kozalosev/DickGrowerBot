@@ -1,6 +1,9 @@
+use serde_json::json;
+use teloxide::types::Message;
 use crate::domain::primitives::{Bet, DisplayName, UserId};
 use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
-use super::{is_centimeters, with_ascii_digits, without_centimeters, BattleCallbackData, Digits, UserInfo};
+use crate::test_bot::{bot_message_json, Chat};
+use super::{is_centimeters, offer_initiator, with_ascii_digits, without_centimeters, BattleCallbackData, Digits, UserInfo};
 
 #[test]
 fn the_button_carries_the_opponent_when_there_is_one() {
@@ -88,4 +91,25 @@ fn digits_of_other_keyboards_become_ascii_ones() {
     for (word, expected) in cases {
         assert_eq!(with_ascii_digits(word), expected, "{word}");
     }
+}
+
+/// The initiator of an offer is read off its button, whoever it is aimed at; a message with no
+/// battle button has none.
+#[test]
+fn the_initiator_of_an_offer_is_read_off_its_button() {
+    let message = |button_data: Option<String>| -> Message {
+        serde_json::from_value(bot_message_json(Chat::Group, 50, button_data.as_deref()))
+            .expect("couldn't build the message")
+    };
+    let open = BattleCallbackData::new(UserId::new(1), Bet::new(5), None);
+    let targeted = BattleCallbackData::new(UserId::new(1), Bet::new(5), Some(UserId::new(2)));
+    assert_eq!(offer_initiator(&message(Some(open.to_data_string()))), Some(UserId::new(1)));
+    assert_eq!(offer_initiator(&message(Some(targeted.to_data_string()))), Some(UserId::new(1)));
+    assert_eq!(offer_initiator(&message(Some("top:2".to_owned()))), None);
+    assert_eq!(offer_initiator(&message(None)), None);
+
+    let mut with_a_link = bot_message_json(Chat::Group, 50, None);
+    with_a_link["reply_markup"] = json!({ "inline_keyboard": [[{ "text": "a link", "url": "https://t.me/" }]] });
+    let with_a_link: Message = serde_json::from_value(with_a_link).expect("couldn't build the message");
+    assert_eq!(offer_initiator(&with_a_link), None);
 }

@@ -11,6 +11,8 @@ paths:
   - "src/cleanup.rs"
   - "src/handlers/cleanup.rs"
   - "src/handlers/tests/cleanup.rs"
+  - "src/handlers/keep.rs"
+  - "src/handlers/tests/keep.rs"
   - "src/domain/objects/cleanup.rs"
   - "src/domain/objects/tests/cleanup.rs"
   - "src/repo/deletions.rs"
@@ -421,4 +423,19 @@ stopped being an offer, and its outcome is kept like any other event. A battle's
 only once its result is on the message; one Telegram wouldn't let the bot edit keeps its schedule.
 Removing a message also deletes its row in `Unshown_Battle_Results`, through a trigger (see
 `pvp.md`).
+
+**A member can keep a message too**, with `/keep` in reply to it (`handlers/keep.rs`). Its row is
+deleted (`ScheduledDeletions::keep`), and the message gets a 🗿 reaction, one of the few emoji
+Telegram lets a bot react with. Where the chat forbids that reaction, a `kept` notice says the same.
+
+* **Anyone may keep anything, except a battle offer**, which only its initiator may. The initiator is
+  read off the offer's own button (`pvp::offer_initiator`), so nothing is stored for it.
+* **Only the bot's own messages are kept**: the query matches `message_kind = 'reply'`. The command
+  behind a kept answer goes as scheduled, since nobody needs it kept.
+* **A warned message is refused as too late.** Its text has already been replaced by the warning,
+  and keeping that would leave the warning in the chat for good.
+* **The `/keep` itself goes like any other command**, as a `Notice`
+  (`SelfDestructionService::schedule_command`, the delay without a reading time, since nothing is
+  left to read). A deleted message is still listed in the chat's *Recent actions*, and that is how
+  an admin sees who kept what. A refusal is an ephemeral reply and takes the command with it.
 

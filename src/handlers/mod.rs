@@ -18,6 +18,7 @@ pub mod setup;
 pub mod topics;
 pub mod cleanup;
 pub mod mentions;
+pub mod keep;
 pub mod rights;
 pub mod titles;
 pub mod info;
@@ -50,6 +51,7 @@ pub use loan::LoanCommands;
 pub use topics::TopicsCommands;
 pub use cleanup::CleanupCommands;
 pub use mentions::MentionsCommands;
+pub use keep::KeepCommands;
 pub use info::InfoCommands;
 
 use crate::errors::handler::HandlerError;

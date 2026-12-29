@@ -15,7 +15,7 @@ use crate::domain::objects::ChatCleanupSettings;
 use crate::domain::primitives::chat::{ChatIdKind, InlineMessageId, TelegramChatId, TelegramMessageId};
 use crate::cache::Cache;
 use crate::cleanup::CleanupPolicy;
-use crate::repo::{DeletionState, DeletionTarget, MessageKind, NewDeletion, ScheduledDeletions};
+use crate::repo::{DeletionState, DeletionTarget, Keeping, MessageKind, NewDeletion, ScheduledDeletions};
 use crate::instrumentation::span;
 
 /// Estimated time needed to read `char_count` visible characters at `cpm` characters per
@@ -90,11 +90,7 @@ impl SelfDestructionService {
         group: MessageGroup,
         lang_code: &LanguageCode,
     ) {
-        if sent.chat.is_private() {
-            return
-        }
-        let settings = self.cleanup.settings(&sent.chat.id.into()).await;
-        let Some(base_delay) = self.config.delay_for_chat(group, &settings) else {
+        let Some(base_delay) = self.chat_delay(sent, group).await else {
             return
         };
         let delay = self.stretched(base_delay, CharCount::of(sent.text().unwrap_or_default()));
@@ -129,6 +125,40 @@ impl SelfDestructionService {
         tracing::debug!(delay = ?delay, with_command = %with_command, "scheduling the self-destruction of a message");
         self.deletions.schedule(&rows).await
             .unwrap_or_else(|e| tracing::error!(error = flat!(e), "couldn't schedule the self-destruction"));
+    }
+
+    /// Schedules a command that is answered with no message of its own, when the bot may delete it.
+    /// Nothing is left to read, so the group's delay is all it gets.
+    #[span(skip_all, fields(group = %group, chat_id = %command.chat.id, message_id = %command.id))]
+    pub async fn schedule_command(
+        &self,
+        bot: &ThrottledBot,
+        command: &Message,
+        group: MessageGroup,
+        lang_code: &LanguageCode,
+    ) {
+        let Some(delay) = self.chat_delay(command, group).await else {
+            return
+        };
+        if !self.config.deletes_commands() || !self.may_delete_commands(bot, command.chat.id).await {
+            return
+        }
+        let row = NewDeletion {
+            target: target_of(command),
+            kind: MessageKind::Command,
+            group,
+            lang_code: lang_code.clone(),
+            fire_after: Utc::now() + delay,
+        };
+        tracing::debug!(delay = ?delay, "scheduling the self-destruction of a command");
+        self.deletions.schedule(&[row]).await
+            .unwrap_or_else(|e| tracing::error!(error = flat!(e), "couldn't schedule the self-destruction"));
+    }
+
+    /// Calls off the self-destruction of one of the bot's own messages, unless it has already been
+    /// warned.
+    pub async fn keep(&self, message: &Message) -> anyhow::Result<Keeping> {
+        self.deletions.keep(message.chat.id.into(), message.id.into()).await
     }
 
     /// Schedules an inline message to self-destruct on the terms of the chat it went to.
@@ -213,11 +243,7 @@ impl SelfDestructionService {
     }
 
     async fn extend_message(&self, message: &Message, group: MessageGroup, char_count: CharCount) -> PageTurn {
-        if message.chat.is_private() {
-            return PageTurn::Allowed
-        }
-        let settings = self.cleanup.settings(&message.chat.id.into()).await;
-        let Some(base_delay) = self.config.delay_for_chat(group, &settings) else {
+        let Some(base_delay) = self.chat_delay(message, group).await else {
             return PageTurn::Allowed
         };
         let fire_after = Utc::now() + self.stretched(base_delay, char_count);
@@ -331,6 +357,16 @@ impl SelfDestructionService {
         };
         self.config.inline_delay(group, &settings, removal)
             .map(|base_delay| InlineDelay { delay: self.stretched(base_delay, char_count), removal })
+    }
+
+    /// The chat's delay for the group; `None` where the message is kept: a private chat, or a
+    /// permanent group.
+    async fn chat_delay(&self, message: &Message, group: MessageGroup) -> Option<Duration> {
+        if message.chat.is_private() {
+            return None
+        }
+        let settings = self.cleanup.settings(&message.chat.id.into()).await;
+        self.config.delay_for_chat(group, &settings)
     }
 
     /// A message lives at least as long as it takes to read, and never past the cap.

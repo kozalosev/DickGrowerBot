@@ -245,6 +245,25 @@ pub fn message_json(chat: Chat, text: &str, date: DateTime<Utc>, first_name: &st
     message
 }
 
+/// A reply by `user` to `replied`.
+pub fn reply_to(chat: Chat, text: &str, replied: Value, user: Value) -> Update {
+    let mut message = message_json(chat, text, Utc::now(), NAME);
+    message["from"] = user;
+    message["reply_to_message"] = replied;
+    update(json!({ "message": message }))
+}
+
+/// The bot's message `message_id`, with a button carrying `button_data` if there is any.
+pub fn bot_message_json(chat: Chat, message_id: i32, button_data: Option<&str>) -> Value {
+    let mut message = message_json(chat, "a message of the bot", Utc::now(), NAME);
+    message["message_id"] = json!(message_id);
+    message["from"] = json!({ "id": BOT_ID, "is_bot": true, "first_name": "Bot", "username": "DickGrowerBot" });
+    if let Some(data) = button_data {
+        message["reply_markup"] = json!({ "inline_keyboard": [[{ "text": "a button", "callback_data": data }]] });
+    }
+    message
+}
+
 pub fn inline_query() -> Update {
     inline_query_for("")
 }

@@ -126,6 +126,11 @@ pub static CMD_CLEANUP_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     ]));
 pub static CMD_MENTIONS_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("mentions", &[RejectionReason::GroupHint, RejectionReason::NotPlaying]));
+pub static CMD_KEEP_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
+    RejectionCounter::new("keep", &[
+        RejectionReason::FeatureDisabled, RejectionReason::NotReply, RejectionReason::AnotherUser,
+        RejectionReason::NotFound, RejectionReason::TooLate,
+    ]));
 pub static CMD_SUPPORT_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("support", &[RejectionReason::FeatureDisabled, RejectionReason::TooOften]));
 pub static CMD_PROMO: LazyLock<DeepLinkedCommandsCounters> = LazyLock::new(||
@@ -151,6 +156,8 @@ pub static CMD_CLEANUP: LazyLock<ComplexCommandCounters> = LazyLock::new(||
     ComplexCommandCounters::new("command_cleanup_usage_total", "count of /cleanup invocations and changes of the setting", ["invoked", "finished"]));
 pub static CMD_MENTIONS: LazyLock<ComplexCommandCounters> = LazyLock::new(||
     ComplexCommandCounters::new("command_mentions_usage_total", "count of /mentions invocations and changes of the setting, the button under a shrink summary included", ["invoked", "finished"]));
+pub static CMD_KEEP: LazyLock<ComplexCommandCounters> = LazyLock::new(||
+    ComplexCommandCounters::new("command_keep_usage_total", "count of /keep invocations and the messages it kept", ["invoked", "finished"]));
 pub static CHAT_CLEANUP: LazyLock<CacheSourceCounters> = LazyLock::new(||
     CacheSourceCounters::new("chat_cleanup_get_total", "count of per-chat cleanup-setting lookups, split by whether they were served from cache or read from the database"));
 pub static PANICS_TOTAL: LazyLock<CounterVec> = LazyLock::new(||
@@ -333,6 +340,7 @@ fn force_registration() {
     LazyLock::force(&CMD_RESET_REJECTED);
     LazyLock::force(&CMD_CLEANUP_REJECTED);
     LazyLock::force(&CMD_MENTIONS_REJECTED);
+    LazyLock::force(&CMD_KEEP_REJECTED);
     LazyLock::force(&CMD_SUPPORT_REJECTED);
     LazyLock::force(&CMD_PROMO);
     LazyLock::force(&PROMO_ATTEMPTS);
@@ -344,6 +352,7 @@ fn force_registration() {
     LazyLock::force(&CHAT_TOPICS);
     LazyLock::force(&CMD_CLEANUP);
     LazyLock::force(&CMD_MENTIONS);
+    LazyLock::force(&CMD_KEEP);
     LazyLock::force(&CHAT_CLEANUP);
     LazyLock::force(&CACHE_LOCAL_ENTRIES);
     LazyLock::force(&CACHE_FALLBACK_ACTIVE);
@@ -500,6 +509,7 @@ pub enum RejectionReason {
     TooOften,
     BotNotAdmin,
     NotReply,
+    TooLate,
     LegacyGroup,
     TooManyMembers,
     NothingFound,

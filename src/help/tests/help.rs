@@ -35,12 +35,14 @@ fn optional_features_are_mentioned_only_when_they_are_there() {
         assert!(!without.contains("/support"), "{lang}: {without}");
         assert!(!without.contains("/promo"), "{lang}: {without}");
         assert!(!without.contains("/cleanup"), "{lang}: {without}");
+        assert!(!without.contains("/keep"), "{lang}: {without}");
         assert!(!without.contains("/mentions"), "{lang}: {without}");
         assert!(!without.contains("<b></b>"), "{lang}: {without}");
 
         let with = shown.get_help_message(&lang_code);
         assert!(with.contains("/support"), "{lang}: {with}");
         assert!(with.contains("/cleanup"), "{lang}: {with}");
+        assert!(with.contains("/keep"), "{lang}: {with}");
         assert!(with.contains("/mentions"), "{lang}: {with}");
         assert!(with.contains("<b>2, 4, 8, 16, 32</b>"), "{lang}: {with}");
         assert!(with.contains("@DickAuctionBot"), "{lang}: {with}");

@@ -4,9 +4,9 @@ use chrono::Utc;
 use sqlx::{Pool, Postgres};
 use crate::config::{MessageGroup, MAX_DELAY};
 use crate::domain::primitives::{LanguageCode, Limit};
-use crate::domain::primitives::chat::InlineMessageId;
-use crate::repo::{DeletionState, DeletionTarget, MessageKind, NewDeletion, ScheduledDeletions, Unanswered};
-use crate::repo::test::{chat_message, far_future, fresh_db};
+use crate::domain::primitives::chat::{InlineMessageId, TelegramChatId, TelegramMessageId};
+use crate::repo::{DeletionState, DeletionTarget, Keeping, MessageKind, NewDeletion, ScheduledDeletions, Unanswered};
+use crate::repo::test::{chat_message, far_future, fresh_db, CHAT_ID};
 
 /// What the table says became of each message. The repository no longer counts this — the queue's
 /// history is read by a dashboard panel, not by a gauge — so the tests read it the same way.
@@ -451,4 +451,83 @@ async fn a_finished_message_is_not_extended() {
         .await.expect("couldn't extend the deletion");
     assert_eq!(state, None, "a message never scheduled has nothing to extend");
     assert_eq!(finished_states(&db).await, vec![("removed".to_owned(), 1)]);
+}
+
+/// A kept answer leaves the queue; a warned one, a command and a finished row stay as they were.
+#[tokio::test]
+async fn only_a_waiting_answer_is_kept() {
+    let db = fresh_db().await;
+    let repo = ScheduledDeletions::new(db.clone());
+    let later = |target, kind| NewDeletion { fire_after: Utc::now() + Duration::from_mins(10), ..due(target, kind) };
+    repo.schedule(&[
+        later(chat_message(1), MessageKind::Reply),
+        later(chat_message(2), MessageKind::Command),
+        due(chat_message(3), MessageKind::Reply),
+        due(chat_message(4), MessageKind::Reply),
+    ]).await.expect("couldn't schedule the deletions");
+    let claimed = repo.claim_due(Limit::new(10), far_future())
+        .await.expect("couldn't claim the deletions");
+    let id_of = |message_id| claimed.iter()
+        .find(|deletion| deletion.target == chat_message(message_id))
+        .map(|deletion| deletion.id)
+        .expect("the message wasn't claimed");
+    repo.mark_warned(id_of(3), far_future())
+        .await.expect("couldn't mark the deletion as warned");
+    repo.finish(id_of(4), DeletionState::Removed)
+        .await.expect("couldn't finish the deletion");
+
+    let keep = async |message_id| repo.keep(TelegramChatId::new(CHAT_ID), TelegramMessageId::new(message_id))
+        .await.expect("couldn't keep the message");
+    assert_eq!(keep(1).await, Keeping::Kept);
+    assert_eq!(keep(1).await, Keeping::NotFound, "nothing is left to keep");
+    assert_eq!(keep(2).await, Keeping::NotFound, "a command is never kept");
+    assert_eq!(keep(3).await, Keeping::TooLate);
+    assert_eq!(keep(4).await, Keeping::NotFound, "a finished row isn't waiting");
+    assert_eq!(keep(5).await, Keeping::NotFound, "a message never scheduled has nothing to keep");
+
+    let pending = repo.count_pending().await.expect("couldn't count the pending deletions");
+    assert_eq!(pending, 2, "the command and the warned answer still wait");
+    assert_eq!(finished_states(&db).await, vec![("removed".to_owned(), 1)]);
+}
+
+/// A warning the worker writes while the message is being kept wins: the row stays, and `keep`
+/// says it came too late instead of reporting a message kept that now carries the warning.
+#[tokio::test]
+async fn a_warning_given_meanwhile_is_not_kept_away() {
+    let db = fresh_db().await;
+    let repo = ScheduledDeletions::new(db.clone());
+    repo.schedule(&[due(chat_message(1), MessageKind::Reply)])
+        .await.expect("couldn't schedule the deletion");
+
+    let mut worker = db.begin().await.expect("couldn't start the worker's transaction");
+    sqlx::query!("UPDATE Scheduled_Message_Deletions SET state = 'warned'")
+        .execute(&mut *worker).await.expect("couldn't warn the message");
+    let keeping = tokio::spawn({
+        let repo = repo.clone();
+        async move { repo.keep(TelegramChatId::new(CHAT_ID), TelegramMessageId::new(1)).await }
+    });
+    wait_for_a_lock(&db).await;
+    worker.commit().await.expect("couldn't commit the warning");
+
+    let keeping = keeping.await
+        .expect("the keeping task failed")
+        .expect("couldn't keep the message");
+    assert_eq!(keeping, Keeping::TooLate);
+    let pending = repo.count_pending().await.expect("couldn't count the pending deletions");
+    assert_eq!(pending, 1, "the warned message was taken out of the queue");
+}
+
+/// Waits until a statement of another connection is blocked on a row lock.
+async fn wait_for_a_lock(db: &Pool<Postgres>) {
+    for _ in 0..100 {
+        let waiting = sqlx::query_scalar!(
+                r#"SELECT count(*) AS "count!" FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock'"#)
+            .fetch_one(db).await.expect("couldn't read the activity");
+        if waiting > 0 {
+            return
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("nothing waited for the lock");
 }

@@ -70,6 +70,14 @@ commands:
       enable: "🔔 提到我"
       disable: "🔕 别提到我"
     group_hint: "要让我在本群不再提到你，请按缩水提醒下方的 🔕。要更改所有群的设置，请在私聊中给我发送 /mentions。"
+  keep:
+    description: "保留你回复的消息"
+    kept: "🗿 这条消息会保留下来。"
+    errors:
+      not_reply: "请用这个命令回复我那条需要保留的消息。"
+      not_initiator: "只有发起挑战的人才能保留它。"
+      not_found: "我只能保留自己即将被删除的消息。"
+      too_late: "🧹 太晚了：这条消息已经在删除了。"
   privacy:
     description: "存储数据说明详见隐私政策，"
   voucher:

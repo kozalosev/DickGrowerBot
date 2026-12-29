@@ -1,4 +1,12 @@
 commands:
+  keep:
+    description: "保留你回覆的訊息"
+    kept: "🗿 這則訊息會保留下來。"
+    errors:
+      not_reply: "請用這個指令回覆我那則需要保留的訊息。"
+      not_initiator: "只有發起挑戰的人才能保留它。"
+      not_found: "我只能保留自己即將被刪除的訊息。"
+      too_late: "🧹 太晚了：這則訊息已經在刪除了。"
   language:
     description: "變更介面語言"
     prompt: "請選擇你的語言："

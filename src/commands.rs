@@ -11,7 +11,7 @@ use teloxide::requests::Requester;
 use teloxide::types::{BotCommand, BotCommandScope};
 use teloxide::utils::command::BotCommands;
 use crate::config::{CachedEnvToggles, ThrottledBot};
-use crate::handlers::{CleanupCommands, DickCommands, DickOfDayCommands, HelpCommands, ImportCommands, InfoCommands, LanguageCommands, LoanCommands, MentionsCommands, PrivacyCommands, PromoCommands, StartCommands, SupportCommands, TopicsCommands};
+use crate::handlers::{CleanupCommands, DickCommands, DickOfDayCommands, HelpCommands, ImportCommands, InfoCommands, KeepCommands, LanguageCommands, LoanCommands, MentionsCommands, PrivacyCommands, PromoCommands, StartCommands, SupportCommands, TopicsCommands};
 use crate::handlers::pvp::BattleCommands;
 use crate::handlers::stats::StatsCommands;
 
@@ -33,6 +33,7 @@ pub static COMMAND_NAMES: LazyLock<FxHashSet<String>> = LazyLock::new(|| {
         TopicsCommands::bot_commands(),
         CleanupCommands::bot_commands(),
         MentionsCommands::bot_commands(),
+        KeepCommands::bot_commands(),
         DickCommands::bot_commands(),
         DickOfDayCommands::bot_commands(),
         BattleCommands::bot_commands(),
@@ -121,6 +122,7 @@ pub async fn set_my_commands(
         BattleCommands::bot_commands(),
         LoanCommands::bot_commands(),
         StatsCommands::bot_commands(),
+        KeepCommands::published_commands(MenuScope::Group, toggles),
         InfoCommands::published_commands(MenuScope::Group, toggles),
     ];
     // The chat-wide /language, /topics, /cleanup and /reset are admin-only, so they live in the
