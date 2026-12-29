@@ -37,11 +37,12 @@ pub(crate) enum ShrinkView {
 }
 
 impl ShrinkView {
-    fn template_prefix(self) -> &'static str {
-        match self {
-            ShrinkView::Broadcast => "commands.shrink.notification",
-            ShrinkView::Recent => "commands.shrink.recent",
-        }
+    fn key(self, part: &str) -> String {
+        let section = match self {
+            ShrinkView::Broadcast => "notification",
+            ShrinkView::Recent => "recent",
+        };
+        format!("commands.shrink.{section}.{part}")
     }
 }
 
@@ -92,8 +93,7 @@ pub(crate) fn render_shrinks_page(
         return ShrinksPage { lines, has_more_pages: false };
     }
 
-    let prefix = view.template_prefix();
-    let line_key = format!("{prefix}.line");
+    let line_key = view.key("line");
     let lines = rows.iter()
         .take(usize::from(config.top_limit))
         .map(|s| {
@@ -107,7 +107,7 @@ pub(crate) fn render_shrinks_page(
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let header_key = format!("{prefix}.header");
+    let header_key = view.key("header");
     let header = t!(&header_key, locale = lang_code, days = config.regular_shrink.inactivity_days,
         word_days = days_word_ru(config.regular_shrink.inactivity_days));
     ShrinksPage { lines: format!("{header}\n{lines}"), has_more_pages }

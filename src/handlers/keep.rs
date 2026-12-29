@@ -2,7 +2,6 @@
 #[path = "tests/keep.rs"]
 mod tests;
 
-use std::borrow::Cow;
 use anyhow::anyhow;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
@@ -15,7 +14,7 @@ use crate::errors::unreachable::is_failure;
 use crate::commands::{CommandToggles, MenuScope, PublishedCommands};
 use crate::config::MessageGroup::Notice;
 use crate::config::ThrottledBot;
-use crate::domain::primitives::{LanguageCode, UserId};
+use crate::domain::primitives::{LanguageCode, LocalizedText, TrKey, UserId};
 use crate::handlers::{pvp, reply_html, HandlerDeps, HandlerResult};
 use crate::metrics::RejectionReason;
 use crate::repo::Keeping;
@@ -98,7 +97,7 @@ fn may_keep(message: &Message, user: UserId) -> bool {
 }
 
 /// Counts the refusal and gives its text.
-fn refusal(reason: RejectionReason, key: &'static str, lang_code: &LanguageCode) -> Cow<'static, str> {
+fn refusal(reason: RejectionReason, key: TrKey, lang_code: &LanguageCode) -> LocalizedText {
     metrics::CMD_KEEP_REJECTED.rejected(reason);
     t!(key, locale = lang_code)
 }

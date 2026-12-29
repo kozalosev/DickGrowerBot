@@ -18,12 +18,12 @@ use crate::domain::primitives::{Bet, LanguageCode, Percentage, Username};
 use crate::domain::primitives::chat::ChatIdKind;
 use crate::errors::flat::flat;
 use crate::errors::unreachable::is_failure;
-use crate::handlers::{reply_html, CallbackButton, HandlerDeps, HandlerImplResult, HandlerResult};
+use crate::handlers::{reply_html, HandlerDeps, HandlerImplResult, HandlerResult};
 use crate::metrics::RejectionReason;
 use crate::repo::Repositories;
 use crate::instrumentation::{autometrics, span};
 use super::battle::BattleParams;
-use super::shared::{is_centimeters, with_ascii_digits, without_centimeters, BattleCallbackData, Digits, UserInfo};
+use super::shared::{is_centimeters, offer_buttons, with_ascii_digits, without_centimeters, BattleCallbackData, Digits, UserInfo};
 
 /// Chinese keyboards type a full-width sign, Persian and Arabic ones a sign of their own.
 const PERCENT_SIGNS: [&str; 3] = ["%", "％", "\u{066a}"];
@@ -326,9 +326,8 @@ async fn pvp_impl_start(
             name = name, opponent = opponent.mention(), bet = bet),
         None => t!("commands.pvp.results.start", locale = &p.lang_code, name = name, bet = bet),
     }.into_owned();
-    let btn_label = t!("commands.pvp.button", locale = &p.lang_code).into_owned();
-    let btn_data = BattleCallbackData::new(initiator.uid, bet, opponent.map(|opponent| opponent.uid));
-    Ok(HandlerImplResult::WithKeyboard { text, buttons: vec![CallbackButton::new(btn_label, btn_data)] })
+    let buttons = offer_buttons(initiator.uid, bet, opponent.map(|opponent| opponent.uid), &p.lang_code);
+    Ok(HandlerImplResult::WithKeyboard { text, buttons: buttons.into() })
 }
 
 /// The stake the words begin with and the words after it. Its unit may be a word of its own.

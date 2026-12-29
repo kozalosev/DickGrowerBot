@@ -117,14 +117,14 @@ async fn a_page_turn_puts_off_the_deletion_until_the_warning() {
     let (command, answer) = answer_to_a_command(SUPERGROUP_ID, "a report");
     service.schedule(&api.bot, &command, &answer, MessageGroup::Report, &LanguageCode::default()).await;
 
-    let turn = service.extend_page(&page_turn(&answer), &chat, MessageGroup::Report, CharCount::new(600)).await;
+    let turn = service.extend_page(&press_under(&answer), &chat, MessageGroup::Report, CharCount::new(600)).await;
     assert_eq!(turn, PageTurn::Allowed);
     assert_eq!(scheduled_in(&db, SUPERGROUP_ID).await,
         [("reply".to_owned(), 600), ("command".to_owned(), 600 + WARNING_SECS)]);
 
     sqlx::query!("UPDATE Scheduled_Message_Deletions SET state = 'warned' WHERE message_kind = 'reply'")
         .execute(&db).await.expect("couldn't warn the answer");
-    let turn = service.extend_page(&page_turn(&answer), &chat, MessageGroup::Report, CharCount::new(1200)).await;
+    let turn = service.extend_page(&press_under(&answer), &chat, MessageGroup::Report, CharCount::new(1200)).await;
     assert_eq!(turn, PageTurn::TooLate);
     assert_eq!(scheduled_in(&db, SUPERGROUP_ID).await,
         [("reply".to_owned(), 600), ("command".to_owned(), 600 + WARNING_SECS)]);
@@ -164,6 +164,40 @@ async fn an_answered_application_is_kept() {
 
     service.cancel_message(answer.chat.id, answer.id).await;
     assert_eq!(scheduled_in(&db, SUPERGROUP_ID).await, []);
+}
+
+/// The command goes at the same moment as an answer counted as warned.
+#[tokio::test]
+async fn an_answer_counted_as_warned_takes_its_command_along() {
+    let db = fresh_db().await;
+    let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
+    let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
+    let service = service(&db, &cache, config(DeletionMode::Enabled));
+    let (command, answer) = answer_to_a_command(SUPERGROUP_ID, "an application");
+    service.schedule(&api.bot, &command, &answer, MessageGroup::Report, &LanguageCode::default()).await;
+
+    service.count_as_warned(&press_under(&answer)).await;
+    let mut scheduled = scheduled_in(&db, SUPERGROUP_ID).await;
+    scheduled.sort();
+    assert_eq!(scheduled, [("command".to_owned(), WARNING_SECS), ("reply".to_owned(), WARNING_SECS)]);
+}
+
+/// An answer that is kept stays kept, and its command goes when it was going to.
+#[tokio::test]
+async fn the_command_of_a_kept_answer_is_not_hurried() {
+    let db = fresh_db().await;
+    let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
+    let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
+    let service = service(&db, &cache, config(DeletionMode::Enabled));
+    let (command, answer) = answer_to_a_command(SUPERGROUP_ID, "an application");
+    service.schedule(&api.bot, &command, &answer, MessageGroup::Report, &LanguageCode::default()).await;
+    service.cancel_message(answer.chat.id, answer.id).await;
+
+    let before = scheduled_in(&db, SUPERGROUP_ID).await;
+    assert_eq!(before.len(), 1, "only the command is waiting");
+
+    service.count_as_warned(&press_under(&answer)).await;
+    assert_eq!(scheduled_in(&db, SUPERGROUP_ID).await, before, "nothing is hurried");
 }
 
 /// A command with no answer of its own goes after its group's delay, as long as the bot may delete
@@ -259,7 +293,7 @@ fn message(json: Value) -> Message {
 }
 
 /// A press on a button under `answer`.
-fn page_turn(answer: &Message) -> CallbackQuery {
+fn press_under(answer: &Message) -> CallbackQuery {
     let mut query = build_callback_query("top:page:1".to_owned());
     query.message = Some(MaybeInaccessibleMessage::Regular(Box::new(answer.clone())));
     query

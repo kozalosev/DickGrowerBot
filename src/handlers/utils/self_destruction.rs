@@ -262,6 +262,30 @@ impl SelfDestructionService {
             .unwrap_or_default()
     }
 
+    /// Counts the new text of the message as the warning, for one that says it is over: the message goes
+    /// after the warning's grace period, and the command behind it at the same time. A message that
+    /// was to be kept stays.
+    #[span(skip_all)]
+    pub async fn count_as_warned(&self, q: &CallbackQuery) {
+        let fire_after = Utc::now() + self.config.warning;
+        let message = q.message.as_ref().and_then(|message| message.regular_message());
+        let target = message.map(target_of)
+            .or_else(|| q.inline_message_id.clone().map(InlineMessageId::new).map(DeletionTarget::InlineMessage));
+        let Some(target) = target else {
+            return
+        };
+        let was_waiting = self.mark_warned(&target, fire_after).await;
+        if was_waiting && let Some(command) = message.and_then(|message| message.reply_to_message()) {
+            self.mark_warned(&target_of(command), fire_after).await;
+        }
+    }
+
+    async fn mark_warned(&self, target: &DeletionTarget, fire_after: DateTime<Utc>) -> bool {
+        self.deletions.mark_message_warned(target, fire_after).await
+            .inspect_err(|e| tracing::error!(error = flat!(e), "couldn't mark the message as warned"))
+            .unwrap_or_default()
+    }
+
     /// Calls off the self-destruction of an inline message that has become worth keeping — an
     /// application answered before it could expire.
     #[span(skip_all, fields(inline_message_id = %inline_message_id))]

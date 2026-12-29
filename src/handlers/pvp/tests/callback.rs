@@ -5,21 +5,21 @@ use serde_json::{json, Value};
 use sqlx::{Pool, Postgres};
 use teloxide::types::CallbackQueryId;
 use crate::config::AppConfig;
-use crate::domain::primitives::{Bet, Percentage};
+use crate::domain::primitives::{Bet, DisplayName, Percentage};
 use crate::domain::primitives::chat::{ChatIdKind, TelegramChatId};
 use crate::domain::primitives::chat::InlineMessageId;
 use crate::errors::flood::{FloodWaitAnswer, ShownIn};
 use crate::fake_telegram::FakeApi;
 use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
-use crate::metrics::FLOOD_WAIT_ANSWERS;
+use crate::metrics::{RejectionReason, FLOOD_WAIT_ANSWERS};
 use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
 use crate::handlers::utils::inline_message_id_of;
 use crate::repo::test::{count_scheduled_deletions, fresh_db, increment_of, length_of, repos, set_length, user_id};
-use crate::repo::test::{OPPONENT_NAME, OPPONENT_UID, UID};
+use crate::repo::test::{NAME, OPPONENT_NAME, OPPONENT_UID, UID};
 use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
-use super::super::shared::BattleCallbackData;
+use super::super::shared::{BattleAction, BattleCallbackData};
 use super::super::battle::BattleOutcome;
-use super::{offer_message, replay_unshown_result, show_battle_outcome};
+use super::{decide, offer_message, Offer, OfferPress, OfferState, Rejection};
 
 /// The id Telegram gives every message the bot sends.
 const MESSAGE_ID: i32 = 100;
@@ -91,6 +91,99 @@ async fn a_challenge_in_the_group_is_fought_on_its_message() {
     assert!(!is_going_away(&bot.db, MESSAGE_ID).await, "the fought challenge is still going away");
 }
 
+/// The initiator takes the challenge back: the message says so without buttons, no battle is fought,
+/// and the message goes at the end of the grace period with no warning. "Attack!" pressed on a screen
+/// that still shows it fights nothing.
+#[tokio::test]
+async fn a_withdrawn_challenge_goes_and_cant_be_fought() {
+    let bot = TestBot::start(going_away_config()).await;
+    bot.send(test_bot::message(Chat::Group, "/grow")).await;
+    seed_opponent(&bot.db).await;
+    let (accept, refuse) = post_challenge(&bot).await;
+    let stranger = test_bot::other_user(OPPONENT_UID, OPPONENT_NAME);
+
+    let answer = bot.send(test_bot::press_by(Chat::Group, MESSAGE_ID, &refuse, stranger.clone())).await;
+    assert_eq!(test_bot::methods(&answer), ["AnswerCallbackQuery"]);
+    assert_eq!(test_bot::alerts(&answer), [t!("inline.callback.errors.another_user", locale = "en")]);
+    assert_eq!(deletion_of_offer(&bot.db).await, Some(("created".to_owned(), 300)));
+
+    let answer = bot.send(test_bot::press_by(Chat::Group, MESSAGE_ID, &refuse, test_bot::sender(NAME))).await;
+    assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
+    assert_eq!(test_bot::edited_text(&answer), withdrawn_text());
+    assert!(answer[0].1["reply_markup"].is_null(), "the buttons are still there: {answer:?}");
+    assert!(test_bot::alerts(&answer).is_empty(), "{answer:?}");
+    assert_eq!(deletion_of_offer(&bot.db).await, Some(("warned".to_owned(), 15)));
+
+    tokio::time::sleep(Duration::from_millis(100)).await; // the lock is freed in a task of its own
+    let answer = bot.send(test_bot::press_by(Chat::Group, MESSAGE_ID, &accept, stranger)).await;
+    assert_eq!(test_bot::methods(&answer), ["AnswerCallbackQuery"]);
+    assert_eq!(test_bot::alerts(&answer), [t!("commands.pvp.errors.already_refused", locale = "en")]);
+    let lengths = (length_of(&bot.db, UID, GROUP_ID).await, length_of(&bot.db, OPPONENT_UID, GROUP_ID).await);
+    assert_eq!(lengths, (1, 10), "a withdrawn challenge was fought");
+}
+
+/// The one an offer is for may decline it, under an inline message too.
+#[tokio::test]
+async fn the_opponent_may_decline_an_offer() {
+    let bot = TestBot::start(going_away_config()).await;
+    schedule_offer(&bot.db).await;
+    let offer = BattleCallbackData::new(user_id(OPPONENT_UID), Bet::new(1), Some(user_id(UID)));
+
+    let answer = bot.send(test_bot::inline_press(&offer.refusal().to_data_string())).await;
+    assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
+    let name = DisplayName::new(NAME.to_owned()).escaped();
+    assert_eq!(test_bot::edited_text(&answer), t!("commands.pvp.results.declined", locale = "en", name = name));
+    assert_eq!(deletion_of_offer(&bot.db).await, Some(("warned".to_owned(), 15)));
+}
+
+/// Where offers are kept, a withdrawn one stays with its new text.
+#[tokio::test]
+async fn a_withdrawn_challenge_stays_where_offers_are_kept() {
+    let bot = TestBot::start(AppConfig::default()).await;
+    bot.send(test_bot::message(Chat::Group, "/grow")).await;
+    let (_, refuse) = post_challenge(&bot).await;
+
+    let answer = bot.send(test_bot::press_by(Chat::Group, MESSAGE_ID, &refuse, test_bot::sender(NAME))).await;
+    assert_eq!(test_bot::edited_text(&answer), withdrawn_text());
+    assert_eq!(count_scheduled_deletions(&bot.db).await, 0);
+}
+
+/// While Telegram refuses the edit, the offer still shows its buttons, so it stands.
+#[tokio::test]
+async fn a_refusal_telegram_wont_show_leaves_the_offer() {
+    let telegram = |method: &str, body: &Value| match body["text"].as_str() {
+        Some(text) if method == "EditMessageText" && text == withdrawn_text() => flood_waited_edits(method),
+        _ => test_bot::default_answer(method, body),
+    };
+    let bot = TestBot::answering(going_away_config(), telegram).await;
+    bot.send(test_bot::message(Chat::Group, "/grow")).await;
+    seed_opponent(&bot.db).await;
+    let (accept, refuse) = post_challenge(&bot).await;
+
+    let answer = bot.send(test_bot::press_by(Chat::Group, MESSAGE_ID, &refuse, test_bot::sender(NAME))).await;
+    assert_eq!(test_bot::alerts(&answer), [t!("errors.flood_wait", locale = "en", seconds = 23)]);
+    assert_eq!(deletion_of_offer(&bot.db).await, Some(("created".to_owned(), 300)));
+
+    tokio::time::sleep(Duration::from_millis(100)).await; // the lock is freed in a task of its own
+    let acceptor = test_bot::other_user(OPPONENT_UID, OPPONENT_NAME);
+    let answer = bot.send(test_bot::press_by(Chat::Group, MESSAGE_ID, &accept, acceptor)).await;
+    assert_eq!(test_bot::methods(&answer), ["EditMessageText", "AnswerCallbackQuery"]);
+    assert_ne!(length_of(&bot.db, UID, GROUP_ID).await, 1, "the battle wasn't fought");
+}
+
+/// A battle that was fought can't be called off: the press shows its result.
+#[tokio::test]
+async fn a_refusal_after_an_unshown_battle_shows_its_result() {
+    let bot = TestBot::start(going_away_config()).await;
+    let target = DeletionTarget::InlineMessage(InlineMessageId::new(inline_message_id_of(GROUP_ID)));
+    repos(&bot.db).unshown_battles.store(&target, &battle_result())
+        .await.expect("couldn't store the result");
+
+    let offer = BattleCallbackData::new(user_id(UID), Bet::new(1), None);
+    let answer = bot.send(test_bot::inline_press(&offer.refusal().to_data_string())).await;
+    assert_eq!(test_bot::edited_text(&answer), battle_result().text);
+}
+
 #[tokio::test]
 async fn a_result_telegram_wont_show_is_remembered_and_told_in_an_alert() {
     let api = FakeApi::start(flood_waited_edits).await;
@@ -98,7 +191,7 @@ async fn a_result_telegram_wont_show_is_remembered_and_told_in_an_alert() {
     let before = FLOOD_WAIT_ANSWERS.count(FloodWaitAnswer::ResultAlert);
 
     let outcome = BattleOutcome::Fought(battle_result());
-    let shown = show_battle_outcome(&api.bot, &query(), &unshown_battles, Some(&target()), outcome)
+    let shown = offer(&api).show_outcome(&unshown_battles, outcome)
         .await.expect("couldn't show the outcome");
 
     assert_eq!(shown, ShownIn::Answer);
@@ -118,7 +211,7 @@ async fn a_result_on_its_message_is_not_remembered() {
     let unshown_battles = UnshownBattleResults::new(fresh_db().await);
 
     let outcome = BattleOutcome::Fought(battle_result());
-    let shown = show_battle_outcome(&api.bot, &query(), &unshown_battles, Some(&target()), outcome)
+    let shown = offer(&api).show_outcome(&unshown_battles, outcome)
         .await.expect("couldn't show the outcome");
 
     assert_eq!(shown, ShownIn::Message);
@@ -136,7 +229,7 @@ async fn a_later_press_still_refused_tells_the_result_in_a_notification() {
         .await.expect("couldn't store the result");
     let before = FLOOD_WAIT_ANSWERS.count(FloodWaitAnswer::ResultNotification);
 
-    let shown = replay_unshown_result(&api.bot, &query(), &unshown_battles, &target(), battle_result())
+    let shown = offer(&api).replay(&unshown_battles, battle_result())
         .await.expect("couldn't replay the result");
 
     assert_eq!(shown, ShownIn::Answer);
@@ -159,7 +252,7 @@ async fn a_later_press_shows_the_result_and_forgets_it() {
         .await.expect("couldn't store the result");
     let before = FLOOD_WAIT_ANSWERS.count(FloodWaitAnswer::ResultShownLater);
 
-    let shown = replay_unshown_result(&api.bot, &query(), &unshown_battles, &target(), battle_result())
+    let shown = offer(&api).replay(&unshown_battles, battle_result())
         .await.expect("couldn't replay the result");
 
     assert_eq!(shown, ShownIn::Message);
@@ -183,7 +276,7 @@ async fn a_battle_that_wasnt_fought_is_never_remembered() {
 
     let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
     let outcome = BattleOutcome::InitiatorShort("the initiator is short".to_owned());
-    let shown = show_battle_outcome(&api.bot, &query(), &unshown_battles, Some(&target()), outcome)
+    let shown = offer(&api).show_outcome(&unshown_battles, outcome)
         .await.expect("couldn't show the outcome");
     assert_eq!(shown, ShownIn::Message);
     let edit = api.body_of("EditMessageText").expect("the offer wasn't edited");
@@ -191,7 +284,7 @@ async fn a_battle_that_wasnt_fought_is_never_remembered() {
 
     let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
     let outcome = BattleOutcome::AcceptorShort("you are short".to_owned());
-    let shown = show_battle_outcome(&api.bot, &query(), &unshown_battles, Some(&target()), outcome)
+    let shown = offer(&api).show_outcome(&unshown_battles, outcome)
         .await.expect("couldn't show the outcome");
     assert_eq!(shown, ShownIn::Answer);
     assert_eq!(api.methods(), ["AnswerCallbackQuery"]);
@@ -202,6 +295,59 @@ async fn a_battle_that_wasnt_fought_is_never_remembered() {
     let remembered = unshown_battles.get(&target())
         .await.expect("couldn't read the unshown result");
     assert_eq!(remembered, None);
+}
+
+/// Either button of a refused offer is rejected, and shows the result of a fought battle; only an offer
+/// that stands is up to the button.
+#[test]
+fn the_state_of_an_offer_goes_before_its_button() {
+    let refused = || OfferPress::Rejected(
+        Rejection::new(RejectionReason::Withdrawn, "commands.pvp.errors.already_refused"));
+    let replay = || OfferPress::Replay(battle_result());
+    let cases = [
+        (true, None, refused(), refused()),
+        (true, Some(battle_result()), refused(), refused()),
+        (false, Some(battle_result()), replay(), replay()),
+        (false, None, OfferPress::Fight, OfferPress::Refuse),
+    ];
+    for (refused, unshown, on_accept, on_refuse) in cases {
+        let state = || OfferState { refused, unshown: unshown.clone() };
+        assert_eq!(decide(BattleAction::Accept, state()), on_accept);
+        assert_eq!(decide(BattleAction::Refuse, state()), on_refuse);
+    }
+}
+
+/// Offers go after 5 minutes, and a refused one after 15 seconds.
+fn going_away_config() -> AppConfig {
+    let mut config = AppConfig::default();
+    config.self_destruction.application = Duration::from_mins(5);
+    config.self_destruction.warning = Duration::from_secs(15);
+    config
+}
+
+/// Posts a challenge in the group and returns the data of its buttons, to accept it and to refuse.
+async fn post_challenge(bot: &TestBot) -> (String, String) {
+    let challenge = bot.send(test_bot::message(Chat::Group, "/pvp 1")).await;
+    let data = |button: usize| challenge[0].1["reply_markup"]["inline_keyboard"][0][button]["callback_data"]
+        .as_str().expect("a challenge without a button")
+        .to_owned();
+    (data(0), data(1))
+}
+
+fn withdrawn_text() -> String {
+    let name = DisplayName::new(NAME.to_owned()).escaped();
+    t!("commands.pvp.results.withdrawn", locale = "en", name = name).into_owned()
+}
+
+/// The state of the offer's deletion and in how many seconds it comes, to the nearest 5.
+async fn deletion_of_offer(db: &Pool<Postgres>) -> Option<(String, i64)> {
+    sqlx::query!(
+            r#"SELECT state::text AS "state!",
+                    (round(EXTRACT(EPOCH FROM fire_after - now()) / 5) * 5)::bigint AS "seconds!"
+                FROM Scheduled_Message_Deletions WHERE message_kind <> 'command'"#)
+        .fetch_optional(db)
+        .await.expect("couldn't read the offer's deletion")
+        .map(|row| (row.state, row.seconds))
 }
 
 /// The opponent, with 10 cm in the group.
@@ -242,6 +388,10 @@ fn flood_waited_edits(method: &str) -> Value {
         }),
         _ => json!({ "ok": true, "result": true }),
     }
+}
+
+fn offer(api: &FakeApi) -> Offer {
+    Offer::new(api.bot.clone(), query())
 }
 
 fn query() -> teloxide::types::CallbackQuery {

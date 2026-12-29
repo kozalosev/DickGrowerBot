@@ -2,7 +2,6 @@
 #[path = "tests/inline.rs"]
 mod tests;
 
-use std::borrow::Cow;
 use anyhow::{anyhow, Context};
 use rust_i18n::t;
 use teloxide::payloads::{AnswerInlineQuerySetters, EditMessageTextInlineSetters};
@@ -15,18 +14,17 @@ use teloxide::utils::command::BotCommands as _;
 use teloxide::utils::html;
 use crate::metrics;
 use crate::config::{AppConfig, BattlesFeatureToggles, FeatureToggles, MessageGroup, ThrottledBot};
-use crate::domain::primitives::{Bet, CharCount, DisplayName, LanguageCode, UserId, Username};
+use crate::domain::primitives::{Bet, CharCount, DisplayName, LanguageCode, LocalizedText, TrKey, UserId, Username};
 use crate::domain::primitives::chat::{ChatIdKind, InlineMessageId};
 use crate::errors::moot::IgnoreMoot;
 use crate::errors::unreachable::is_failure;
 use crate::handlers::{utils, HandlerDeps, HandlerResult};
 use crate::handlers::utils::SelfDestructionService;
-use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
 use crate::metrics::RejectionReason;
 use crate::repo::Repositories;
 use crate::instrumentation::{autometrics, span};
 use super::command::BattleCommands;
-use super::shared::{is_centimeters, with_ascii_digits, without_centimeters, BattleCallbackData, Digits};
+use super::shared::{is_centimeters, offer_buttons, with_ascii_digits, without_centimeters, Digits};
 
 /// How the `/start` parameter of the button shown instead of a refused inline offer begins. The
 /// reason of the refusal follows it.
@@ -80,11 +78,9 @@ pub fn build_inline_keyboard_article_result(
 
     let texts = OfferTexts::new(lang_code, name, bet, opponent.map(|o| &o.username));
     let content = InputMessageContent::Text(InputMessageContentText::new(texts.text).parse_mode(ParseMode::Html));
-    let btn_data = BattleCallbackData::new(uid, bet, opponent.map(|p| p.uid)).to_data_string();
+    let buttons = offer_buttons(uid, bet, opponent.map(|p| p.uid), lang_code);
     InlineQueryResultArticle::new(OFFER_RESULT_ID, texts.title, content)
-        .reply_markup(InlineKeyboardMarkup::new([[
-            InlineKeyboardButton::callback(texts.button, btn_data)
-        ]]))
+        .reply_markup(InlineKeyboardMarkup::new([buttons.iter().map(InlineKeyboardButton::from)]))
         .into()
 }
 
@@ -222,11 +218,10 @@ async fn refuse_offer(
     Ok(())
 }
 
-/// What an inline offer says: its entry in the list of results, the message posted and its button.
+/// What an inline offer says: its entry in the list of results and the message posted.
 struct OfferTexts<'a> {
-    title: Cow<'a, str>,
-    text: Cow<'a, str>,
-    button: Cow<'a, str>,
+    title: LocalizedText,
+    text: LocalizedText,
 
     lang_code: &'a LanguageCode,
 }
@@ -248,14 +243,13 @@ impl<'a> OfferTexts<'a> {
         Self {
             title,
             text,
-            button: t!("commands.pvp.button", locale = lang_code),
 
             lang_code,
         }
     }
 
     /// What the offer turns into when it can't stand. Only a refusal needs it.
-    fn refusal(&self, refusal: &PostedOfferRefusal) -> Cow<'a, str> {
+    fn refusal(&self, refusal: &PostedOfferRefusal) -> LocalizedText {
         use PostedOfferRefusal::*;
         match refusal {
             InitiatorShort => t!("commands.pvp.errors.not_enough.initiator", locale = self.lang_code),
@@ -316,7 +310,7 @@ enum InlineRefusal {
 
 impl InlineRefusal {
     /// The reasons a refusal may carry to `/start`, and what `/start` explains for each.
-    const REASONS: [(RejectionReason, &str); 2] = [
+    const REASONS: [(RejectionReason, TrKey); 2] = [
         (RejectionReason::NotFound, "commands.pvp.inline_refusals.not_found"),
         (RejectionReason::SamePerson, "commands.pvp.inline_refusals.same_person"),
     ];

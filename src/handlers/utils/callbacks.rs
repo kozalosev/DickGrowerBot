@@ -35,7 +35,7 @@ pub enum InvalidCallbackData {
 }
 
 /// Type for new fields which is not present in old messages.
-#[derive(Display)]
+#[derive(Clone, Display)]
 pub enum NewLayoutValue<T> {
     Some(T),
 

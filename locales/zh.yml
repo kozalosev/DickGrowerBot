@@ -149,7 +149,10 @@ commands:
         text: "<b>胜利者</b>的胜率 — <b>%{winner_win_rate}</b>。\n他当前的连胜 — <b>%{winner_win_streak}</b>，最大连胜 — <b>%{winner_win_streak_max}</b>。\n<b>失败者</b>的胜率 — <b>%{loser_win_rate}</b>。"
         lost_win_streak: "<b>%{lost_win_streak}</b> 连胜被终结了。"
       withheld: "<b>%{payout} 厘米</b> 从胜利者那里被扣留以偿还贷款。"
+      withdrawn: "<b>%{name}</b> 怂了，撤回了挑战！"
+      declined: "<b>%{name}</b> 怂了，拒绝了挑战！"
     button: "斗鸡！"
+    refuse_button: "我怂了"
     inline_refusals:
       not_found: "我不认识用这个用户名的人。只能挑战已经在某个聊天里和我玩过的人。检查一下有没有拼错。"
       same_person: "你不能和自己斗鸡！在赌注后面写上对手的用户名。"
@@ -167,6 +170,7 @@ commands:
       unknown_player: "我不认识 %{username}"
       invalid_opponent: "只能挑战玩家，不能挑战机器人或频道。"
       battle_already_in_progress: "已经在斗鸡！结果立等可取"
+      already_refused: "这个挑战已经取消了！"
   stats:
     description: "统计"
     length: "长度: <b>%{length}</b>\n在排行榜上的位置: <b>%{pos}</b>"

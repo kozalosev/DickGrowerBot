@@ -416,6 +416,42 @@ async fn an_extension_never_brings_the_deletion_forward() {
     assert!(claimed.is_empty(), "the lease still holds: {claimed:?}");
 }
 
+/// A message marked as warned goes at the new moment. One already dealt with, or never
+/// scheduled, isn't touched.
+#[tokio::test]
+async fn only_a_waiting_message_is_marked_warned() {
+    let db = fresh_db().await;
+    let repo = ScheduledDeletions::new(db.clone());
+    let inline = DeletionTarget::InlineMessage(InlineMessageId::new("AgAAAOEcAABzXwsRJ0Cs2A".to_owned()));
+    let later = |target, kind| NewDeletion { fire_after: Utc::now() + Duration::from_mins(10), ..due(target, kind) };
+    repo.schedule(&[
+        later(chat_message(1), MessageKind::Reply),
+        later(inline.clone(), MessageKind::Inline),
+        later(chat_message(2), MessageKind::Reply),
+        due(chat_message(3), MessageKind::Reply),
+    ]).await.expect("couldn't schedule the deletions");
+    let claimed = repo.claim_due(Limit::new(10), far_future())
+        .await.expect("couldn't claim the deletion");
+    repo.finish(claimed[0].id, DeletionState::Removed)
+        .await.expect("couldn't finish the deletion");
+
+    let mark = async |target| repo.mark_message_warned(&target, Utc::now() - Duration::from_secs(1))
+        .await.expect("couldn't mark the message as warned");
+    assert!(mark(chat_message(1)).await);
+    assert!(mark(inline.clone()).await);
+    assert!(!mark(chat_message(3)).await, "a finished row isn't waiting");
+    assert!(!mark(chat_message(4)).await, "a message never scheduled is kept");
+
+    let claimed = repo.claim_due(Limit::new(10), far_future())
+        .await.expect("couldn't claim the deletions");
+    assert_eq!(claimed.len(), 2, "{claimed:?}");
+    for deletion in claimed {
+        assert!([chat_message(1), inline.clone()].contains(&deletion.target), "{deletion:?}");
+        assert_eq!(deletion.state, DeletionState::Warned);
+    }
+    assert_eq!(finished_states(&db).await, vec![("removed".to_owned(), 1)]);
+}
+
 /// However long the paging goes on, the message goes while Telegram still lets the bot delete it.
 #[tokio::test]
 async fn an_extension_stops_at_47_hours() {

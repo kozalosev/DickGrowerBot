@@ -57,7 +57,7 @@ pub use info::InfoCommands;
 use crate::errors::handler::HandlerError;
 use crate::errors::moot::IgnoreMoot;
 use crate::config::{AppConfig, MessageGroup, ThrottledBot};
-use crate::domain::primitives::LanguageCode;
+use crate::domain::primitives::{LanguageCode, TrKey};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, NoCallbackData};
 use crate::handlers::utils::SelfDestructionService;
 use crate::repo;
@@ -116,6 +116,12 @@ pub struct CallbackButton<D: CallbackDataWithPrefix> {
     data: D,
 }
 
+impl <D: CallbackDataWithPrefix> From<&CallbackButton<D>> for InlineKeyboardButton {
+    fn from(button: &CallbackButton<D>) -> Self {
+        Self::callback(button.title.clone(), button.data.to_data_string())
+    }
+}
+
 #[derive(Constructor)]
 pub struct LinkButton {
     title: String,
@@ -135,7 +141,7 @@ impl <D: CallbackDataWithPrefix> HandlerImplResult<D> {
         match self {
             HandlerImplResult::WithKeyboard { buttons, .. } => {
                 let buttons = buttons.iter()
-                    .map(|btn| InlineKeyboardButton::callback(btn.title.clone(), btn.data.to_data_string()));
+                    .map(InlineKeyboardButton::from);
                 let keyboard = InlineKeyboardMarkup::new([buttons]);
                 Some(keyboard)
             }
@@ -210,7 +216,7 @@ macro_rules! reply_html_ephemeral {
     }};
 }
 
-pub async fn send_error_callback_answer(bot: ThrottledBot, query: CallbackQuery, tr_key: &str) -> HandlerResult {
+pub async fn send_error_callback_answer(bot: ThrottledBot, query: CallbackQuery, tr_key: TrKey) -> HandlerResult {
     let lang_code = LanguageCode::from_user(&query.from);
     bot.answer_callback_query(query.id)
         .show_alert(true)

@@ -2,7 +2,6 @@
 #[path = "tests/cleanup.rs"]
 mod tests;
 
-use std::borrow::Cow;
 use std::time::Duration;
 use std::vec as row;
 use anyhow::anyhow;
@@ -21,7 +20,7 @@ use crate::{check_invoked_by_owner_and_get_answer_params, reply_html, reply_html
 use crate::cleanup::CleanupPolicy;
 use crate::config::{DeletionMode, MessageGroup, SelfDestructionConfig, ThrottledBot};
 use crate::domain::objects::ChatCleanupSettings;
-use crate::domain::primitives::{DelayMinutes, LanguageCode};
+use crate::domain::primitives::{DelayMinutes, LanguageCode, LocalizedText};
 use crate::domain::primitives::chat::ChatIdPartiality;
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin};
@@ -269,7 +268,7 @@ fn group_label(name: &str, delay: Option<Duration>, lang_code: &LanguageCode) ->
 
 /// A delay as an admin reads it: whole hours where it divides, minutes otherwise. The list is
 /// written in minutes, so an hour would otherwise appear on a button as "60 min".
-fn format_delay(delay: Duration, lang_code: &LanguageCode) -> Cow<'static, str> {
+fn format_delay(delay: Duration, lang_code: &LanguageCode) -> LocalizedText {
     let minutes = delay.as_secs() / 60;
     if minutes >= 60 && minutes.is_multiple_of(60) {
         t!("commands.cleanup.delays.hours", locale = lang_code, count = minutes / 60)

@@ -149,7 +149,10 @@ commands:
         text: "Tasso di vittoria del <b>vincitore</b> — <b>%{winner_win_rate}</b>.\nLa sua serie di vittorie attuale — <b>%{winner_win_streak}</b>, serie di vittorie massima — <b>%{winner_win_streak_max}</b>.\nTasso di vittoria del <b>perdente</b> — <b>%{loser_win_rate}</b>."
         lost_win_streak: "La serie di <b>%{lost_win_streak}</b> vittorie di fila è stata persa."
       withheld: "<b>%{payout} cm</b> sono stati trattenuti dal vincitore per pagare il debito."
+      withdrawn: "<b>%{name}</b> si è tirato indietro e ha ritirato la sfida!"
+      declined: "<b>%{name}</b> si è tirato indietro e ha rifiutato la sfida!"
     button: "Attacca!"
+    refuse_button: "Mi tiro indietro"
     inline_refusals:
       not_found: "Non conosco nessuno con questo username. Si può sfidare solo chi ha già giocato con me in qualche gruppo. Controlla che non ci siano errori di battitura."
       same_person: "Non puoi sfidarti da solo! Scrivi lo username del tuo avversario dopo la scommessa."
@@ -167,6 +170,7 @@ commands:
       unknown_player: "Non conosco %{username}"
       invalid_opponent: "Si può sfidare solo un giocatore, non un bot o un canale."
       battle_already_in_progress: "La battaglia è già in corso! Il messaggio verrà aggiornato in un momento…"
+      already_refused: "Questa sfida è stata annullata!"
   stats:
     description: "Statistiche"
     length: "Lunghezza: <b>%{length}</b>\nPosizione in classifica: <b>%{pos}</b>"

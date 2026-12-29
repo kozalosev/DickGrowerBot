@@ -2,7 +2,6 @@
 #[path = "tests/mentions.rs"]
 mod tests;
 
-use std::borrow::Cow;
 use anyhow::anyhow;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
@@ -15,7 +14,7 @@ use crate::commands::{CommandToggles, MenuScope, PublishedCommands};
 use crate::config::ThrottledBot;
 use crate::metrics::RejectionReason;
 use crate::config::MessageGroup::Notice;
-use crate::domain::primitives::{LanguageCode, UserId};
+use crate::domain::primitives::{LanguageCode, LocalizedText, UserId};
 use crate::domain::primitives::chat::ChatIdKind;
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, get_full_name, get_username};
@@ -108,7 +107,7 @@ pub async fn mentions_callback_handler(bot: ThrottledBot, query: CallbackQuery, 
     Ok(())
 }
 
-fn render_state(enabled: bool, lang_code: &LanguageCode) -> Cow<'static, str> {
+fn render_state(enabled: bool, lang_code: &LanguageCode) -> LocalizedText {
     let key = if enabled { "commands.mentions.enabled" } else { "commands.mentions.disabled" };
     t!(key, locale = lang_code)
 }

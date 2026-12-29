@@ -2,7 +2,6 @@
 #[path = "tests/loan.rs"]
 mod tests;
 
-use std::borrow::Cow;
 use anyhow::anyhow;
 use derive_more::Display;
 use rust_i18n::t;
@@ -19,7 +18,7 @@ use crate::metrics::RejectionReason;
 use crate::{check_invoked_by_owner_and_get_answer_params, metrics, reply_html_ephemeral, repo};
 use crate::config::{AppConfig, MessageGroup};
 use crate::domain::objects::Loan;
-use crate::domain::primitives::{Debt, FloatPercentage, LanguageCode, PayoutRatio, UserId as DomainUserId};
+use crate::domain::primitives::{Debt, FloatPercentage, LanguageCode, LocalizedText, PayoutRatio, UserId as DomainUserId};
 use domain_types::literal;
 use crate::domain::primitives::chat::{ChatIdPartiality, InlineMessageId};
 use crate::errors::flat::flat;
@@ -226,7 +225,7 @@ fn left_to_pay(debt: Debt, lang_code: &LanguageCode) -> String {
     t!("commands.loan.debt", locale = lang_code, debt = debt).into_owned()
 }
 
-fn borrow_result_to_text(borrow_result: repo::BorrowResult, lang_code: &LanguageCode) -> Cow<'static, str> {
+fn borrow_result_to_text(borrow_result: repo::BorrowResult, lang_code: &LanguageCode) -> LocalizedText {
     match borrow_result {
         repo::BorrowResult::Granted => {
             metrics::CMD_LOAN_COUNTER.finished.inc();

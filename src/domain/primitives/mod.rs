@@ -11,6 +11,7 @@ pub_use_modules!(
     username,
     ratio,
     langcode,
+    localization,
     debt,
     numbers,
     length,

@@ -5,6 +5,7 @@ use crate::config::MessageGroup;
 use crate::domain::primitives::{AttemptsCount, Count, LanguageCode, Limit, ScheduledDeletionId};
 use crate::domain::primitives::chat::{InlineMessageId, TelegramChatId, TelegramMessageId};
 use crate::errors::flat::flat;
+use crate::repo::at_most_one_row_updated;
 use crate::repository;
 use crate::instrumentation::{autometrics, span};
 
@@ -393,6 +394,27 @@ repository!(ScheduledDeletions,
             Some(false) => Keeping::TooLate,
             None => Keeping::NotFound,
         })
+    },
+
+    /// Like [`Self::mark_warned`], for a message known by its address and not by its row. Says whether
+    /// the message was waiting for its deletion at all.
+    #[autometrics]
+    #[span(skip_all, fields(target = ?target, fire_after = %fire_after))]
+    pub async fn mark_message_warned(
+        &self,
+        target: &DeletionTarget,
+        fire_after: DateTime<Utc>,
+    ) -> anyhow::Result<bool> {
+        let (chat_id, message_id, inline_message_id) = target.columns();
+        sqlx::query!(
+            "UPDATE Scheduled_Message_Deletions SET state = 'warned', fire_after = $4, timed_out = false
+                WHERE ((chat_id = $1 AND message_id = $2) OR inline_message_id = $3) AND finished_at IS NULL",
+                chat_id as Option<TelegramChatId>, message_id as Option<TelegramMessageId>,
+                inline_message_id as Option<InlineMessageId>, fire_after)
+            .execute(&self.pool)
+            .await
+            .context("couldn't mark the deletion of a message as warned")
+            .and_then(at_most_one_row_updated)
     },
 
     /// Leaves the row behind in a terminal state instead of dropping it, so that what the worker

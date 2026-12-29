@@ -1,8 +1,6 @@
 ---
 paths:
   - "src/handlers/pvp/**"
-  - "src/handlers/utils/locks.rs"
-  - "src/handlers/utils/tests/locks.rs"
   - "src/repo/unshown_battles.rs"
   - "migrations/55_unshown-battle-results.sql"
 ---
@@ -132,6 +130,32 @@ check.
 `PVP_CHECK_ACCEPTOR_LENGTH` also checks the opponent then: an offer they couldn't accept turns into
 `not_enough.opponent`, counted as `not_enough_acceptor`. The check at the press stays, and it refuses
 someone with no dick in the chat whatever the settings.
+
+## Calling an offer off
+
+The second button under an offer, `/pvp` or inline, calls it off. The initiator withdraws the offer,
+and the opponent it is aimed at may decline it, each with a text of their own (`results.withdrawn`,
+`results.declined`); anyone else gets the `another_user` alert. The message loses its buttons and
+goes `MSG_SELFDESTRUCT_WARNING` later, if it was going to go at all (`SelfDestructionService::count_as_warned`,
+see `self-destruction.md`). It is the user's own decision, so it isn't counted as a rejection.
+
+The button's data is the offer's with one part more,
+`pvp:<initiator>:<bet>:<timestamp>:<opponent or nothing>:x` (`BattleCallbackData::refusal`). Data
+without the mark is the button that accepts.
+
+* **A press is decided first and carried out after.** Who pressed is checked before the lock, so a
+  stranger's press doesn't hold it. Then the offer's state is loaded, and `decide` picks one
+  `OfferPress` from it and the button, with no database or Telegram.
+* **Both buttons take one lock**, keyed by what they share (`offer_key`), so an offer can't be fought
+  and called off at once.
+* **A refused message is remembered for `PVP_LOCK_TIME`** (`BattleLocks::remember_refusal`). A screen
+  that hasn't updated yet still shows "Attack!", and that press must not fight a withdrawn offer: it
+  gets `already_refused`, counted as `withdrawn`. The key is the message and not the offer, because
+  Telegram caches the inline results and may post the same data again as a new offer.
+* **A fought battle can't be called off.** If its result couldn't be shown (see below), either button
+  shows it.
+* **A refusal Telegram won't show didn't happen.** After a flood wait on the edit the offer still has
+  its buttons, so it stands, and the user is told to wait.
 
 ## A result that couldn't be shown
 

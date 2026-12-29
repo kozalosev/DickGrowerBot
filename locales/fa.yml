@@ -149,7 +149,10 @@ commands:
         text: "نرخ برد <b>winner</b> — <b>%{winner_win_rate}</b>.\nسری بردهای فعلیش — <b>%{winner_win_streak}</b> و بیشترین سری برد — <b>%{winner_win_streak_max}</b>.\nنرخ برد <b>loser</b> — <b>%{loser_win_rate}</b>."
         lost_win_streak: "سری پیروزی‌های <b>%{lost_win_streak}</b> تا به حال شکسته شد."
       withheld: "<b>%{payout} سانت</b> از برد به‌عنوان پرداخت قرض از برنده نگه داشته شد."
+      withdrawn: "<b>%{name}</b> جا زد و چالشش رو پس گرفت!"
+      declined: "<b>%{name}</b> جا زد و چالش رو قبول نکرد!"
     button: "کیرشو قطع کن!"
+    refuse_button: "بی‌خیال"
     inline_refusals:
       not_found: "کسی با این یوزرنیم رو نمی‌شناسم. فقط کسی رو می‌شه به چالش کشید که قبلاً توی یه چتی با من بازی کرده. ببین غلط تایپی نداشته باشه."
       same_person: "نمی‌تونی با خودت مبارزه کنی! یوزرنیم حریفت رو بعد از شرط بنویس."
@@ -167,6 +170,7 @@ commands:
       unknown_player: "%{username} رو نمی‌شناسم"
       invalid_opponent: "فقط می‌شه یه بازیکن رو به چالش کشید، نه ربات یا کانال."
       battle_already_in_progress: "مبارزه در حال انجامه! پیام به‌زودی آپدیت میشه…"
+      already_refused: "این چالش لغو شده!"
   stats:
     description: "آمار"
     length: "طول: <b>%{length}</b>\nرتبه در جدول: <b>%{pos}</b>"
