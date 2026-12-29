@@ -20,12 +20,11 @@ use crate::{check_invoked_by_owner_and_get_answer_params, reply_html, reply_html
 use crate::cleanup::CleanupPolicy;
 use crate::config::{DeletionMode, MessageGroup, SelfDestructionConfig, ThrottledBot};
 use crate::domain::objects::ChatCleanupSettings;
-use crate::domain::primitives::{DelayMinutes, LanguageCode};
+use crate::domain::primitives::{DelayMinutes, LanguageCode, LocalizedText};
 use crate::domain::primitives::chat::ChatIdPartiality;
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, EditMessageReqParamsKind, InvalidCallbackData, InvalidCallbackDataBuilder};
-use crate::localization::LocalizedText;
 use crate::metrics;
 use crate::instrumentation::{autometrics, span};
 

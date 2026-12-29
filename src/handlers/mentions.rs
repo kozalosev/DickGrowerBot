@@ -14,12 +14,11 @@ use crate::commands::{CommandToggles, MenuScope, PublishedCommands};
 use crate::config::ThrottledBot;
 use crate::metrics::RejectionReason;
 use crate::config::MessageGroup::Notice;
-use crate::domain::primitives::{LanguageCode, UserId};
+use crate::domain::primitives::{LanguageCode, LocalizedText, UserId};
 use crate::domain::primitives::chat::ChatIdKind;
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, get_full_name, get_username};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
-use crate::localization::LocalizedText;
 use crate::{metrics, reply_html, reply_html_ephemeral};
 use crate::instrumentation::{autometrics, span};
 

@@ -9,13 +9,12 @@ use rust_i18n::t;
 use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup};
 use crate::errors::unreachable::is_failure;
 use crate::config::{AppConfig, MessageGroup, ThrottledBot};
-use crate::domain::primitives::{CharCount, LanguageCode, Limit, Offset, Page};
+use crate::domain::primitives::{CharCount, LanguageCode, Limit, Offset, Page, TrKey};
 use crate::domain::primitives::chat::{ChatIdKind, InternalChatId};
 use crate::handlers::{answer_callback_feature_disabled, send_error_callback_answer, FromRefs, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, days_word_ru, PageTurn};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::handlers::mentions::MentionsCallbackData;
-use crate::localization::TrKey;
 use crate::repo::{AdjacentDates, RecentShrink, Repositories};
 use crate::instrumentation::{autometrics, span};
 

@@ -18,7 +18,7 @@ use crate::metrics::RejectionReason;
 use crate::{check_invoked_by_owner_and_get_answer_params, metrics, reply_html_ephemeral, repo};
 use crate::config::{AppConfig, MessageGroup};
 use crate::domain::objects::Loan;
-use crate::domain::primitives::{Debt, FloatPercentage, LanguageCode, PayoutRatio, UserId as DomainUserId};
+use crate::domain::primitives::{Debt, FloatPercentage, LanguageCode, LocalizedText, PayoutRatio, UserId as DomainUserId};
 use domain_types::literal;
 use crate::domain::primitives::chat::{ChatIdPartiality, InlineMessageId};
 use crate::errors::flat::flat;
@@ -27,7 +27,6 @@ use crate::handlers::{CallbackButton, FromRefs, HandlerDeps, HandlerImplResult, 
 use crate::handlers::utils::try_resolve_chat_id;
 use crate::handlers::utils::callbacks;
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackDataBuilder};
-use crate::localization::LocalizedText;
 use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]

@@ -10,7 +10,7 @@ use teloxide::requests::Requester;
 use teloxide::types::{CallbackQuery, UserId as TeloxideUserId};
 use crate::metrics;
 use crate::config::ThrottledBot;
-use crate::domain::primitives::LanguageCode;
+use crate::domain::primitives::{LanguageCode, LocalizedText, TrKey};
 use crate::domain::primitives::chat::{ChatIdPartiality, InlineMessageId, TelegramChatId, TelegramMessageId};
 use crate::errors::flat::flat;
 use crate::errors::flood::{FallBackToAlert, FloodWaitAnswer, ShownIn};
@@ -20,7 +20,6 @@ use crate::handlers::{send_error_callback_answer, utils, HandlerDeps, HandlerRes
 use crate::handlers::utils::callbacks;
 use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
 use crate::handlers::utils::SelfDestructionService;
-use crate::localization::{LocalizedText, TrKey};
 use crate::metrics::RejectionReason;
 use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
 use crate::instrumentation::{autometrics, span};

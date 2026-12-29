@@ -88,8 +88,7 @@ pub fn days_word_ru(n: DaysCount) -> &'static str {
 pub mod date {
     use chrono::{DateTime, Duration, Timelike, Utc};
     use rust_i18n::t;
-    use crate::domain::primitives::LanguageCode;
-    use crate::localization::LocalizedText;
+    use crate::domain::primitives::{LanguageCode, LocalizedText};
 
     fn now_utc() -> DateTime<Utc> {
         if cfg!(test) {
