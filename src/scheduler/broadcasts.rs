@@ -22,9 +22,13 @@ use crate::handlers::shrink::{build_shrink_keyboard, shrinks_page_for_internal_c
 use crate::metrics;
 use crate::repo::{BroadcastState, Repositories, ScheduledBroadcast};
 use super::{backoff, never_reached_telegram};
+use super::pacer::Pacer;
 use crate::topics::TopicPolicy;
 use crate::users::LanguageService;
 use crate::instrumentation::{autometrics, span};
+
+/// A summary is one message.
+pub(super) const REQUESTS_PER_SUMMARY: u64 = 1;
 
 /// Keyed by chat, because what is cached is which language that chat's players speak.
 #[derive(derive_more::Display)]
@@ -37,6 +41,7 @@ impl CacheKey for BroadcastLanguageKey {}
 #[derive(Clone, Copy)]
 pub struct BroadcastDeps<'a> {
     pub bot: &'a ThrottledBot,
+    pub pacer: &'a Pacer,
     pub repos: &'a Repositories,
     pub language_service: &'a LanguageService,
     pub topics: &'a TopicPolicy,
@@ -64,8 +69,9 @@ enum Outcome {
 #[span(skip_all)]
 pub async fn run_pending_broadcasts(deps: BroadcastDeps<'_>) -> anyhow::Result<()> {
     let config = &deps.config.regular_shrink.broadcast;
+    let lease = deps.pacer.lease(config.batch_size, REQUESTS_PER_SUMMARY, config.lease);
     let due = deps.repos.broadcasts
-        .claim_due(config.batch_size, Utc::now() + config.lease)
+        .claim_due(config.batch_size, Utc::now() + lease)
         .await?;
     // The empty runs are measured too: an idle worker is what tells a queue that keeps up from one
     // that is merely being asked for less than it holds.
@@ -77,8 +83,8 @@ pub async fn run_pending_broadcasts(deps: BroadcastDeps<'_>) -> anyhow::Result<(
 
     // Concurrently, because what one run gets through would otherwise be one chat per round trip to
     // Telegram however large the batch — which is what let a broadcast to two hundred thousand
-    // chats outlast the day it belonged to. The rate is still Telegram's to set: every request here
-    // goes through the shared `Throttle`.
+    // chats outlast the day it belonged to. The concurrency bounds how many requests are in flight;
+    // how many go out in a second is the pacer's.
     stream::iter(due)
         .for_each_concurrent(usize::from(config.concurrency), |broadcast| async move {
             send_and_record(deps, broadcast).await
@@ -162,7 +168,7 @@ async fn finish(
 /// The page comes from the same query the "next page" button uses, so what a chat reads first and
 /// what it reads after tapping are one list rather than two orderings of it.
 async fn send(deps: BroadcastDeps<'_>, broadcast: &ScheduledBroadcast) -> (Outcome, Option<SupportedLanguage>) {
-    let BroadcastDeps { bot, repos, topics, config, .. } = deps;
+    let BroadcastDeps { bot, pacer, repos, topics, config, .. } = deps;
     let broadcast_config = &config.regular_shrink.broadcast;
 
     let chat = ChatIdKind::from(broadcast.chat_id);
@@ -196,6 +202,9 @@ async fn send(deps: BroadcastDeps<'_>, broadcast: &ScheduledBroadcast) -> (Outco
     if let Some(topic) = topics.allowed(&chat).await.primary() {
         request = request.message_thread_id(topic.into());
     }
+
+    // Outside the timeout below: a summary waiting for its turn hasn't failed.
+    pacer.ready().await;
 
     // Bounded on top of the request itself: BOT_HTTP_TIMEOUT covers the HTTP call, but a request can
     // also hang before that even starts — stuck inside Throttle's own queue, waiting on a lock its

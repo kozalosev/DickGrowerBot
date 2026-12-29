@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT fire_after > now() + interval '200 seconds' AS \"leased!\" FROM Scheduled_Shrink_Broadcasts WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "leased!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8c79b3c32c6c3d873b060988f59d4d4a311e5f9af638cdb4de89562a643a8390"
+}

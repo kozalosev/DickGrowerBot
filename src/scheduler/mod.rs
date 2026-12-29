@@ -1,6 +1,7 @@
 mod shrink;
 mod deletions;
 mod broadcasts;
+mod pacer;
 
 #[cfg(test)]
 #[path = "tests/scheduler.rs"]
@@ -23,8 +24,9 @@ use crate::repo::Repositories;
 use crate::topics::TopicPolicy;
 use crate::users::LanguageService;
 use shrink::run_regular_shrink;
-use deletions::{clean_finished_deletions, run_pending_deletions, Pacer};
-use broadcasts::{clean_finished_broadcasts, run_pending_broadcasts, BroadcastDeps};
+use deletions::{clean_finished_deletions, run_pending_deletions, MAX_REQUESTS_PER_MESSAGE};
+use broadcasts::{clean_finished_broadcasts, run_pending_broadcasts, BroadcastDeps, REQUESTS_PER_SUMMARY};
+use pacer::Pacer;
 
 /// How often the depth of the queues is published.
 ///
@@ -104,11 +106,19 @@ pub fn spawn_broadcast_worker(
     }
     // Published so that a graph of the batch size can be read against the limit it may reach,
     // instead of against a number written into the dashboard.
-    metrics::REGULAR_SHRINK_BROADCAST_BATCH_LIMIT.set(i64::from(config.regular_shrink.broadcast.batch_size));
-    tracing::info!(poll_interval = ?config.regular_shrink.broadcast.poll_interval,
-        batch_size = %config.regular_shrink.broadcast.batch_size,
-        concurrency = %config.regular_shrink.broadcast.concurrency,
-        "the shrink broadcast worker has started");
+    let broadcast = &config.regular_shrink.broadcast;
+    metrics::REGULAR_SHRINK_BROADCAST_BATCH_LIMIT.set(i64::from(broadcast.batch_size));
+    let pacer = Pacer::new(broadcast.requests_per_sec);
+    let lease = pacer.lease(broadcast.batch_size, REQUESTS_PER_SUMMARY, broadcast.lease);
+    let stretched = lease > broadcast.lease;
+    metrics::REGULAR_SHRINK_BROADCAST_LEASE_STRETCHED.set(i64::from(stretched));
+    if stretched {
+        tracing::warn!(configured = ?broadcast.lease, ?lease,
+            "the shrink broadcast lease is too short for a batch at the configured pace and was stretched");
+    }
+    tracing::info!(poll_interval = ?broadcast.poll_interval, batch_size = %broadcast.batch_size,
+        concurrency = %broadcast.concurrency, requests_per_sec = %broadcast.requests_per_sec,
+        ?lease, "the shrink broadcast worker has started");
     tokio::spawn(metrics::TASK_REGULAR_SHRINK_BROADCAST.instrument(async move {
         let mut ticker = paced(config.regular_shrink.broadcast.poll_interval);
         loop {
@@ -121,7 +131,7 @@ pub fn spawn_broadcast_worker(
             // picks them up. Only the count is skipped, as it comes from the same database.
             resilient(async {
                 let deps = BroadcastDeps {
-                    bot: &bot, repos: &repos, language_service: &language_service,
+                    bot: &bot, pacer: &pacer, repos: &repos, language_service: &language_service,
                     topics: &topics, cache: &cache, config: &config,
                 };
                 if let Err(e) = run_pending_broadcasts(deps).await {
@@ -182,7 +192,7 @@ pub fn spawn_deletion_worker(
     // instead of against a number written into the dashboard.
     metrics::SELF_DESTRUCTION_BATCH_LIMIT.set(i64::from(self_destruction.batch_size));
     let pacer = Pacer::new(self_destruction.requests_per_sec);
-    let lease = pacer.lease(self_destruction.batch_size, self_destruction.lease);
+    let lease = pacer.lease(self_destruction.batch_size, MAX_REQUESTS_PER_MESSAGE, self_destruction.lease);
     let stretched = lease > self_destruction.lease;
     metrics::SELF_DESTRUCTION_LEASE_STRETCHED.set(i64::from(stretched));
     if stretched {

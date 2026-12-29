@@ -2,11 +2,9 @@
 #[path = "tests/deletions.rs"]
 mod tests;
 
-use std::num::NonZeroU32;
 use std::time::Duration;
 use chrono::Utc;
 use futures::{stream, StreamExt};
-use governor::{DefaultDirectRateLimiter, Quota, RateLimiter};
 use rust_i18n::t;
 use teloxide::{ApiError, RequestError};
 use teloxide::payloads::{EditMessageTextInlineSetters, EditMessageTextSetters};
@@ -22,12 +20,13 @@ use crate::errors::flat::flat;
 use crate::handlers::rights;
 use crate::handlers::utils::resolve_inline_message_id;
 use crate::domain::objects::ChatCleanupSettings;
-use crate::domain::primitives::{Limit, LocalizedText, RateLimit, ScheduledDeletionId};
+use crate::domain::primitives::{LocalizedText, ScheduledDeletionId};
 use crate::domain::primitives::chat::InlineMessageId;
 use crate::metrics;
 use crate::repo::{DeletionState, DeletionTarget, MessageKind, Repositories, ScheduledDeletion, Unanswered};
 use crate::instrumentation::{autometrics, span};
 use super::{backoff, never_reached_telegram};
+use super::pacer::Pacer;
 
 /// The age at which Telegram stops letting a bot delete a message. This is the real limit;
 /// [`crate::config::MAX_DELAY`] caps the delays an hour below it. Nothing is scheduled this late,
@@ -35,12 +34,8 @@ use super::{backoff, never_reached_telegram};
 /// because the number is Telegram's and our own value would change nothing.
 const MAX_AGE: Duration = Duration::from_hours(48);
 
-/// What a paced batch's lease allows on top of the time its requests are spaced over: the round
-/// trips of the last of them, and the writes that record their outcomes.
-const LEASE_MARGIN: Duration = Duration::from_mins(1);
-
 /// The most requests one message takes: an inline deletion that is refused, then the placeholder.
-const MAX_REQUESTS_PER_MESSAGE: u64 = 2;
+pub(super) const MAX_REQUESTS_PER_MESSAGE: u64 = 2;
 
 /// What the worker decided to do with a row once it had acted on its message.
 #[derive(Debug, PartialEq, Eq)]
@@ -67,10 +62,6 @@ enum Outcome {
     Failed,
 }
 
-/// Holds the worker's requests to Telegram to a rate: the ones over it wait rather than fail.
-/// `Throttle` can't do this, since it passes edits and deletions straight through.
-pub(super) struct Pacer(Option<(DefaultDirectRateLimiter, NonZeroU32)>);
-
 /// Acts on the messages of one run and writes down what became of them.
 struct Cleaner<'a> {
     bot: &'a ThrottledBot,
@@ -94,7 +85,7 @@ pub async fn run_pending_deletions(
     config: &SelfDestructionConfig,
     bot_admin_ttl: Duration,
 ) -> anyhow::Result<()> {
-    let lease = pacer.lease(config.batch_size, config.lease);
+    let lease = pacer.lease(config.batch_size, MAX_REQUESTS_PER_MESSAGE, config.lease);
     let due = repos.deletions.claim_due(config.batch_size, Utc::now() + lease).await?;
     // The empty runs are measured too: an idle worker is what tells a queue that keeps up from one
     // that is merely being asked for less than it holds.
@@ -157,33 +148,6 @@ pub async fn clean_finished_deletions(repos: &Repositories, retention: Duration)
         tracing::info!(removed, "cleaned the finished self-destructions up");
     }
     Ok(())
-}
-
-impl Pacer {
-    /// Zero leaves the requests unpaced. Up to a second's worth may go at once after a quiet spell.
-    pub(super) fn new(per_sec: RateLimit) -> Self {
-        let limiter = NonZeroU32::new(per_sec.value())
-            .map(|rate| (RateLimiter::direct(Quota::per_second(rate)), rate));
-        Self(limiter)
-    }
-
-    /// Waits until the next request may go.
-    async fn ready(&self) {
-        if let Some((limiter, _)) = &self.0 {
-            limiter.until_ready().await;
-        }
-    }
-
-    /// The lease for a batch of `batch_size` messages: the configured one, stretched where the pace
-    /// would spread the batch's requests past it, so that no message is claimed while it is acted on.
-    pub(super) fn lease(&self, batch_size: Limit, configured: Duration) -> Duration {
-        let Some((_, rate)) = &self.0 else {
-            return configured
-        };
-        let requests = u64::from(batch_size.value()) * MAX_REQUESTS_PER_MESSAGE;
-        let paced = Duration::from_secs(requests) / rate.get();
-        configured.max(paced + LEASE_MARGIN)
-    }
 }
 
 impl Cleaner<'_> {

@@ -72,9 +72,10 @@ The bot is never in a channel; the name is teloxide's.
 `Settings::on_queue_full` is wired to `telegram_throttle_queue_full_total`. The worker calls it when
 requests that their chats' limits would allow are still waiting, because
 `THROTTLE_MESSAGES_PER_SEC_OVERALL` is used up. It does so at most once every 4 seconds, so the
-counter counts moments, not requests. A few of them at midnight are normal: that is the shrink
-broadcast. A number that keeps growing all day means the bot asks for more than the overall limit
-allows, and the answers to users are waiting too.
+counter counts moments, not requests. The shrink broadcast stays below that limit by a rate of its
+own, `REGULAR_SHRINK_BROADCAST_REQUESTS_PER_SEC` (see `regular-shrink.md`), so the counter should
+hardly grow during a run either. A number that keeps growing all day means the bot asks for more
+than the overall limit allows, and the answers to users are waiting too.
 
 **How long a request waited is `telegram_throttle_wait_seconds{chat_kind}`**, from
 `Settings::on_wait`, which the fork calls for every request the worker lets through. `chat_kind`

@@ -2,6 +2,8 @@
 paths:
   - "src/scheduler/deletions.rs"
   - "src/scheduler/tests/deletions.rs"
+  - "src/scheduler/pacer.rs"
+  - "src/scheduler/tests/pacer.rs"
   - "src/scheduler/mod.rs"
   - "src/scheduler/tests/scheduler.rs"
   - "src/handlers/utils/self_destruction.rs"
@@ -263,7 +265,7 @@ attempt after it is refused for sure.
 
 **The worker paces its own requests** (issue #218). This is throttling, not rate limiting: nothing
 is refused, every request goes eventually, and the ones over the limit wait. `Throttle` can't do it,
-since it passes edits and deletions straight through (see `throttle.md`). So `scheduler::deletions::Pacer`
+since it passes edits and deletions straight through (see `throttle.md`). So `scheduler::pacer::Pacer`
 — a `governor` token bucket of `MSG_SELFDESTRUCT_REQUESTS_PER_SEC`, built once by
 `spawn_deletion_worker` so it spans ticks — is awaited before every request the worker makes:
 deletions, warnings and placeholders alike, through `Cleaner::send`. Up to a second's worth may go at

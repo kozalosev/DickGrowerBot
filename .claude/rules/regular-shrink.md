@@ -3,6 +3,8 @@ paths:
   - "src/scheduler/broadcasts.rs"
   - "src/scheduler/deletions.rs"
   - "src/scheduler/tests/deletions.rs"
+  - "src/scheduler/pacer.rs"
+  - "src/scheduler/tests/pacer.rs"
   - "src/scheduler/mod.rs"
   - "src/scheduler/tests/scheduler.rs"
   - "src/scheduler/shrink.rs"
@@ -90,7 +92,7 @@ growing. Everything below follows from that.
   `(finished_at) WHERE finished_at IS NOT NULL` for the cleaner — each leaving out what the other
   is about.
 * **`REGULAR_SHRINK_BROADCAST_CONCURRENCY` is the throughput knob**, not the batch size: a run gets through
-  that many messages per round trip. Keep it under `DATABASE_MAX_CONNECTIONS` — every finished
+  that many messages per round trip, up to `REGULAR_SHRINK_BROADCAST_REQUESTS_PER_SEC`. Keep it under `DATABASE_MAX_CONNECTIONS` — every finished
   summary writes a row — and watch `telegram_request_errors_total{kind="rate_limited"}`.
 * **A rejection teloxide has a variant for is final** (`scheduler::broadcasts::is_final`): Telegram
   thought about it and refused, so the same payload gets the same answer, and three attempts across
@@ -127,6 +129,7 @@ REGULAR_SHRINK_EXPIRY_BATCH_SIZE=5000    # rows one statement of the nightly cle
 REGULAR_SHRINK_BROADCAST_POLL=5s
 REGULAR_SHRINK_BROADCAST_BATCH_SIZE=200  # summaries one run claims
 REGULAR_SHRINK_BROADCAST_CONCURRENCY=16  # how many it sends at once — the throughput knob
+REGULAR_SHRINK_BROADCAST_REQUESTS_PER_SEC=20  # summaries a second; 0 => unpaced
 REGULAR_SHRINK_BROADCAST_LEASE=5m
 REGULAR_SHRINK_BROADCAST_SEND_TIMEOUT=30s # backstop for a hang BOT_HTTP_TIMEOUT doesn't cover, see below
 REGULAR_SHRINK_BROADCAST_RETRY_DELAY=1m
@@ -134,6 +137,22 @@ REGULAR_SHRINK_BROADCAST_MAX_RETRY_DELAY=1h
 REGULAR_SHRINK_BROADCAST_MAX_ATTEMPTS=3
 REGULAR_SHRINK_BROADCAST_TABLE_CLEANING_DELAY=3d       # 0 => finished rows are kept for ever
 ```
+
+**The broadcast has a rate of its own, below the throttle's** (issue #228). The summaries and the
+answers to players share `THROTTLE_MESSAGES_PER_SEC_OVERALL`, and without a limit the broadcast takes
+as much of it as its concurrency and Telegram's latency allow. At 20 a second out of 30, the answers
+always have room, and 50,000 summaries take about 42 minutes. `scheduler::pacer::Pacer` makes the
+summaries over the rate wait; none is dropped. `spawn_broadcast_worker` builds one for the worker's
+lifetime, since a new one per tick would start each with a second's worth sent at once.
+
+* **The wait comes before `REGULAR_SHRINK_BROADCAST_SEND_TIMEOUT` starts.** Inside it, a long wait
+  would end as a `Retry` and spend an attempt on a summary that was never sent.
+* **The lease covers a paced batch**: `Pacer::lease` stretches `REGULAR_SHRINK_BROADCAST_LEASE` to
+  the time the batch is spread over plus a minute. With the defaults a batch takes 10 seconds, far
+  below the lease. A stretched lease means the settings disagree with each other, so the worker warns
+  at startup, `regular_shrink_broadcast_lease_stretched` is 1, and the alert
+  `DickGrowerBotShrinkBroadcastLeaseStretched` (server-configs) fires. Raise the lease or the rate,
+  or lower the batch size.
 
 **`REGULAR_SHRINK_TIME` moves the run off midnight**, which is the bot's busiest hour: the batches
 and the broadcast that follows them compete with the players' `/grow`s for the pool and for
@@ -196,10 +215,10 @@ around `request.send()` (`scheduler::broadcasts::send`), bounding the send itsel
 `warn!` — inside the `send_and_record` span, so the log line carries the `chat_id`/`id` of whichever
 summary was in flight, without having to reach for a debugger next time.
 
-**Those three are the only gauges.** They exist because vmalert reads Prometheus and cannot query
-SQL; everything a human looks at — which chats failed and why, the states over time — is a panel over
-`Scheduled_Shrink_Broadcasts` through Grafana's Postgres datasource, which costs nothing when nobody
-is looking. A gauge over the finished rows was the opposite trade: grouping a few hundred thousand
+**Those three are the only gauges of the run itself**; the others only echo the
+settings. They exist because vmalert reads Prometheus and cannot query SQL; everything a human looks
+at — which chats failed and why, the states over time — is a panel over `Scheduled_Shrink_Broadcasts`
+through Grafana's Postgres datasource, which costs nothing when nobody is looking. A gauge over the finished rows was the opposite trade: grouping a few hundred thousand
 rows by state every five seconds so that a graph could show what one SQL query already answers.
 
 **A heartbeat is its own worker's; the two depths belong to `spawn_queue_reporter`.**

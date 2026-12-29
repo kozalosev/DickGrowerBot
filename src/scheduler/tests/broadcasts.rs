@@ -5,7 +5,7 @@ use sqlx::{Pool, Postgres};
 use teloxide::Bot;
 use teloxide::types::Seconds;
 use crate::config::{CacheConfig, CacheMode, ThrottleConfig, ThrottledBot};
-use crate::domain::primitives::{AttemptsCount, Limit, SupportedLanguage};
+use crate::domain::primitives::{AttemptsCount, Limit, RateLimit, SupportedLanguage};
 use crate::domain::primitives::chat::{ChatIdPartiality, InternalChatId, TelegramChatId, TopicId};
 use crate::fake_telegram::FakeApi;
 use crate::repo::test::{create_chat, far_future, fresh_db, repos, seed_aged_dick, user_id, CHAT_ID};
@@ -197,6 +197,62 @@ async fn an_unreachable_telegram_is_waited_out_and_a_hang_retried() {
     assert_eq!(state_of(&db, row).await, "pending, 1 attempts");
 }
 
+/// The pace holds from one run to the next: a new run gets no fresh burst.
+#[tokio::test]
+async fn a_summary_over_the_rate_waits_for_its_turn_in_the_next_run() {
+    let db = fresh_db().await;
+    let repos = repos(&db);
+    let api = FakeApi::start(|_| sent()).await;
+    let worker = Worker::new(&repos, UserService::Disabled, config()).await.paced(1);
+    let started = std::time::Instant::now();
+
+    for telegram_id in [CHAT_ID, CHAT_ID - 1] {
+        let internal_id = create_chat(&db, telegram_id).await;
+        let row = queue(&db, internal_id, 0).await;
+        worker.run(&api.bot, &repos).await;
+        assert_eq!(state_of(&db, row).await, "sent, 0 attempts");
+    }
+    assert!(started.elapsed() >= Duration::from_secs(1));
+}
+
+/// Waiting for a turn isn't a send that hangs, however long it takes.
+#[tokio::test]
+async fn a_wait_longer_than_the_send_timeout_spends_no_attempt() {
+    let db = fresh_db().await;
+    let repos = repos(&db);
+    let internal_id = create_chat(&db, CHAT_ID).await;
+    let row = queue(&db, internal_id, 0).await;
+    let api = FakeApi::start(|_| sent()).await;
+    let mut config = config();
+    config.regular_shrink.broadcast.send_timeout = Duration::from_millis(500);
+    let worker = Worker::new(&repos, UserService::Disabled, config).await.paced(1);
+    worker.pacer.ready().await;
+
+    worker.run(&api.bot, &repos).await;
+    assert_eq!(state_of(&db, row).await, "sent, 0 attempts");
+}
+
+/// At one summary a second, a batch of 200 outlasts a lease of a second.
+#[tokio::test]
+async fn a_batch_is_leased_for_as_long_as_its_pace_takes() {
+    let db = fresh_db().await;
+    let repos = repos(&db);
+    let internal_id = create_chat(&db, CHAT_ID).await;
+    let row = queue(&db, internal_id, 0).await;
+    let api = FakeApi::start(|_| sent()).await;
+    let mut config = config();
+    config.regular_shrink.broadcast.lease = Duration::from_secs(1);
+    let worker = Worker::new(&repos, UserService::Disabled, config).await.paced(1);
+
+    worker.run(&api.bot, &repos).await;
+
+    let leased_long_enough = sqlx::query_scalar!(
+        r#"SELECT fire_after > now() + interval '200 seconds' AS "leased!" FROM Scheduled_Shrink_Broadcasts WHERE id = $1"#,
+        row)
+        .fetch_one(&db).await.expect("couldn't read the lease");
+    assert!(leased_long_enough);
+}
+
 fn broadcast(chat_id: i64) -> ScheduledBroadcast {
     ScheduledBroadcast {
         id: ScheduledBroadcastId::new(1),
@@ -257,6 +313,7 @@ struct Worker {
     language_service: LanguageService,
     topics: TopicPolicy,
     config: AppConfig,
+    pacer: Pacer,
 }
 
 impl Worker {
@@ -264,7 +321,12 @@ impl Worker {
         let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
         let language_service = LanguageService::with_user_service(users, repos.chats.clone(), cache.clone());
         let topics = TopicPolicy::new(repos.chats.clone(), cache.clone(), Duration::from_mins(1));
-        Self { cache, language_service, topics, config }
+        Self { cache, language_service, topics, config, pacer: Pacer::new(RateLimit::new(0)) }
+    }
+
+    /// The same worker, held to `per_sec` summaries a second.
+    fn paced(self, per_sec: u32) -> Self {
+        Self { pacer: Pacer::new(RateLimit::new(per_sec)), ..self }
     }
 
     /// One tick of the worker.
@@ -276,6 +338,7 @@ impl Worker {
     fn deps<'a>(&'a self, bot: &'a ThrottledBot, repos: &'a Repositories) -> BroadcastDeps<'a> {
         BroadcastDeps {
             bot,
+            pacer: &self.pacer,
             repos,
             language_service: &self.language_service,
             topics: &self.topics,

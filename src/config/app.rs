@@ -82,6 +82,7 @@ impl AppConfig {
                 poll_interval: env_duration!("REGULAR_SHRINK_BROADCAST_POLL", or = secs(5), at_least = secs(1)),
                 batch_size: env_value!("REGULAR_SHRINK_BROADCAST_BATCH_SIZE": Limit, or = 200, at_least = 1),
                 concurrency: env_value!("REGULAR_SHRINK_BROADCAST_CONCURRENCY": Limit, or = 16, at_least = 1),
+                requests_per_sec: env_value!("REGULAR_SHRINK_BROADCAST_REQUESTS_PER_SEC": RateLimit, or = 20),
                 lease: env_duration!("REGULAR_SHRINK_BROADCAST_LEASE", or = mins(5), at_least = secs(1)),
                 send_timeout: env_duration!("REGULAR_SHRINK_BROADCAST_SEND_TIMEOUT", or = secs(30), at_least = secs(1)),
                 retry_delay: env_duration!("REGULAR_SHRINK_BROADCAST_RETRY_DELAY", or = mins(1), at_least = secs(1)),

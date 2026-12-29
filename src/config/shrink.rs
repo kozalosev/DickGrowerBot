@@ -4,7 +4,7 @@ mod tests;
 
 use std::time::Duration;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeDelta, Utc};
-use crate::domain::primitives::{AttemptsCount, DaysCount, Limit, Ratio};
+use crate::domain::primitives::{AttemptsCount, DaysCount, Limit, RateLimit, Ratio};
 use domain_types::literal;
 
 /// Tuning for the regular job that shrinks dicks neglected for a while (issue #15), and for the
@@ -43,9 +43,10 @@ pub struct BroadcastConfig {
     /// How many summaries one run of the worker claims.
     pub batch_size: Limit,
     /// How many of them it sends at once. What one run gets through is this many messages per round
-    /// trip to Telegram, so this is the knob for throughput and `batch_size` only bounds how much a
-    /// run claims.
+    /// trip to Telegram, up to `requests_per_sec`; `batch_size` only bounds how much a run claims.
     pub concurrency: Limit,
+    /// How many summaries go out in a second; the ones over it wait. Zero leaves them unpaced.
+    pub requests_per_sec: RateLimit,
     /// How long a claimed batch stays out of every other worker's reach.
     pub lease: Duration,
     /// The longest a single send may take before the worker gives up on it and moves on. A backstop
@@ -104,6 +105,7 @@ impl Default for BroadcastConfig {
             poll_interval: Duration::from_secs(5),
             batch_size: Limit::new(200),
             concurrency: Limit::new(16),
+            requests_per_sec: RateLimit::new(20),
             lease: Duration::from_mins(5),
             send_timeout: Duration::from_secs(30),
             retry_delay: Duration::from_mins(1),

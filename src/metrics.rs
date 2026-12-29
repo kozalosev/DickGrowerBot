@@ -219,6 +219,8 @@ pub static REGULAR_SHRINK_BROADCAST_BATCH_SIZE: LazyLock<Histogram> = LazyLock::
         &[0.0, 1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0]));
 pub static REGULAR_SHRINK_BROADCAST_BATCH_LIMIT: LazyLock<Gauge> = LazyLock::new(||
     Gauge::new("regular_shrink_broadcast_batch_limit", "the value of REGULAR_SHRINK_BROADCAST_BATCH_SIZE, so that a graph can tell a full batch from a small one without knowing the setting"));
+pub static REGULAR_SHRINK_BROADCAST_LEASE_STRETCHED: LazyLock<Gauge> = LazyLock::new(||
+    Gauge::new("regular_shrink_broadcast_lease_stretched", "1 when REGULAR_SHRINK_BROADCAST_LEASE is too short for a batch of REGULAR_SHRINK_BROADCAST_BATCH_SIZE at the pace of REGULAR_SHRINK_BROADCAST_REQUESTS_PER_SEC, so the worker leases its batches for longer than configured; 0 otherwise. The settings disagree with each other: raise the lease or the rate, or lower the batch size"));
 pub static TELEGRAM_REQUEST_ERRORS: LazyLock<TelegramRequestErrorCounters> = LazyLock::new(||
     TelegramRequestErrorCounters::new("telegram_request_errors_total", "count of failed requests to the Telegram Bot API, split by kind (connect/timeout/network/api/rate_limited/too_long/stale_query/not_modified/message_gone/other). A spike of connect/timeout is the DPI-stalling signal; rate_limited means Telegram asked the bot to slow down, so the THROTTLE_* limits are set too high; too_long means a text went over Telegram's 4096 characters"));
 pub static TELEGRAM_REQUEST_DURATION: LazyLock<TelegramRequestDuration> = LazyLock::new(||
@@ -369,6 +371,7 @@ fn force_registration() {
     LazyLock::force(&ANNOUNCEMENT_SHOWN);
     LazyLock::force(&CHAT_MIGRATION);
     LazyLock::force(&REGULAR_SHRINK);
+    LazyLock::force(&REGULAR_SHRINK_BROADCAST_LEASE_STRETCHED);
     LazyLock::force(&TELEGRAM_REQUEST_ERRORS);
     LazyLock::force(&TELEGRAM_REQUEST_DURATION);
     LazyLock::force(&TELEGRAM_THROTTLE_QUEUE_FULL);
