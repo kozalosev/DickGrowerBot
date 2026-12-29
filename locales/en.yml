@@ -146,8 +146,9 @@ commands:
       not_found: "I don't know anyone with that username. Only someone who has played with me in some chat can be challenged. Check it for a typo."
       same_person: "You cannot fight with yourself! Put your opponent's username after the bet."
     errors:
-      no_args: "Call the command with a number of centimeters you're willing to bet. To challenge a particular player, mention them or reply to their message as well."
+      no_args: "Call the command with a number of centimeters you're willing to bet, or with a percentage of your length: /pvp 10%. To challenge a particular player, mention them or reply to their message as well."
       bet_out_of_range: "The bet must be from 0 to %{max} cm."
+      share_out_of_range: "The percentage must be from 0 to 100%."
       not_enough:
         initiator: "Meh. The initiator's dick is not long enough for such a big bet!"
         acceptor: "Your gun is not long enough 😣"

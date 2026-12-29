@@ -5,15 +5,15 @@ use sqlx::{Pool, Postgres};
 use teloxide::types::{InlineKeyboardButtonKind, Message};
 use teloxide::utils::command::BotCommands;
 use crate::config::BattlesFeatureToggles;
-use crate::domain::primitives::{Bet, DisplayName, LanguageCode, UserId, Username};
+use crate::domain::primitives::{Bet, DisplayName, LanguageCode, Percentage, UserId, Username};
 use crate::fake_telegram::FakeApi;
 use crate::handlers::HandlerImplResult;
 use crate::repo::test::{create_user_and_dick_2, fresh_db, repos, seed_two_players, set_length};
 use crate::repo::test::{telegram_user, user_id, CHAT_ID, CHAT_ID_KIND, NAME, OPPONENT_NAME, OPPONENT_UID, UID, USER_ID};
 use super::super::battle::BattleParams;
 use super::super::shared::UserInfo;
-use super::{prepare_challenge, pvp_impl_start, BattleArgs, BattleCommands, BetOutOfRange, ChallengeError};
-use super::OpponentRefusal;
+use super::{prepare_challenge, pvp_impl_start, BattleArgs, BattleCommands, ChallengeError};
+use super::{OpponentRefusal, Stake, StakeOutOfRange};
 
 const DEFAULT_BET: Bet = Bet::new(10);
 
@@ -32,7 +32,7 @@ fn a_bet_and_an_opponent_come_in_either_order() {
     ];
     for (args, bet, names_someone) in cases {
         let parsed = parse(args);
-        assert_eq!(parsed.bet, bet.map(|bet| Ok(Bet::new(bet))), "{args:?}");
+        assert_eq!(parsed.stake, bet.map(|bet| Ok(Stake::Length(Bet::new(bet)))), "{args:?}");
         assert_eq!(parsed.names_someone, names_someone, "{args:?}");
     }
 }
@@ -46,7 +46,7 @@ fn a_bet_takes_any_integer_from_zero_to_the_maximum() {
         ("4294967295", u32::MAX),
     ];
     for (args, bet) in cases {
-        assert_eq!(parse(args).bet, Some(Ok(Bet::new(bet))), "{args:?}");
+        assert_eq!(parse(args).stake, Some(Ok(Stake::Length(Bet::new(bet)))), "{args:?}");
     }
 }
 
@@ -62,16 +62,36 @@ fn an_integer_out_of_range_is_a_bet_refused_and_not_a_name() {
     ];
     for args in cases {
         let parsed = parse(args);
-        assert_eq!(parsed.bet, Some(Err(BetOutOfRange)), "{args:?}");
+        assert_eq!(parsed.stake, Some(Err(StakeOutOfRange::Length)), "{args:?}");
         assert_eq!(parsed.names_someone, args.contains('@'), "{args:?}");
     }
 }
 
 #[test]
-fn a_word_that_is_no_integer_stays_text() {
-    for args in ["1e3", "1.5", "5cm", "٥"] {
+fn a_percentage_is_a_share_with_an_opponent_or_without() {
+    let share = |value| Ok(Stake::Share(Percentage::new(value).expect("not a percentage")));
+    let cases = [
+        ("0%", share(0), false),
+        ("10%", share(10), false),
+        ("10％", share(10), false),
+        ("100% @some_player", share(100), true),
+        ("@some_player 10%", share(10), true),
+        ("101%", Err(StakeOutOfRange::Share), false),
+        ("-5% @some_player", Err(StakeOutOfRange::Share), true),
+        ("99999999999999999999999999999999999999999999999999%", Err(StakeOutOfRange::Share), false),
+    ];
+    for (args, stake, names_someone) in cases {
         let parsed = parse(args);
-        assert_eq!(parsed.bet, None, "{args:?}");
+        assert_eq!(parsed.stake, Some(stake), "{args:?}");
+        assert_eq!(parsed.names_someone, names_someone, "{args:?}");
+    }
+}
+
+#[test]
+fn a_word_that_is_no_integer_stays_text() {
+    for args in ["1e3", "1.5", "5cm", "٥", "2.5%", "%"] {
+        let parsed = parse(args);
+        assert_eq!(parsed.stake, None, "{args:?}");
         assert!(parsed.names_someone, "{args:?}");
     }
 }
@@ -83,6 +103,7 @@ fn every_refusal_is_told_with_its_values() {
         let refusals = [
             (OpponentRefusal::NoBet, None),
             (OpponentRefusal::BetOutOfRange, Some("4294967295")),
+            (OpponentRefusal::ShareOutOfRange, Some("100%")),
             (OpponentRefusal::Unnamed, None),
             (OpponentRefusal::Invalid, None),
             (OpponentRefusal::SamePerson, None),
@@ -110,7 +131,7 @@ fn a_battle_command_parses_without_arguments_too() {
     let cmd = BattleCommands::parse("/fight@DickGrowerBot @some_player 5", "DickGrowerBot")
         .expect("an alias with both arguments must parse");
     let args = cmd.args();
-    assert_eq!(args.bet, Some(Ok(Bet::new(5))));
+    assert_eq!(args.stake, Some(Ok(Stake::Length(Bet::new(5)))));
     assert!(args.names_someone);
 }
 
@@ -184,12 +205,37 @@ async fn who_cannot_be_challenged_is_refused() {
         ("a bot", message("/pvp 20", json!([]), Some(reply_from(bot))), Invalid),
         ("a channel", message("/pvp 20", json!([]), Some(channel_post)), Invalid),
         ("oneself", message("/pvp 20", json!([]), Some(reply_from(user(UID, NAME)))), SamePerson),
+        ("a share out of range", message("/pvp 101%", json!([]), None), ShareOutOfRange),
         ("a bet out of range", message("/pvp -5 @some_player", json!([mention(8, 12)]), None), BetOutOfRange),
     ];
     for (case, msg, refusal) in cases {
         assert_eq!(challenge(&api, &db, &msg).await, Err(refusal), "{case}");
     }
     assert!(api.methods().is_empty(), "{:?}", api.methods());
+}
+
+/// The share is taken of the initiator's length, whatever the opponent has.
+#[tokio::test]
+async fn a_share_is_counted_from_the_initiators_length() {
+    let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
+    let db = fresh_db().await;
+    seed_two_players(&db, 0, 1000).await;
+    let cases = [
+        (200, "/pvp 10%", 20),
+        (200, "/pvp 100%", 200),
+        (200, "/pvp 0%", 0),
+        (5, "/pvp 10%", 1),
+        (0, "/pvp 10%", 0),
+        (201, "/pvp 10%", 21),
+        (-50, "/pvp 10%", 0),
+        (i64::from(u32::MAX) * 2, "/pvp 100%", u32::MAX),
+    ];
+    for (length, text, bet) in cases {
+        set_length(&db, UID, CHAT_ID, length).await;
+        let reply = Some(reply_from(user(OPPONENT_UID, OPPONENT_NAME)));
+        let challenge = challenge(&api, &db, &message(text, json!([]), reply)).await;
+        assert_eq!(challenge, Ok((Bet::new(bet), Some(user_id(OPPONENT_UID)))), "{text} of {length}");
+    }
 }
 
 #[tokio::test]

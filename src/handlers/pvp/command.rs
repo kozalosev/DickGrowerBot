@@ -14,7 +14,7 @@ use teloxide::types::{ChatId, Message, MessageEntityKind, ReplyMarkup};
 use teloxide::types::User as TeloxideUser;
 use crate::{metrics, reply_html_ephemeral};
 use crate::config::{MessageGroup, ThrottledBot};
-use crate::domain::primitives::{Bet, LanguageCode, Username};
+use crate::domain::primitives::{Bet, LanguageCode, Percentage, Username};
 use crate::domain::primitives::chat::ChatIdKind;
 use crate::errors::flat::flat;
 use crate::errors::unreachable::is_failure;
@@ -49,28 +49,40 @@ impl BattleCommands {
 /// entities.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BattleArgs {
-    bet: Option<Result<Bet, BetOutOfRange>>,
+    stake: Option<Result<Stake, StakeOutOfRange>>,
     names_someone: bool,
 }
 
-/// An integer that no bet can be: negative or above [`Bet::MAX`].
+/// How much the initiator puts at stake: a length, or a share of their own one.
 #[derive(Copy, Clone, Debug, PartialEq)]
-struct BetOutOfRange;
+enum Stake {
+    Length(Bet),
+    Share(Percentage),
+}
+
+/// An integer that no stake can be.
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum StakeOutOfRange {
+    /// Negative or above [`Bet::MAX`].
+    Length,
+    /// Negative or above 100%.
+    Share,
+}
 
 impl FromStr for BattleArgs {
     type Err = Infallible;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let s = s.trim();
-        let (bet, rest) = parse_bet(s)
-            .map(|bet| (Some(bet), ""))
+        let (stake, rest) = parse_stake(s)
+            .map(|stake| (Some(stake), ""))
             .or_else(|| s.split_once(char::is_whitespace)
-                .and_then(|(first, rest)| parse_bet(first).map(|bet| (Some(bet), rest))))
+                .and_then(|(first, rest)| parse_stake(first).map(|stake| (Some(stake), rest))))
             .or_else(|| s.rsplit_once(char::is_whitespace)
-                .and_then(|(rest, last)| parse_bet(last).map(|bet| (Some(bet), rest))))
+                .and_then(|(rest, last)| parse_stake(last).map(|stake| (Some(stake), rest))))
             .unwrap_or((None, s));
         Ok(Self {
-            bet,
+            stake,
             names_someone: !rest.trim().is_empty(),
         })
     }
@@ -119,16 +131,23 @@ async fn prepare_challenge(
     args: &BattleArgs,
     default_bet: Bet,
 ) -> Result<(Bet, Option<UserInfo>), ChallengeError> {
-    let bet = args.bet
+    let stake = args.stake
         .transpose()
-        .map_err(|BetOutOfRange| OpponentRefusal::BetOutOfRange)?;
+        .map_err(OpponentRefusal::from)?;
     let opponent = match named_opponent(msg, args)? {
         Some(named) => Some(find_opponent(bot, repos, msg.chat.id, initiator, named).await?),
         None => None,
     };
-    let bet = bet
-        .or(opponent.is_some().then_some(default_bet))
+    let stake = stake
+        .or(opponent.is_some().then_some(Stake::Length(default_bet)))
         .ok_or(OpponentRefusal::NoBet)?;
+    let bet = match stake {
+        Stake::Length(bet) => bet,
+        Stake::Share(share) => {
+            let length = repos.dicks.fetch_length(initiator.id.into(), &ChatIdKind::ID(msg.chat.id.into())).await?;
+            Bet::share_of(length, share)
+        },
+    };
     Ok((bet, opponent))
 }
 
@@ -153,6 +172,8 @@ enum OpponentRefusal {
     NoBet,
     /// A number that can't be a bet.
     BetOutOfRange,
+    /// A percentage that can't be a share.
+    ShareOutOfRange,
     /// Text where an opponent would be, which names nobody.
     Unnamed,
     /// A bot, a channel or an anonymous administrator.
@@ -162,11 +183,21 @@ enum OpponentRefusal {
     Unknown(Username),
 }
 
+impl From<StakeOutOfRange> for OpponentRefusal {
+    fn from(value: StakeOutOfRange) -> Self {
+        match value {
+            StakeOutOfRange::Length => Self::BetOutOfRange,
+            StakeOutOfRange::Share => Self::ShareOutOfRange,
+        }
+    }
+}
+
 impl OpponentRefusal {
     fn answer(self, lang_code: &LanguageCode) -> HandlerImplResult<BattleCallbackData> {
         let (reason, key) = match &self {
             Self::NoBet => (RejectionReason::MissingArgument, "commands.pvp.errors.no_args"),
             Self::BetOutOfRange => (RejectionReason::InvalidArgument, "commands.pvp.errors.bet_out_of_range"),
+            Self::ShareOutOfRange => (RejectionReason::InvalidArgument, "commands.pvp.errors.share_out_of_range"),
             Self::Unnamed => (RejectionReason::InvalidArgument, "commands.pvp.errors.no_args"),
             Self::Invalid => (RejectionReason::InvalidArgument, "commands.pvp.errors.invalid_opponent"),
             Self::SamePerson => (RejectionReason::SamePerson, "commands.pvp.errors.same_person"),
@@ -298,11 +329,27 @@ async fn pvp_impl_start(
     Ok(HandlerImplResult::WithKeyboard { text, buttons: vec![CallbackButton::new(btn_label, btn_data)] })
 }
 
-/// A bet, an integer out of a bet's range, or `None` for a word that is no integer at all.
-fn parse_bet(word: &str) -> Option<Result<Bet, BetOutOfRange>> {
-    match word.parse::<i128>() {
-        Ok(number) => Some(u32::try_from(number).map(Bet::new).map_err(|_| BetOutOfRange)),
-        Err(e) if matches!(e.kind(), IntErrorKind::PosOverflow | IntErrorKind::NegOverflow) => Some(Err(BetOutOfRange)),
+/// A stake, an integer out of its range, or `None` for a word that is no integer, with a percent
+/// sign or without. Chinese keyboards type a full-width sign.
+fn parse_stake(word: &str) -> Option<Result<Stake, StakeOutOfRange>> {
+    match word.strip_suffix(['%', '％']) {
+        Some(number) => parse_integer(number, StakeOutOfRange::Share, |number| i32::try_from(number).ok()
+            .and_then(|number| Percentage::new(number).ok())
+            .map(Stake::Share)),
+        None => parse_integer(word, StakeOutOfRange::Length, |number| u32::try_from(number).ok()
+            .map(Bet::new)
+            .map(Stake::Length)),
+    }
+}
+
+fn parse_integer(
+    word: &str,
+    out_of_range: StakeOutOfRange,
+    to_stake: impl FnOnce(i128) -> Option<Stake>,
+) -> Option<Result<Stake, StakeOutOfRange>> {
+    match word.parse() {
+        Ok(number) => Some(to_stake(number).ok_or(out_of_range)),
+        Err(e) if matches!(e.kind(), IntErrorKind::PosOverflow | IntErrorKind::NegOverflow) => Some(Err(out_of_range)),
         Err(_) => None,
     }
 }

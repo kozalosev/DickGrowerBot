@@ -52,6 +52,13 @@ mention wins, then the `@username`, then the reply. The bet and the opponent com
 why a text mention spelled as several words still works. A reply to the opening message of a forum
 topic is no reply: Telegram sets it on every message of the topic.
 
+**The bet may be a percentage** (`/pvp 10%`), a whole one from 0 to 100, of the initiator's own
+length in the chat. It is rounded up, so a small share is still a bet, and the offer shows and
+carries centimeters: what the players agreed on doesn't move with the length. A percentage out of
+range gets `share_out_of_range`. An inline offer takes none: its text and button are built before
+the bot knows the chat, so there is no length to count from, and `@DickGrowerBot 10%` gets the full
+list like any other text.
+
 **Only the opponent can accept.** The button carries their id as a last part,
 `pvp:<initiator>:<bet>:<timestamp>:<opponent>`, and anyone else who presses it gets `not_for_you`,
 counted as `another_user`. A button without that part, every one posted before, is open to anyone
@@ -70,7 +77,7 @@ A bot, a channel's post and an anonymous administrator (a message with `sender_c
 with `invalid_opponent`; text where the opponent would be that names nobody gets the usage,
 `no_args`. An integer that can't be a bet, negative or above `Bet::MAX` (`/pvp -5`,
 `/pvp 4294967296`), is still the bet and not a name, and gets `bet_out_of_range` with the range,
-before any opponent is looked up. All three count as `invalid_argument`. Naming oneself is
+before any opponent is looked up. All of them count as `invalid_argument`. Naming oneself is
 `same_person`.
 
 **With `PVP_CHECK_ACCEPTOR_LENGTH` on, the opponent is checked when the challenge is posted**, as

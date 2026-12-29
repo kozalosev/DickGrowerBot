@@ -2,6 +2,7 @@ use std::ops::Add;
 use domain_types::errors::{ArithmeticOperation, DomainArithmeticOverflowError as OverflowError};
 use domain_types::traits::SaturatingInto;
 use domain_types_macro::domain_type;
+use crate::domain::primitives::Percentage;
 use crate::number;
 
 number!(Length, i64);
@@ -74,6 +75,15 @@ impl Add<SignedLengthChange> for LengthChange {
 
 impl Bet {
     pub const MAX: Bet = Bet::new(u32::MAX);
+
+    /// A share of the length, rounded up so that a small one is still a bet. There is nothing to
+    /// take from a negative length.
+    pub fn share_of(length: Length, share: Percentage) -> Self {
+        let length: u64 = length.value().saturating_into();
+        let share: u64 = share.value().saturating_into();
+        let bet = length.saturating_mul(share).div_ceil(100);
+        Self::new(bet.saturating_into())
+    }
 
     pub fn as_length_change_for_winner(&self) -> LengthChange {
         LengthChange::Increment(LengthIncrement::new(self.0.into()))

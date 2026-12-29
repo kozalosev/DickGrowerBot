@@ -146,8 +146,9 @@ commands:
       not_found: "Non conosco nessuno con questo username. Si può sfidare solo chi ha già giocato con me in qualche gruppo. Controlla che non ci siano errori di battitura."
       same_person: "Non puoi sfidarti da solo! Scrivi lo username del tuo avversario dopo la scommessa."
     errors:
-      no_args: "Chiama il comando con un numero di centimetri che sei disposto a scommettere. Per sfidare un giocatore in particolare, menzionalo o rispondi a un suo messaggio."
+      no_args: "Chiama il comando con un numero di centimetri che sei disposto a scommettere, o con una percentuale della tua lunghezza: /pvp 10%. Per sfidare un giocatore in particolare, menzionalo o rispondi a un suo messaggio."
       bet_out_of_range: "Si può scommettere da 0 a %{max} cm."
+      share_out_of_range: "La percentuale deve essere compresa tra 0 e 100%."
       not_enough:
         initiator: "Meh. Il pisello dello sfidante non è lungo abbastanza per una tale scommessa!"
         acceptor: "Il tuo pisello non è abbastanza lungo 😣"
