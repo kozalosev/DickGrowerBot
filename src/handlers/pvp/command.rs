@@ -23,7 +23,7 @@ use crate::metrics::RejectionReason;
 use crate::repo::Repositories;
 use crate::instrumentation::{autometrics, span};
 use super::battle::BattleParams;
-use super::shared::{is_centimeters, with_ascii_digits, without_centimeters, BattleCallbackData, UserInfo};
+use super::shared::{is_centimeters, with_ascii_digits, without_centimeters, BattleCallbackData, Digits, UserInfo};
 
 /// Chinese keyboards type a full-width sign, Persian and Arabic ones a sign of their own.
 const PERCENT_SIGNS: [&str; 3] = ["%", "％", "\u{066a}"];
@@ -102,6 +102,8 @@ pub async fn pvp_cmd_handler(
 
     let from = msg.from.as_ref().ok_or(anyhow!("no FROM field in the PVP command handler"))?;
     let args = cmd.args();
+    args.stake.and_then(|_| msg.text().and_then(Digits::of))
+        .inspect(|digits| metrics::PVP_TYPED_BETS.record(*digits));
     let answer = match prepare_challenge(&bot, &repos, &msg, from, &args, config.pvp_default_bet).await {
         Ok((bet, opponent)) => {
             let params = BattleParams {
@@ -358,7 +360,7 @@ fn parse_stake(word: &str) -> Option<Result<Stake, StakeOutOfRange>> {
         Some(number) => parse_integer(number, StakeOutOfRange::Share, |number| i32::try_from(number).ok()
             .and_then(|number| Percentage::new(number).ok())
             .map(Stake::Share)),
-        None => parse_integer(without_centimeters(word), StakeOutOfRange::Length, |number| u32::try_from(number).ok()
+        None => parse_integer(&without_centimeters(word), StakeOutOfRange::Length, |number| u32::try_from(number).ok()
             .map(Bet::new)
             .map(Stake::Length)),
     }

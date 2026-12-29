@@ -1,6 +1,6 @@
-use crate::domain::primitives::{Bet, UserId};
+use crate::domain::primitives::{Bet, DisplayName, UserId};
 use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
-use super::BattleCallbackData;
+use super::{is_centimeters, with_ascii_digits, without_centimeters, BattleCallbackData, Digits, UserInfo};
 
 #[test]
 fn the_button_carries_the_opponent_when_there_is_one() {
@@ -37,4 +37,55 @@ fn an_old_button_without_the_opponent_still_parses() {
         assert_eq!((parsed.initiator, parsed.bet, parsed.opponent), (UserId::new(1), Bet::new(5), None), "{case}");
     }
     assert!(BattleCallbackData::try_from("1:x".to_owned()).is_err(), "a malformed bet");
+}
+
+/// The name comes from the user, so its markup must not reach the message.
+#[test]
+fn a_mention_links_to_the_user_by_an_escaped_name() {
+    let user = UserInfo { uid: UserId::new(42), name: DisplayName::new("<b>Bob</b> & Co".to_owned()) };
+    assert_eq!(user.mention(), "<a href=\"tg://user?id=42\">\u{200e}&lt;b&gt;Bob&lt;/b&gt; &amp; Co\u{200e}</a>");
+}
+
+#[test]
+fn every_spelling_of_centimeters_is_known_apart_and_joined() {
+    let units = ["cm", "Cm", "CM", "см", "См", "СМ", "سانتی\u{200c}متر", "سانتیمتر", "سانت", "厘米", "公分", "釐米"];
+    for unit in units {
+        assert!(is_centimeters(unit), "{unit}");
+        assert_eq!(without_centimeters(&format!("10{unit}")), "10", "{unit}");
+    }
+    for word in ["10", "10km", "10%"] {
+        assert!(!is_centimeters(word), "{word}");
+        assert_eq!(without_centimeters(word), word);
+    }
+}
+
+#[test]
+fn the_digits_are_those_of_the_first_number_outside_a_username() {
+    let cases = [
+        ("/pvp 10", Some(Digits::Ascii)),
+        ("pvp ۱۰ سانت", Some(Digits::Persian)),
+        ("@player_1 ٥", Some(Digits::EasternArabic)),
+        ("/pvp １０％", Some(Digits::FullWidth)),
+        ("@player_1", None),
+        ("/pvp", None),
+    ];
+    for (text, digits) in cases {
+        assert_eq!(Digits::of(text), digits, "{text}");
+    }
+}
+
+#[test]
+fn digits_of_other_keyboards_become_ascii_ones() {
+    let cases = [
+        ("۰۱۲۳۴۵۶۷۸۹", "0123456789"),
+        ("٠١٢٣٤٥٦٧٨٩", "0123456789"),
+        ("０１２３４５６７８９", "0123456789"),
+        ("-۵", "-5"),
+        ("10", "10"),
+        ("متر", "متر"),
+        ("厘米", "厘米"),
+    ];
+    for (word, expected) in cases {
+        assert_eq!(with_ascii_digits(word), expected, "{word}");
+    }
 }

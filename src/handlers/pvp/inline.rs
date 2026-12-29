@@ -26,7 +26,7 @@ use crate::metrics::RejectionReason;
 use crate::repo::Repositories;
 use crate::instrumentation::{autometrics, span};
 use super::command::BattleCommands;
-use super::shared::{is_centimeters, with_ascii_digits, without_centimeters, BattleCallbackData};
+use super::shared::{is_centimeters, with_ascii_digits, without_centimeters, BattleCallbackData, Digits};
 
 /// How the `/start` parameter of the button shown instead of a refused inline offer begins. The
 /// reason of the refusal follows it.
@@ -109,6 +109,9 @@ pub async fn pvp_inline_chosen_handler(
     let chat = determine_offer_chat(features, &inline_message_id);
     // A query that asks for no offer lists every command, an open offer at the default bet among them.
     let offer = inline_offer(&result.query, pvp_default_bet)
+        .inspect(|_| if let Some(digits) = Digits::of(&result.query) {
+            metrics::PVP_TYPED_BETS.record(digits);
+        })
         .unwrap_or(InlineOffer { bet: pvp_default_bet, opponent: None });
     let (opponent, refusal) = check_posted_offer(&repos, features.pvp, &chat, &result.from, &offer).await?;
     let name = utils::get_full_name(&result.from);
@@ -388,7 +391,7 @@ fn inline_offer(query: &str, default: Bet) -> Option<InlineOffer<'_>> {
         _ => return None,
     };
     let bet = match number {
-        Some(number) => with_ascii_digits(without_centimeters(number)).parse().ok().map(Bet::new)?,
+        Some(number) => with_ascii_digits(&without_centimeters(number)).parse().ok().map(Bet::new)?,
         None => default,
     };
     Some(InlineOffer { bet, opponent })

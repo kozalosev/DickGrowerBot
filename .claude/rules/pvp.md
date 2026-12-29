@@ -12,11 +12,16 @@ paths:
 An inline query asks for an offer with a number, alone (`@DickGrowerBot 100`) or after `pvp` or
 any of its aliases, in any case (`@DickGrowerBot Pvp 100`, since a phone capitalizes the first
 letter). The number may carry its unit, with a space or without (`100 cm`, `100см`, `100厘米`), as in
-`/pvp`; `CENTIMETERS` lists the spellings of every language. Persian and Arabic
-digits count as numbers too (`۱۰`). The command alone (`@DickGrowerBot pvp`) offers `PVP_DEFAULT_BET`. The names come from
-`BattleCommands`, so a new alias works here too. `inline_offer` is the
-one parser, for the query and for the chosen result alike. An empty query, or any other that asks for
-no offer, lists every command, the offer at `PVP_DEFAULT_BET` among them.
+`/pvp`; `CENTIMETERS` lists the spellings of every language. The command alone
+(`@DickGrowerBot pvp`) offers `PVP_DEFAULT_BET`. The names come from `BattleCommands`, so a new alias
+works here too. `inline_offer` is the one parser, for the query and for the chosen result alike. An
+empty query, or any other that asks for no offer, lists every command, the offer at
+`PVP_DEFAULT_BET` among them.
+
+**A number may be typed in other digits than 0-9**, in the command and inline alike: Persian (`۱۰`),
+Eastern Arabic (`١٠`) and full-width ones (`１０`). `pvp_typed_bets_total{digits}` shows how often each
+kind is used: once per `/pvp` with a bet or posted offer, never per query, and not at all for a
+default bet. It counts bets, not players.
 
 **A chosen offer is recognized by its result id, not by its query**, since an offer picked from that
 list has a query with no bet in it. `pvp_inline_chosen_handler` takes such a one for an open offer at

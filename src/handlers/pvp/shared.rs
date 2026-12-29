@@ -12,12 +12,11 @@ use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackD
 
 // let's calculate time offsets from 22.06.2024
 const TIMESTAMP_MILLIS_SINCE_2024: i64 = 1719014400000;
-/// The Persian and the Arabic zero; the other digits follow each in order.
-const EASTERN_ZEROS: [char; 2] = ['\u{06f0}', '\u{0660}'];
-/// How players write the unit of a bet in the bot's languages.
-const CENTIMETERS: [&str; 12] = [
-    "cm", "Cm", "CM",
-    "см", "См", "СМ",
+/// The Persian, the Eastern Arabic and the full-width zero; the other digits follow each in order.
+const OTHER_ZEROS: [char; 3] = ['\u{06f0}', '\u{0660}', '\u{ff10}'];
+/// How players write the unit of a bet in the bot's languages, in lower case.
+const CENTIMETERS: [&str; 8] = [
+    "cm", "см",
     "سانتی\u{200c}متر", "سانتیمتر", "سانت",
     "厘米", "公分", "釐米",
 ];
@@ -73,6 +72,35 @@ impl TryFrom<String> for BattleCallbackData {
     }
 }
 
+/// The digits a player types a bet in. The `Display` strings are the values of the `digits` label of
+/// `pvp_typed_bets_total`.
+#[derive(Copy, Clone, Debug, PartialEq, strum_macros::Display, strum_macros::EnumIter)]
+#[strum(serialize_all = "snake_case")]
+pub enum Digits {
+    Ascii,
+    Persian,
+    /// The digits of the Arabic script, not 0-9.
+    EasternArabic,
+    /// 0-9 as wide as a hieroglyph, from Chinese keyboards.
+    FullWidth,
+}
+
+impl Digits {
+    /// The digits of the first number in the text, usernames aside.
+    pub(super) fn of(text: &str) -> Option<Self> {
+        text.split_whitespace()
+            .filter(|word| !word.starts_with('@'))
+            .flat_map(str::chars)
+            .find_map(|c| match c {
+                '0'..='9' => Some(Self::Ascii),
+                '\u{06f0}'..='\u{06f9}' => Some(Self::Persian),
+                '\u{0660}'..='\u{0669}' => Some(Self::EasternArabic),
+                '\u{ff10}'..='\u{ff19}' => Some(Self::FullWidth),
+                _ => None,
+            })
+    }
+}
+
 #[derive(Clone)]
 pub struct UserInfo {
     pub(super) uid: UserId,
@@ -121,23 +149,25 @@ fn new_short_timestamp() -> NewLayoutValue<i64> {
     NewLayoutValue::Some(chrono::Utc::now().timestamp_millis() - TIMESTAMP_MILLIS_SINCE_2024)
 }
 
-/// Persian and Arabic keyboards type digits of their own, which `parse` doesn't take.
+/// Persian, Arabic and Chinese keyboards may type digits of their own, which `parse` doesn't take.
 pub(super) fn with_ascii_digits(word: &str) -> String {
     word.chars()
-        .map(|c| EASTERN_ZEROS.iter()
-            .find_map(|zero| u32::from(c).checked_sub(u32::from(*zero)))
-            .and_then(|digit| char::from_digit(digit, 10))
+        .map(|c| OTHER_ZEROS.iter()
+            .filter_map(|zero| u32::from(c).checked_sub(u32::from(*zero)))
+            .find_map(|digit| char::from_digit(digit, 10))
             .unwrap_or(c))
         .collect()
 }
 
 pub(super) fn is_centimeters(word: &str) -> bool {
-    CENTIMETERS.contains(&word)
+    CENTIMETERS.contains(&word.to_lowercase().as_str())
 }
 
 /// The number of a bet written together with its unit: `10cm` is `10`.
-pub(super) fn without_centimeters(word: &str) -> &str {
+pub(super) fn without_centimeters(word: &str) -> String {
+    let word = word.to_lowercase();
     CENTIMETERS.iter()
         .find_map(|unit| word.strip_suffix(unit))
-        .unwrap_or(word)
+        .unwrap_or(&word)
+        .to_owned()
 }

@@ -57,6 +57,7 @@ fn a_bet_takes_any_integer_from_zero_to_the_maximum() {
         ("007", 7),
         ("۱۰۹", 109),
         ("٥٠", 50),
+        ("１０", 10),
         ("۱۰ سانت", 10),
         ("4294967295", u32::MAX),
     ];
@@ -91,6 +92,7 @@ fn a_percentage_is_a_share_with_an_opponent_or_without() {
         ("10%", share(10), false),
         ("10％", share(10), false),
         ("۱۰٪", share(10), false),
+        ("１０％", share(10), false),
         ("100% @some_player", share(100), true),
         ("@some_player 10%", share(10), true),
         ("10 %", share(10), false),

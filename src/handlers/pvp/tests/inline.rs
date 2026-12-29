@@ -6,11 +6,12 @@ use teloxide::types::InlineQueryResultsButtonKind;
 use crate::config::{AppConfig, BattlesFeatureToggles, FeatureToggles};
 use crate::domain::primitives::{Bet, LanguageCode, StartParameter, UserId, Username};
 use crate::domain::primitives::chat::{ChatIdKind, TelegramChatId};
+use crate::metrics::PVP_TYPED_BETS;
 use crate::repo::test::{fresh_db, increment_of, repos, set_length, telegram_user, user_id};
 use crate::repo::test::{CHAT_ID, CHAT_ID_KIND, NAME, OPPONENT_NAME, OPPONENT_UID, UID, USER_ID};
 use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
 use super::{check_posted_offer, find_inline_opponent, inline_offer, inline_refusal_explanation};
-use super::{InlineOffer, InlineOfferError, InlineRefusal, PostedOfferRefusal};
+use super::{Digits, InlineOffer, InlineOfferError, InlineRefusal, PostedOfferRefusal};
 
 const DEFAULT: Bet = Bet::new(10);
 const OTHER_CHAT_ID: i64 = -13579;
@@ -33,6 +34,7 @@ fn an_inline_bet_is_a_number_alone_or_after_pvp() {
         ("100 سانتیمتر", 100),
         ("۱۰۰", 100),
         ("pvp ١٠٠", 100),
+        ("１００厘米", 100),
         ("pvp 100公分", 100),
         ("100 см", 100),
         ("pvp 100 См", 100),
@@ -212,6 +214,21 @@ async fn an_offer_picked_from_the_full_list_is_followed_up() {
         assert_eq!(scheduled_groups(&bot.db).await, ["application"], "{query:?}");
         forget_scheduled(&bot.db).await;
     }
+}
+
+/// A bet is counted when the command comes or the offer is posted, not at each query typed.
+#[tokio::test]
+async fn a_typed_bet_is_counted_by_its_digits() {
+    let bot = TestBot::start(AppConfig::default()).await;
+    let counts = || (PVP_TYPED_BETS.count(Digits::Persian), PVP_TYPED_BETS.count(Digits::EasternArabic));
+    let (persian, arabic) = counts();
+
+    bot.send(test_bot::inline_query_for("۱۰")).await;
+    assert_eq!(counts(), (persian, arabic));
+    bot.send(test_bot::chosen_inline_result_for("pvp", "۱۰")).await;
+    assert_eq!(counts(), (persian + 1, arabic));
+    bot.send(test_bot::message(Chat::Group, "/pvp ١٠")).await;
+    assert_eq!(counts(), (persian + 1, arabic + 1));
 }
 
 /// An offer to one player says whom it is for, in the list and in the message.
