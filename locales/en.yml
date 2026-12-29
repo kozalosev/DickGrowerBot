@@ -149,7 +149,10 @@ commands:
         text: "Win rate of the <b>winner</b> — <b>%{winner_win_rate}</b>.\nHis current win streak — <b>%{winner_win_streak}</b>, max win streak — <b>%{winner_win_streak_max}</b>.\nWin rate of the <b>loser</b> — <b>%{loser_win_rate}</b>."
         lost_win_streak: "The streak of <b>%{lost_win_streak}</b> victories in a row was lost."
       withheld: "<b>%{payout} cm</b> were withheld from the winner to pay off the loan."
+      withdrawn: "<b>%{name}</b> chickened out and withdrew the challenge!"
+      declined: "<b>%{name}</b> chickened out and declined the challenge!"
     button: "Attack!"
+    refuse_button: "I'm out"
     inline_refusals:
       not_found: "I don't know anyone with that username. Only someone who has played with me in some chat can be challenged. Check it for a typo."
       same_person: "You cannot fight with yourself! Put your opponent's username after the bet."
@@ -167,6 +170,7 @@ commands:
       unknown_player: "I don't know %{username}"
       invalid_opponent: "Only a player can be challenged, not a bot or a channel."
       battle_already_in_progress: "The fight is already in progress! The message will be updated in a moment…"
+      already_refused: "This challenge has been called off!"
   stats:
     description: "Statistics"
     length: "Length: <b>%{length}</b>\nPosition in the top: <b>%{pos}</b>"

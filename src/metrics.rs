@@ -101,7 +101,7 @@ pub static CMD_PVP_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("pvp", &[
         RejectionReason::MissingArgument, RejectionReason::SamePerson, RejectionReason::NotEnoughInitiator,
         RejectionReason::NotEnoughAcceptor, RejectionReason::AlreadyInProgress, RejectionReason::InvalidArgument,
-        RejectionReason::NotFound, RejectionReason::AnotherUser,
+        RejectionReason::NotFound, RejectionReason::AnotherUser, RejectionReason::Withdrawn,
     ]));
 pub static CMD_PROMO_REJECTED: LazyLock<RejectionCounter> = LazyLock::new(||
     RejectionCounter::new("promo", &[
@@ -515,6 +515,8 @@ pub enum RejectionReason {
     NothingFound,
     AmbiguousNames,
     InvalidLines,
+    /// The offer was called off before the press.
+    Withdrawn,
 }
 pub struct BothModesCounters {
     pub chat: Counter,

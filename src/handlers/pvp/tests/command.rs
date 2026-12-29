@@ -277,7 +277,9 @@ async fn a_challenge_is_posted_only_when_both_can_pay_the_bet() {
     let start_text = t!("commands.pvp.results.start_targeted", locale = "en",
         name = DisplayName::new(NAME.to_owned()).escaped(), opponent = opponent().mention(), bet = 50);
     assert_eq!(answer.text(), start_text);
-    assert_eq!(button_data(&answer), format!("pvp:{UID}:50:{}:{OPPONENT_UID}", timestamp_of(&answer)));
+    let accept = format!("pvp:{UID}:50:{}:{OPPONENT_UID}", timestamp_of(&answer));
+    let refuse = format!("{accept}:x");
+    assert_eq!(buttons_data(&answer), [accept, refuse]);
 }
 
 fn parse(args: &str) -> BattleArgs {
@@ -318,17 +320,20 @@ fn opponent() -> UserInfo {
     UserInfo { uid: user_id(OPPONENT_UID), name: DisplayName::new(OPPONENT_NAME.to_owned()) }
 }
 
-fn button_data(answer: &HandlerImplResult<super::BattleCallbackData>) -> String {
-    let keyboard = answer.keyboard().expect("the challenge has a button");
-    match &keyboard.inline_keyboard[0][0].kind {
-        InlineKeyboardButtonKind::CallbackData(data) => data.clone(),
-        kind => panic!("not a callback button: {kind:?}"),
-    }
+fn buttons_data(answer: &HandlerImplResult<super::BattleCallbackData>) -> Vec<String> {
+    let keyboard = answer.keyboard().expect("the challenge has buttons");
+    keyboard.inline_keyboard.iter()
+        .flatten()
+        .map(|button| match &button.kind {
+            InlineKeyboardButtonKind::CallbackData(data) => data.clone(),
+            kind => panic!("not a callback button: {kind:?}"),
+        })
+        .collect()
 }
 
 /// The part of the button that changes with the time it was made.
 fn timestamp_of(answer: &HandlerImplResult<super::BattleCallbackData>) -> String {
-    button_data(answer).split(':').nth(3).expect("the button has a timestamp").to_owned()
+    buttons_data(answer)[0].split(':').nth(3).expect("the button has a timestamp").to_owned()
 }
 
 /// A message in the test chat from the test user. Built from JSON because a `Message` has far

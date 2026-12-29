@@ -133,6 +133,29 @@ check.
 `not_enough.opponent`, counted as `not_enough_acceptor`. The check at the press stays, and it refuses
 someone with no dick in the chat whatever the settings.
 
+## Calling an offer off
+
+The second button under an offer, `/pvp` or inline, calls it off. The initiator withdraws the offer,
+and the opponent it is aimed at may decline it, each with a text of their own (`results.withdrawn`,
+`results.declined`); anyone else gets the `another_user` alert. The message loses its buttons and
+goes `MSG_SELFDESTRUCT_WARNING` later, if it was going to go at all (`SelfDestructionService::count_as_warned`,
+see `self-destruction.md`). It is the user's own decision, so it isn't counted as a rejection.
+
+The button's data is the offer's with one part more,
+`pvp:<initiator>:<bet>:<timestamp>:<opponent or nothing>:x` (`BattleCallbackData::refusal`). Data
+without the mark is the button that accepts.
+
+* **Both buttons take one lock**, keyed by what they share (`offer_key`), so an offer can't be fought
+  and called off at once.
+* **A refused message is remembered for `PVP_LOCK_TIME`** (`BattleLocks::remember_refusal`). A screen
+  that hasn't updated yet still shows "Attack!", and that press must not fight a withdrawn offer: it
+  gets `already_refused`, counted as `withdrawn`. The key is the message and not the offer, because
+  Telegram caches the inline results and may post the same data again as a new offer.
+* **A fought battle can't be called off.** If its result couldn't be shown (see below), either button
+  shows it.
+* **A refusal Telegram won't show didn't happen.** After a flood wait on the edit the offer still has
+  its buttons, so it stands, and the user is told to wait.
+
 ## A result that couldn't be shown
 
 Telegram may refuse to edit the offer with a flood wait after the battle has been fought (see

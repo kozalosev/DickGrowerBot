@@ -426,6 +426,12 @@ only once its result is on the message; one Telegram wouldn't let the bot edit k
 Removing a message also deletes its row in `Unshown_Battle_Results`, through a trigger (see
 `pvp.md`).
 
+**A battle offer that was called off goes early** (`SelfDestructionService::count_as_warned`): its row, and the
+row of the command behind it, move to `MSG_SELFDESTRUCT_WARNING` from now. The rows become `warned`,
+so the worker removes the message without putting its warning over the text that says the offer is
+over. An offer with no row was to be kept, by the settings or with `/keep`, and stays with that text;
+the command behind it isn't moved either.
+
 **A member can keep a message too**, with `/keep` in reply to it (`handlers/keep.rs`). Its row is
 deleted (`ScheduledDeletions::keep`), and the message gets a 🗿 reaction, one of the few emoji
 Telegram lets a bot react with. Where the chat forbids that reaction, a `kept` notice says the same.

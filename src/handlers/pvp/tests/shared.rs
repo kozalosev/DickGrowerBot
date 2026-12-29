@@ -3,7 +3,7 @@ use teloxide::types::Message;
 use crate::domain::primitives::{Bet, DisplayName, UserId};
 use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
 use crate::test_bot::{bot_message_json, Chat};
-use super::{is_centimeters, offer_initiator, with_ascii_digits, without_centimeters, BattleCallbackData, Digits, UserInfo};
+use super::{is_centimeters, offer_initiator, with_ascii_digits, without_centimeters, BattleAction, BattleCallbackData, Digits, UserInfo};
 
 #[test]
 fn the_button_carries_the_opponent_when_there_is_one() {
@@ -40,6 +40,27 @@ fn an_old_button_without_the_opponent_still_parses() {
         assert_eq!((parsed.initiator, parsed.bet, parsed.opponent), (UserId::new(1), Bet::new(5), None), "{case}");
     }
     assert!(BattleCallbackData::try_from("1:x".to_owned()).is_err(), "a malformed bet");
+}
+
+/// The button that calls an offer off names the same offer as the one that accepts it, so the two can't
+/// be answered at once.
+#[test]
+fn both_buttons_name_the_same_offer() {
+    let widest_uid = UserId::new(u64::from(u32::MAX) << 20);
+    for opponent in [None, Some(widest_uid)] {
+        let accept = BattleCallbackData::new(widest_uid, Bet::new(u32::MAX), opponent);
+        let data = accept.refusal().to_data_string();
+        assert!(data.len() <= 64, "Telegram takes up to 64 bytes of callback data, got {}: {data}", data.len());
+
+        let refuse = BattleCallbackData::from_data_string(&data)
+            .expect("couldn't parse a refusal");
+        assert_eq!((refuse.initiator, refuse.opponent, refuse.action), (widest_uid, opponent, BattleAction::Refuse));
+        assert_eq!(refuse.offer_key().to_string(), accept.offer_key().to_string());
+
+        let accept = BattleCallbackData::from_data_string(&accept.to_data_string())
+            .expect("couldn't parse an offer");
+        assert_eq!(accept.action, BattleAction::Accept);
+    }
 }
 
 /// The name comes from the user, so its markup must not reach the message.

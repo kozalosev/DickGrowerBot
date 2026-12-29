@@ -19,15 +19,48 @@ mod tests;
 use std::time::Duration;
 use derive_more::Display;
 use crate::cache::{Cache, CacheKey, LockToken};
-use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
+use crate::domain::primitives::{Bet, UserId};
+use crate::domain::primitives::chat::{InlineMessageId, TelegramChatId, TelegramMessageId};
+use crate::handlers::utils::callbacks::NewLayoutValue;
 use crate::metrics;
+use crate::repo::DeletionTarget;
+
+/// Identifies a battle offer, whichever of its buttons was pressed.
+#[derive(Clone, Display)]
+#[display("{initiator}:{bet}:{timestamp}")]
+pub struct OfferKey {
+    pub initiator: UserId,
+    pub bet: Bet,
+    pub timestamp: NewLayoutValue<i64>,
+}
 
 /// Keyed by the offer, because that is what may only be answered once.
 #[derive(Clone, Display)]
 #[display("lock:pvp:{_0}")]
-pub struct BattleLockKey(String);
+pub struct BattleLockKey(OfferKey);
 
 impl CacheKey for BattleLockKey {}
+
+/// Keyed by the message and not by the offer: Telegram may post a cached inline result again, with
+/// the same offer on a new message.
+#[derive(Display)]
+enum RefusedOfferKey<'a> {
+    #[display("pvp:refused:{_0}:{_1}")]
+    ChatMessage(&'a TelegramChatId, &'a TelegramMessageId),
+    #[display("pvp:refused:{_0}")]
+    InlineMessage(&'a InlineMessageId),
+}
+
+impl CacheKey for RefusedOfferKey<'_> {}
+
+impl<'a> From<&'a DeletionTarget> for RefusedOfferKey<'a> {
+    fn from(offer: &'a DeletionTarget) -> Self {
+        match offer {
+            DeletionTarget::ChatMessage { chat_id, message_id } => Self::ChatMessage(chat_id, message_id),
+            DeletionTarget::InlineMessage(id) => Self::InlineMessage(id),
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct BattleLocks {
@@ -41,10 +74,8 @@ impl BattleLocks {
     }
 
     /// Takes the lock on this battle, or answers `None` when somebody else holds it.
-    pub async fn try_lock<T>(&self, callback_data: &T) -> Option<BattleGuard>
-    where T: CallbackDataWithPrefix,
-    {
-        let key = BattleLockKey(callback_data.to_string());
+    pub async fn try_lock(&self, offer: OfferKey) -> Option<BattleGuard> {
+        let key = BattleLockKey(offer);
         match self.cache.lock(key.clone(), self.ttl).await {
             Some(token) => {
                 tracing::debug!(key = %key, "taking a lock guard");
@@ -56,6 +87,16 @@ impl BattleLocks {
                 None
             }
         }
+    }
+
+    /// Remembers that the offer on this message was called off, for a press from a screen that still
+    /// shows its buttons.
+    pub async fn remember_refusal(&self, offer: &DeletionTarget) {
+        self.cache.set_flag(RefusedOfferKey::from(offer), true, self.ttl).await
+    }
+
+    pub async fn is_refused(&self, offer: &DeletionTarget) -> bool {
+        self.cache.get_flag(RefusedOfferKey::from(offer)).await.unwrap_or_default()
     }
 }
 

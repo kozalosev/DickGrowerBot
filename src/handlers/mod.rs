@@ -116,6 +116,12 @@ pub struct CallbackButton<D: CallbackDataWithPrefix> {
     data: D,
 }
 
+impl <D: CallbackDataWithPrefix> From<&CallbackButton<D>> for InlineKeyboardButton {
+    fn from(button: &CallbackButton<D>) -> Self {
+        Self::callback(button.title.clone(), button.data.to_data_string())
+    }
+}
+
 #[derive(Constructor)]
 pub struct LinkButton {
     title: String,
@@ -135,7 +141,7 @@ impl <D: CallbackDataWithPrefix> HandlerImplResult<D> {
         match self {
             HandlerImplResult::WithKeyboard { buttons, .. } => {
                 let buttons = buttons.iter()
-                    .map(|btn| InlineKeyboardButton::callback(btn.title.clone(), btn.data.to_data_string()));
+                    .map(InlineKeyboardButton::from);
                 let keyboard = InlineKeyboardMarkup::new([buttons]);
                 Some(keyboard)
             }

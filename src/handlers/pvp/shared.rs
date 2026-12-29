@@ -3,12 +3,14 @@
 mod tests;
 
 use std::fmt::{Display, Formatter};
+use rust_i18n::t;
 use teloxide::types::{InlineKeyboardButtonKind, Message, User as TeloxideUser};
 use crate::domain::objects::User;
-use crate::domain::primitives::{Bet, DisplayName, UserId};
-use crate::handlers::utils;
+use crate::domain::primitives::{Bet, DisplayName, LanguageCode, UserId};
+use crate::handlers::{utils, CallbackButton};
 use crate::handlers::utils::callbacks;
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackDataBuilder, NewLayoutValue};
+use crate::handlers::utils::locks::OfferKey;
 
 // let's calculate time offsets from 22.06.2024
 const TIMESTAMP_MILLIS_SINCE_2024: i64 = 1719014400000;
@@ -21,6 +23,9 @@ const CENTIMETERS: [&str; 8] = [
     "厘米", "公分", "釐米",
 ];
 
+/// The last part of the data on the button that calls the offer off.
+const REFUSAL_MARK: &str = "x";
+
 pub struct BattleCallbackData {
     pub(super) initiator: UserId,
     pub(super) bet: Bet,
@@ -30,6 +35,14 @@ pub struct BattleCallbackData {
 
     /// The only user who may accept; anyone may when there is none.
     pub(super) opponent: Option<UserId>,
+    pub(super) action: BattleAction,
+}
+
+/// What a press on the button does to the offer.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum BattleAction {
+    Accept,
+    Refuse,
 }
 
 impl BattleCallbackData {
@@ -38,15 +51,41 @@ impl BattleCallbackData {
             initiator, bet,
             timestamp: new_short_timestamp(),
             opponent,
+            action: BattleAction::Accept,
+        }
+    }
+
+    /// The button that calls the same offer off.
+    pub(super) fn refusal(&self) -> Self {
+        Self {
+            initiator: self.initiator,
+            bet: self.bet,
+            timestamp: self.timestamp.clone(),
+            opponent: self.opponent,
+            action: BattleAction::Refuse,
+        }
+    }
+
+    /// The same for both buttons of the offer. They take one lock by it, so an offer can't be accepted
+    /// and refused at once.
+    pub(super) fn offer_key(&self) -> OfferKey {
+        OfferKey {
+            initiator: self.initiator,
+            bet: self.bet,
+            timestamp: self.timestamp.clone(),
         }
     }
 }
 
 impl Display for BattleCallbackData {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}:{}:{}", self.initiator, self.bet, self.timestamp)?;
-        self.opponent
-            .map_or(Ok(()), |opponent| write!(f, ":{opponent}"))
+        write!(f, "{}", self.offer_key())?;
+        match (self.opponent, self.action) {
+            (None, BattleAction::Accept) => Ok(()),
+            (Some(opponent), BattleAction::Accept) => write!(f, ":{opponent}"),
+            (None, BattleAction::Refuse) => write!(f, "::{REFUSAL_MARK}"),
+            (Some(opponent), BattleAction::Refuse) => write!(f, ":{opponent}:{REFUSAL_MARK}"),
+        }
     }
 }
 
@@ -66,9 +105,15 @@ impl TryFrom<String> for BattleCallbackData {
         let bet = callbacks::parse_part(&mut parts, &err, "bet").map(Bet::new)?;
         let timestamp = callbacks::parse_optional_part(&mut parts, &err)?;
         let opponent = parts.next()
+            .filter(|part| !part.is_empty())
             .map(|part| part.parse().map(UserId::new).map_err(|e| err.parsing_err(e)))
             .transpose()?;
-        Ok(Self { initiator, bet, timestamp, opponent })
+        let action = match parts.next() {
+            None => BattleAction::Accept,
+            Some(REFUSAL_MARK) => BattleAction::Refuse,
+            Some(_) => return Err(err.split_err()),
+        };
+        Ok(Self { initiator, bet, timestamp, opponent, action })
     }
 }
 
@@ -99,6 +144,21 @@ impl Digits {
                 _ => None,
             })
     }
+}
+
+/// The buttons under an offer: to accept it and to call it off.
+pub(super) fn offer_buttons(
+    initiator: UserId,
+    bet: Bet,
+    opponent: Option<UserId>,
+    lang_code: &LanguageCode,
+) -> [CallbackButton<BattleCallbackData>; 2] {
+    let accept = BattleCallbackData::new(initiator, bet, opponent);
+    let refuse = accept.refusal();
+    [
+        CallbackButton::new(t!("commands.pvp.button", locale = lang_code).into_owned(), accept),
+        CallbackButton::new(t!("commands.pvp.refuse_button", locale = lang_code).into_owned(), refuse),
+    ]
 }
 
 /// Who offered the battle on this message, read off its button; `None` if it carries no offer.

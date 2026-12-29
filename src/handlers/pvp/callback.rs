@@ -2,12 +2,15 @@
 #[path = "tests/callback.rs"]
 mod tests;
 
+use std::borrow::Cow;
 use anyhow::anyhow;
+use rust_i18n::t;
 use teloxide::payloads::AnswerCallbackQuerySetters;
 use teloxide::requests::Requester;
-use teloxide::types::CallbackQuery;
+use teloxide::types::{CallbackQuery, UserId as TeloxideUserId};
 use crate::metrics;
 use crate::config::ThrottledBot;
+use crate::domain::primitives::LanguageCode;
 use crate::domain::primitives::chat::{ChatIdPartiality, InlineMessageId, TelegramChatId, TelegramMessageId};
 use crate::errors::flat::flat;
 use crate::errors::flood::{FallBackToAlert, FloodWaitAnswer, ShownIn};
@@ -22,7 +25,7 @@ use crate::metrics::RejectionReason;
 use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
 use crate::instrumentation::{autometrics, span};
 use super::battle::{pvp_impl_attack, BattleOutcome, BattleParams};
-use super::shared::BattleCallbackData;
+use super::shared::{BattleAction, BattleCallbackData};
 
 pub fn callback_filter(query: CallbackQuery) -> bool {
     BattleCallbackData::check_prefix(query)
@@ -50,15 +53,11 @@ pub async fn pvp_callback_handler(
         .unwrap_or(ChatIdPartiality::from(query.chat_instance.clone()));
 
     let callback_data = BattleCallbackData::parse(&query)?;
-    if callback_data.initiator == query.from.id {
-        metrics::CMD_PVP_REJECTED.rejected(RejectionReason::SamePerson);
-        return send_error_callback_answer(bot, query, "commands.pvp.errors.same_person").await;
+    if let Some((reason, key)) = wrong_presser(&callback_data, query.from.id) {
+        metrics::CMD_PVP_REJECTED.rejected(reason);
+        return send_error_callback_answer(bot, query, key).await;
     }
-    if callback_data.opponent.is_some_and(|opponent| opponent != query.from.id) {
-        metrics::CMD_PVP_REJECTED.rejected(RejectionReason::AnotherUser);
-        return send_error_callback_answer(bot, query, "commands.pvp.errors.not_for_you").await;
-    }
-    let _battle_guard = match battle_locker.try_lock(&callback_data).await {
+    let _battle_guard = match battle_locker.try_lock(callback_data.offer_key()).await {
         Some(lock) => lock,
         None => {
             metrics::CMD_PVP_REJECTED.rejected(RejectionReason::AlreadyInProgress);
@@ -67,6 +66,10 @@ pub async fn pvp_callback_handler(
     };
 
     let target = offer_message(&query);
+    if let Some(target) = &target && battle_locker.is_refused(target).await {
+        metrics::CMD_PVP_REJECTED.rejected(RejectionReason::Withdrawn);
+        return send_error_callback_answer(bot, query, "commands.pvp.errors.already_refused").await;
+    }
     let unshown = if let Some(target) = &target {
         repos.unshown_battles.get(target).await?
     } else {
@@ -75,6 +78,11 @@ pub async fn pvp_callback_handler(
     let unshown_battles = repos.unshown_battles.clone();
     let shown = if let (Some(target), Some(unshown)) = (&target, unshown) {
         replay_unshown_result(&bot, &query, &unshown_battles, target, unshown).await?
+    } else if callback_data.action == BattleAction::Refuse {
+        let text = refusal_text(&callback_data, &query, &lang_code);
+        refuse_offer(&bot, &query, &battle_locker, target.as_ref(), text).await?;
+        self_destruction.count_as_warned(&query).await;
+        return Ok(())
     } else {
         let params = BattleParams {
             repos,
@@ -90,6 +98,48 @@ pub async fn pvp_callback_handler(
     if shown == ShownIn::Message {
         keep_offer_message(&self_destruction, &query).await;
     }
+    Ok(())
+}
+
+/// Why the button isn't for this user, and what to tell them; `None` if it is.
+fn wrong_presser(data: &BattleCallbackData, presser: TeloxideUserId) -> Option<(RejectionReason, &'static str)> {
+    let is_initiator = data.initiator == presser;
+    match data.action {
+        BattleAction::Accept if is_initiator =>
+            Some((RejectionReason::SamePerson, "commands.pvp.errors.same_person")),
+        BattleAction::Accept if data.opponent.is_some_and(|opponent| opponent != presser) =>
+            Some((RejectionReason::AnotherUser, "commands.pvp.errors.not_for_you")),
+        BattleAction::Refuse if !is_initiator && data.opponent.is_none_or(|opponent| opponent != presser) =>
+            Some((RejectionReason::AnotherUser, "inline.callback.errors.another_user")),
+        _ => None,
+    }
+}
+
+/// What the offer turns into: the initiator withdrew it, or the opponent declined.
+fn refusal_text(data: &BattleCallbackData, query: &CallbackQuery, lang_code: &LanguageCode) -> Cow<'static, str> {
+    let name = utils::get_full_name(&query.from).escaped();
+    if data.initiator == query.from.id {
+        t!("commands.pvp.results.withdrawn", locale = lang_code, name = name)
+    } else {
+        t!("commands.pvp.results.declined", locale = lang_code, name = name)
+    }
+}
+
+/// Puts the refusal on the offer's message, which takes the buttons away. Where Telegram doesn't let
+/// the bot edit the message, the offer stands.
+async fn refuse_offer(
+    bot: &ThrottledBot,
+    query: &CallbackQuery,
+    battle_locker: &BattleLocks,
+    target: Option<&DeletionTarget>,
+    text: Cow<'static, str>,
+) -> HandlerResult {
+    let params = callbacks::get_params_for_message_edit(query)?;
+    callbacks::edit_message_text_with_keyboard(bot, params, text, None).await?;
+    if let Some(target) = target {
+        battle_locker.remember_refusal(target).await;
+    }
+    bot.answer_callback_query(query.id.clone()).await.ignore_moot()?;
     Ok(())
 }
 

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT state::text AS \"state!\",\n                    (round(EXTRACT(EPOCH FROM fire_after - now()) / 5) * 5)::bigint AS \"seconds!\"\n                FROM Scheduled_Message_Deletions WHERE message_kind <> 'command'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "state!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "seconds!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "efa2b3727b44bfafc5b45bd46a9da5f6c745d7f60cac936d2468f86ba95f7995"
+}

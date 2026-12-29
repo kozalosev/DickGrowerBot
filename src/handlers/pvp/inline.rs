@@ -21,12 +21,11 @@ use crate::errors::moot::IgnoreMoot;
 use crate::errors::unreachable::is_failure;
 use crate::handlers::{utils, HandlerDeps, HandlerResult};
 use crate::handlers::utils::SelfDestructionService;
-use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
 use crate::metrics::RejectionReason;
 use crate::repo::Repositories;
 use crate::instrumentation::{autometrics, span};
 use super::command::BattleCommands;
-use super::shared::{is_centimeters, with_ascii_digits, without_centimeters, BattleCallbackData, Digits};
+use super::shared::{is_centimeters, offer_buttons, with_ascii_digits, without_centimeters, Digits};
 
 /// How the `/start` parameter of the button shown instead of a refused inline offer begins. The
 /// reason of the refusal follows it.
@@ -80,11 +79,9 @@ pub fn build_inline_keyboard_article_result(
 
     let texts = OfferTexts::new(lang_code, name, bet, opponent.map(|o| &o.username));
     let content = InputMessageContent::Text(InputMessageContentText::new(texts.text).parse_mode(ParseMode::Html));
-    let btn_data = BattleCallbackData::new(uid, bet, opponent.map(|p| p.uid)).to_data_string();
+    let buttons = offer_buttons(uid, bet, opponent.map(|p| p.uid), lang_code);
     InlineQueryResultArticle::new(OFFER_RESULT_ID, texts.title, content)
-        .reply_markup(InlineKeyboardMarkup::new([[
-            InlineKeyboardButton::callback(texts.button, btn_data)
-        ]]))
+        .reply_markup(InlineKeyboardMarkup::new([buttons.iter().map(InlineKeyboardButton::from)]))
         .into()
 }
 
@@ -222,11 +219,10 @@ async fn refuse_offer(
     Ok(())
 }
 
-/// What an inline offer says: its entry in the list of results, the message posted and its button.
+/// What an inline offer says: its entry in the list of results and the message posted.
 struct OfferTexts<'a> {
     title: Cow<'a, str>,
     text: Cow<'a, str>,
-    button: Cow<'a, str>,
 
     lang_code: &'a LanguageCode,
 }
@@ -248,7 +244,6 @@ impl<'a> OfferTexts<'a> {
         Self {
             title,
             text,
-            button: t!("commands.pvp.button", locale = lang_code),
 
             lang_code,
         }

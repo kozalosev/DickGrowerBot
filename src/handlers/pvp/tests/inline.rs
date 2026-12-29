@@ -243,6 +243,13 @@ async fn an_offer_to_one_player_names_them() {
     assert_eq!(offer["title"], title.as_ref());
     let text = offer["input_message_content"]["message_text"].as_str().expect("an offer without text");
     assert!(text.contains("@stranger_player"), "{text}");
+
+    let buttons = offer["reply_markup"]["inline_keyboard"][0].as_array().expect("an offer without buttons");
+    let labels: Vec<_> = buttons.iter().map(|button| button["text"].as_str().unwrap_or_default()).collect();
+    assert_eq!(labels, [t!("commands.pvp.button", locale = "en"), t!("commands.pvp.refuse_button", locale = "en")]);
+    let accept = buttons[0]["callback_data"].as_str().expect("a button without data");
+    let refuse = format!("{accept}:x");
+    assert_eq!(buttons[1]["callback_data"], refuse);
 }
 
 /// Checks the posted offers against a default bet of 10 and schedules both kinds of answers.
