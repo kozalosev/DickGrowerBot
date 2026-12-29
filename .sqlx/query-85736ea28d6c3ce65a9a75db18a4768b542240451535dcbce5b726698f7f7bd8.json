@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO Scheduled_Shrink_Broadcasts (chat_id, shrink_date, created_at)\n                VALUES ($1, current_date - 3, current_timestamp - interval '3 days')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "85736ea28d6c3ce65a9a75db18a4768b542240451535dcbce5b726698f7f7bd8"
+}

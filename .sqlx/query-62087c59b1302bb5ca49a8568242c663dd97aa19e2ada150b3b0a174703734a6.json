@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO Scheduled_Message_Deletions (inline_message_id, message_kind, message_group, lang_code, fire_after)\n                VALUES ($1, 'inline', 'application', 'en', now() + interval '5 minutes')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "62087c59b1302bb5ca49a8568242c663dd97aa19e2ada150b3b0a174703734a6"
+}

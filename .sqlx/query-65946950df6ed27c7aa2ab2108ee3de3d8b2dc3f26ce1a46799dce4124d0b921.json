@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT debt FROM Loans WHERE uid = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "debt",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "loans",
+            "name": "debt"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "65946950df6ed27c7aa2ab2108ee3de3d8b2dc3f26ce1a46799dce4124d0b921"
+}

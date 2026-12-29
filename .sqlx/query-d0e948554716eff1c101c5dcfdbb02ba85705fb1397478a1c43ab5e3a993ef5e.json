@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT CASE WHEN finished_at IS NULL THEN 'pending' ELSE state::text END AS \"state!\", attempts\n            FROM Scheduled_Shrink_Broadcasts WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "state!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "scheduled_shrink_broadcasts",
+            "name": "attempts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      false
+    ]
+  },
+  "hash": "d0e948554716eff1c101c5dcfdbb02ba85705fb1397478a1c43ab5e3a993ef5e"
+}

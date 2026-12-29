@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT message_id AS \"message_id!\", state::text AS \"state!\" FROM Scheduled_Message_Deletions\n            ORDER BY message_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "message_id!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "scheduled_message_deletions",
+            "name": "message_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "state!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "05a6d92398af2c3b2cd3923cd09fdc2784873a4e47460d26fd61e899156fba32"
+}

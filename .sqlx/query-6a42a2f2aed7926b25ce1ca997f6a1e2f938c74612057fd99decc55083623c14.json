@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE Users SET banned_until = now() + interval '1 second' WHERE uid = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6a42a2f2aed7926b25ce1ca997f6a1e2f938c74612057fd99decc55083623c14"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE Scheduled_Message_Deletions SET state = 'warned' WHERE message_kind = 'reply'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "c2a9bcf3fe0f379a9323d7cc280e2a06d470eb77a8fcbfdc370028f59efe296d"
+}

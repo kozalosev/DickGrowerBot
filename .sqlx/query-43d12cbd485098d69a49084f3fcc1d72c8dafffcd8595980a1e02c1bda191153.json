@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE Scheduled_Shrink_Broadcasts SET lang_code = 'it' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "43d12cbd485098d69a49084f3fcc1d72c8dafffcd8595980a1e02c1bda191153"
+}
