@@ -17,7 +17,7 @@ use crate::repo::PromoCodeParams;
 use crate::repo::test::{check_dick, create_dick, create_user, fresh_db, increment_of, repos, telegram_user, user_id};
 use crate::repo::test::{NAME, USER_ID};
 use crate::test_bot::{inline_query_for, message, press, texts, Chat, TestBot, edited_text};
-use super::{parse_and_try_activate, promo_inline_filter, try_activate, PromoCallbackData};
+use super::{parse_and_try_activate, promo_inline_code, try_activate, PromoCallbackData};
 
 const CODE: &str = "test10";
 const OTHER_CHAT_ID: i64 = -13579;
@@ -39,10 +39,10 @@ fn callback_data_round_trip() {
 #[test]
 fn only_a_well_formed_code_is_offered() {
     for accepted in ["TESTPROMO", "test-11_1", "промо-код", "тест1234", "T34"] {
-        assert!(promo_inline_filter(query(accepted)), "{accepted} should be offered");
+        assert!(promo_inline_code(query(accepted)).is_some(), "{accepted} should be offered");
     }
     for refused in ["T3", "PROMO!", "VERYVERYLONGLONGPROMOCODE"] {
-        assert!(!promo_inline_filter(query(refused)), "{refused} should not be offered");
+        assert!(promo_inline_code(query(refused)).is_none(), "{refused} should not be offered");
     }
 }
 

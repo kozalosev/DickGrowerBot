@@ -18,7 +18,7 @@ use crate::errors::moot::IgnoreMoot;
 use crate::errors::unreachable::is_failure;
 use crate::handlers::{send_error_callback_answer, utils, HandlerDeps, HandlerResult};
 use crate::handlers::utils::callbacks;
-use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
+use crate::handlers::utils::callbacks::ParsedCallback;
 use crate::handlers::utils::SelfDestructionService;
 use crate::metrics::RejectionReason;
 use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
@@ -27,22 +27,19 @@ use super::battle::{pvp_impl_attack, BattleOutcome, BattleParams};
 use super::locks::BattleLocks;
 use super::shared::{BattleAction, BattleCallbackData, OfferSide};
 
-pub fn callback_filter(query: CallbackQuery) -> bool {
-    BattleCallbackData::check_prefix(query)
-}
-
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn pvp_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
+    callback_data: ParsedCallback<BattleCallbackData>,
     battle_locker: BattleLocks,
     deps: HandlerDeps,
 ) -> HandlerResult {
+    let callback_data = callback_data?;
     let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
     let lang_code = lang_resolver.execute().await;
     let chat_id = offer_chat(&query, config.features.chats_merging);
-    let callback_data = BattleCallbackData::parse(&query)?;
     let offer = Offer::new(bot, query);
 
     if let Some(rejection) = wrong_presser(&callback_data, offer.query.from.id) {

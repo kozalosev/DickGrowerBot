@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 use teloxide::types::MaybeInaccessibleMessage;
 use crate::fake_telegram::FakeApi;
+use crate::handlers::mentions::MentionsCallbackData;
 use super::*;
 
 const CHAT_ID: i64 = -1001100294568;
@@ -80,6 +81,22 @@ async fn only_the_owner_of_a_button_gets_its_answer() {
     };
     assert_eq!(body["show_alert"], true);
     assert_eq!(body["text"], t!("inline.callback.errors.another_user", locale = "en").as_ref());
+}
+
+/// Only a button of another kind is left to the other branches; one of this kind that can't be read
+/// is an error of its own.
+#[test]
+fn an_unreadable_button_isnt_taken_for_another_kind() {
+    let pressed = |data: &str| MentionsCallbackData::from_press(build_callback_query(data.to_owned()));
+
+    assert!(matches!(pressed("mentions:on"), Some(Ok(MentionsCallbackData::Set(true)))));
+    assert!(matches!(pressed("mentions:oops"), Some(Err(InvalidCallbackData::InvalidFormat { .. }))));
+    for other in ["loan:1:refused", "1:grow", "mentions_of:on", "no prefix"] {
+        assert!(pressed(other).is_none(), "{other} was taken");
+    }
+
+    let without_data = CallbackQuery { data: None, ..build_callback_query(String::new()) };
+    assert!(MentionsCallbackData::from_press(without_data).is_none());
 }
 
 /// A press by the owner on a button under `message`, or under the inline message `inline_message_id`.

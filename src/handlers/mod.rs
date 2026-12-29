@@ -545,23 +545,22 @@ pub mod checks {
         Ok(())
     }
 
-    fn banned_until(upd: &Update, ban_list: BanList) -> Option<DateTime<Utc>> {
+    /// When the sender's ban ends; `None` for a sender who isn't banned.
+    pub fn banned_until(upd: Update, ban_list: BanList) -> Option<DateTime<Utc>> {
         upd.from()
            .map(UserId::from)
            .and_then(|uid| ban_list.banned_until(uid))
     }
 
-    pub fn is_banned(upd: Update, ban_list: BanList) -> bool {
-        banned_until(&upd, ban_list).is_some()
-    }
-
     #[autometrics(error_if = is_failure)]
     #[span(skip_all, fields(uid = ?upd.from().map(|u| u.id.0), lang_code = tracing::field::Empty))]
-    pub async fn handle_banned(bot: ThrottledBot, upd: Update, bans: BanList, deps: HandlerDeps) -> HandlerResult {
+    pub async fn handle_banned(
+        bot: ThrottledBot,
+        upd: Update,
+        until: DateTime<Utc>,
+        deps: HandlerDeps,
+    ) -> HandlerResult {
         let HandlerDeps { lang_resolver, self_destruction, .. } = deps;
-        let Some(until) = banned_until(&upd, bans) else {
-            return Ok(())
-        };
         metrics::BANNED_UPDATES_BLOCKED.inc();
 
         let lang_code = lang_resolver.execute().await;

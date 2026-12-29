@@ -95,7 +95,7 @@ both call sites turn back into the `errors.banned` notice.
 banned holder would otherwise make the innocent new one fail. The trigger compares the rows as jsonb
 without `username`, so a column added later is guarded without touching it.
 
-The ban gate, `checks::is_banned` with `handle_banned`, sits in the middle of the dispatcher tree
+The ban gate, `checks::banned_until` with `handle_banned`, sits in the middle of the dispatcher tree
 in `dispatcher.rs`. The order there is load-bearing: **nothing above the gate may write a row for
 its sender.** Only `/help`, `/privacy` and `/support` qualify. `/start` does not — a promo deeplink
 activates a code — and neither does `/language`, which writes to user-service. The gate is an

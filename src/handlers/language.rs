@@ -18,7 +18,7 @@ use crate::domain::primitives::chat::{ChatIdFull, ChatIdPartiality, ChatIdSource
 use crate::domain::primitives::{LanguageCode, LocalizedText, SupportedLanguage};
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin};
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder, ParsedCallback};
 use crate::metrics;
 use crate::users::LanguageService;
 use crate::instrumentation::{autometrics, span};
@@ -138,21 +138,18 @@ async fn handle_chat_language(
     Ok(())
 }
 
-pub fn callback_filter(query: CallbackQuery) -> bool {
-    LanguageCallbackData::check_prefix(query)
-}
-
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn language_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
+    data: ParsedCallback<LanguageCallbackData>,
     language_service: LanguageService,
     deps: HandlerDeps,
 ) -> HandlerResult {
+    let data = data?;
     let HandlerDeps { lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
-    let data = LanguageCallbackData::parse(&query)?;
     let answer = check_invoked_by_owner_and_get_answer_params!(bot, query, data.uid,
         on_another_user = metrics::CMD_LANGUAGE_REJECTED.rejected(RejectionReason::AnotherUser));
     let edit_msg_params = callbacks::get_params_for_message_edit(&query)?;
@@ -281,7 +278,7 @@ impl LanguageSelection {
 /// Callback payload of the language picker. The wire format is `lang:<u|c>:<uid>:<code|auto>`:
 /// `scope` distinguishes the personal (`u`) from the chat-wide (`c`) setting, `uid` is the invoker
 /// (checked on press), and the selection is either a language code or `auto` (chat reset).
-#[derive(derive_more::Display)]
+#[derive(Clone, derive_more::Display)]
 #[display("{scope}:{uid}:{selection}")]
 pub struct LanguageCallbackData {
     scope: LanguageScope,

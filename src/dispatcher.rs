@@ -23,6 +23,7 @@ use crate::handlers::{CleanupCommands, DickCommands, DickOfDayCommands, ImportCo
 use crate::handlers::SupportService;
 use crate::handlers::pvp::{BattleCommands, BattleLocks};
 use crate::handlers::stats::StatsCommands;
+use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
 use crate::handlers::utils::{BotCommandFilterExt, Incrementor, SelfDestructionService};
 use crate::help::HelpContainer;
 use crate::rate_limit::RateLimiter;
@@ -112,7 +113,7 @@ pub fn schema() -> UpdateHandler<HandlerError> {
         .branch(Update::filter_message().filter_map(handlers::titles::title_to_remember)
             .chain(errors::handler::open_update_span())
             .inspect_async(handlers::titles::remember_chat_title))
-        .branch(Update::filter_message().filter(handlers::setup::migration_filter)
+        .branch(Update::filter_message().filter_map(handlers::setup::migration_of)
             .chain(errors::handler::open_update_span())
             .endpoint(handlers::setup::migration_handler))
         .branch(Update::filter_message().filter_map(handlers::support_reply_recipient)
@@ -138,7 +139,7 @@ pub fn schema() -> UpdateHandler<HandlerError> {
         // Everything above the ban gate must not write a single row for the sender: a banned user
         // may still read the policy and reach the owner, but must not come back into the database.
         // /start writes too — it activates a promo code from a deeplink — so it goes below.
-        .branch(dptree::filter(checks::is_banned).endpoint(checks::handle_banned))
+        .branch(dptree::filter_map(checks::banned_until).endpoint(checks::handle_banned))
         .branch(Update::filter_message().filter_bot_command::<StartCommands>().endpoint(handlers::start_cmd_handler))
         .branch(Update::filter_message().filter_bot_command::<LanguageCommands>().endpoint(handlers::language::language_cmd_handler))
         .branch(Update::filter_message().filter_bot_command::<MentionsCommands>().endpoint(handlers::mentions::mentions_cmd_handler))
@@ -155,8 +156,8 @@ pub fn schema() -> UpdateHandler<HandlerError> {
         .branch(Update::filter_message().enter_dialogue::<Message, CachedDialogueStorage<PromoCommandState>, PromoCommandState>()
             .branch(dptree::case![PromoCommandState::Requested].endpoint(handlers::promo_requested_handler)))
         .branch(Update::filter_message().filter(checks::is_not_group_chat).endpoint(checks::handle_not_group_chat))
-        .branch(Update::filter_inline_query().filter(checks::inline::is_group_chat).filter(handlers::pvp::inline_filter).endpoint(handlers::pvp::pvp_inline_handler))
-        .branch(Update::filter_inline_query().filter(handlers::promo_inline_filter).endpoint(handlers::promo_inline_handler))
+        .branch(Update::filter_inline_query().filter(checks::inline::is_group_chat).filter_map(handlers::pvp::requested_offer).endpoint(handlers::pvp::pvp_inline_handler))
+        .branch(Update::filter_inline_query().filter_map(handlers::promo_inline_code).endpoint(handlers::promo_inline_handler))
         .branch(Update::filter_inline_query().filter(checks::inline::is_group_chat).endpoint(handlers::inline_handler))
         .branch(Update::filter_inline_query().filter(checks::inline::is_not_group_chat).endpoint(checks::inline::handle_not_group_chat_inline))
         .branch(Update::filter_chosen_inline_result().filter(handlers::pvp::chosen_inline_result_filter).endpoint(handlers::pvp::pvp_inline_chosen_handler))
@@ -171,17 +172,17 @@ pub fn schema() -> UpdateHandler<HandlerError> {
         // The buttons need the same gate as the commands: a keyboard outlives the message it came
         // with, and the restriction may well be younger than both.
         .branch(Update::filter_callback_query().filter_async(checks::is_forbidden_topic_callback).endpoint(checks::handle_forbidden_topic_callback))
-        .branch(Update::filter_callback_query().filter(handlers::setup::callback_filter).endpoint(handlers::setup::setup_callback_handler))
-        .branch(Update::filter_callback_query().filter(handlers::page_callback_filter).endpoint(handlers::page_callback_handler))
-        .branch(Update::filter_callback_query().filter(handlers::shrink::callback_filter).endpoint(handlers::shrink::shrink_callback_handler))
-        .branch(Update::filter_callback_query().filter(handlers::pvp::callback_filter).endpoint(handlers::pvp::pvp_callback_handler))
-        .branch(Update::filter_callback_query().filter(handlers::loan::callback_filter).endpoint(handlers::loan::loan_callback_handler))
-        .branch(Update::filter_callback_query().filter(handlers::language::callback_filter).endpoint(handlers::language::language_callback_handler))
-        .branch(Update::filter_callback_query().filter(handlers::topics::callback_filter).endpoint(handlers::topics::topics_callback_handler))
-        .branch(Update::filter_callback_query().filter(handlers::cleanup::callback_filter).endpoint(handlers::cleanup::cleanup_callback_handler))
-        .branch(Update::filter_callback_query().filter(handlers::mentions::callback_filter).endpoint(handlers::mentions::mentions_callback_handler))
-        .branch(Update::filter_callback_query().filter(handlers::promo_callback_filter).endpoint(handlers::promo_callback_handler))
-        .branch(Update::filter_callback_query().filter(handlers::support_callback_filter).enter_dialogue::<CallbackQuery, CachedDialogueStorage<SupportCommandState>, SupportCommandState>()
+        .branch(Update::filter_callback_query().filter_map(handlers::setup::SetupCallbackData::from_press).endpoint(handlers::setup::setup_callback_handler))
+        .branch(Update::filter_callback_query().filter_map(handlers::requested_page).endpoint(handlers::page_callback_handler))
+        .branch(Update::filter_callback_query().filter_map(handlers::shrink::ShrinkCallbackData::from_press).endpoint(handlers::shrink::shrink_callback_handler))
+        .branch(Update::filter_callback_query().filter_map(handlers::pvp::BattleCallbackData::from_press).endpoint(handlers::pvp::pvp_callback_handler))
+        .branch(Update::filter_callback_query().filter_map(handlers::loan::LoanCallbackData::from_press).endpoint(handlers::loan::loan_callback_handler))
+        .branch(Update::filter_callback_query().filter_map(handlers::language::LanguageCallbackData::from_press).endpoint(handlers::language::language_callback_handler))
+        .branch(Update::filter_callback_query().filter_map(handlers::topics::TopicsCallbackData::from_press).endpoint(handlers::topics::topics_callback_handler))
+        .branch(Update::filter_callback_query().filter_map(handlers::cleanup::CleanupCallbackData::from_press).endpoint(handlers::cleanup::cleanup_callback_handler))
+        .branch(Update::filter_callback_query().filter_map(handlers::mentions::MentionsCallbackData::from_press).endpoint(handlers::mentions::mentions_callback_handler))
+        .branch(Update::filter_callback_query().filter_map(handlers::PromoCallbackData::from_press).endpoint(handlers::promo_callback_handler))
+        .branch(Update::filter_callback_query().filter_map(handlers::SupportTicket::from_press).enter_dialogue::<CallbackQuery, CachedDialogueStorage<SupportCommandState>, SupportCommandState>()
             .endpoint(handlers::support_callback_handler))
         .branch(Update::filter_callback_query().endpoint(handlers::inline_callback_handler));
     errors::handler::trace_updates(handler)

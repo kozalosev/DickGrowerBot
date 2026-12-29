@@ -39,6 +39,26 @@ chat, a plain message in a group, an inline query and a chosen result, a late co
 the rate limit. The first test runs the same `type_check`, so a missing service fails `cargo test`
 rather than the deploy.
 
+## A filter hands on what it worked out
+
+A filter that parses or looks something up is a `filter_map`, and the handler takes the result as a
+parameter. A plain `filter` is for a yes or no the handler has no use for. Parsing in both places does
+the work twice and leaves the handler an error for a case that can't happen.
+
+dptree hands values over by type and clones them, so such a value is `Clone` and owns its data, and one
+branch can't carry two values of one type.
+
+**A button's data has three outcomes, not two** (`CallbackDataWithPrefix::from_press`, and
+`requested_page` for the top's pages):
+
+* another prefix, or none: `None`, and the next branch is tried;
+* ours: `Some(Ok(data))`;
+* ours but unreadable, an old layout say: `Some(Err(e))`, which the handler returns with `data?`.
+
+`parse(…).ok()` would treat the third like the first. The press would then fall through to
+`inline_callback_handler`, which reads the data of an inline message's button as `uid:command` and
+tells the player the button is someone else's, and the parsing error would never be logged.
+
 ## Which updates wait for which
 
 teloxide's dispatcher gives every distribution key a worker of its own. **A worker handles its

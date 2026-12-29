@@ -26,7 +26,7 @@ use crate::errors::unreachable::is_failure;
 use crate::handlers::{CallbackButton, FromRefs, HandlerDeps, HandlerImplResult, HandlerResult, reply_html};
 use crate::handlers::utils::try_resolve_chat_id;
 use crate::handlers::utils::callbacks;
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackDataBuilder};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackDataBuilder, ParsedCallback};
 use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]
@@ -129,20 +129,17 @@ pub(crate) async fn loan_impl(
     })
 }
 
-pub fn callback_filter(query: CallbackQuery) -> bool {
-    LoanCallbackData::check_prefix(query)
-}
-
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn loan_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
+    data: ParsedCallback<LoanCallbackData>,
     deps: HandlerDeps,
 ) -> HandlerResult {
+    let data = data?;
     let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
     let lang_code = lang_resolver.execute().await;
-    let data = LoanCallbackData::parse(&query)?;
     let mut answer = check_invoked_by_owner_and_get_answer_params!(bot, query, data.uid,
         on_another_user = metrics::CMD_LOAN_REJECTED.rejected(RejectionReason::AnotherUser));
 
@@ -239,14 +236,14 @@ fn borrow_result_to_text(borrow_result: repo::BorrowResult, lang_code: &Language
     }
 }
 
-#[derive(Display)]
+#[derive(Clone, Display)]
 #[display("{uid}:{action}")]
 pub(crate) struct LoanCallbackData {
     uid: UserId,
     action: LoanCallbackAction
 }
 
-#[derive(Display)]
+#[derive(Clone, Display)]
 #[cfg_attr(test, derive(PartialEq, Debug))]
 pub(crate) enum LoanCallbackAction {
     #[display("confirmed:{value}:{payout_ratio}")]

@@ -18,7 +18,7 @@ use crate::domain::primitives::{LanguageCode, LocalizedText};
 use crate::domain::primitives::chat::{ChatIdPartiality, TopicId};
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin, is_forum};
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder, ParsedCallback};
 use crate::metrics;
 use crate::topics::TopicPolicy;
 use crate::instrumentation::{autometrics, span};
@@ -64,21 +64,18 @@ pub async fn topics_cmd_handler(
     Ok(())
 }
 
-pub fn callback_filter(query: CallbackQuery) -> bool {
-    TopicsCallbackData::check_prefix(query)
-}
-
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn topics_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
+    data: ParsedCallback<TopicsCallbackData>,
     topics: TopicPolicy,
     deps: HandlerDeps,
 ) -> HandlerResult {
+    let data = data?;
     let HandlerDeps { lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
-    let data = TopicsCallbackData::parse(&query)?;
     let answer = check_invoked_by_owner_and_get_answer_params!(bot, query, data.uid,
         on_another_user = metrics::CMD_TOPICS_REJECTED.rejected(RejectionReason::AnotherUser));
     let edit_msg_params = callbacks::get_params_for_message_edit(&query)?;
@@ -172,7 +169,7 @@ enum TopicsAction {
 /// `topics:<uid>:<current>:<a|f|all>[:<topic>]`: `uid` is the invoker (checked on press),
 /// `current` is the topic the picker was opened in (so the keyboard and the status line can be
 /// rebuilt around it), and the rest is the action.
-#[derive(derive_more::Display)]
+#[derive(Clone, derive_more::Display)]
 #[display("{uid}:{current}:{action}")]
 pub struct TopicsCallbackData {
     uid: UserId,

@@ -69,7 +69,7 @@ fn an_inline_offer_may_name_its_opponent_anywhere() {
     ];
     for (query, bet) in accepted {
         let offer = inline_offer(query, DEFAULT);
-        let expected = InlineOffer { bet: Bet::new(bet), opponent: Some("@some_player") };
+        let expected = InlineOffer { bet: Bet::new(bet), opponent: Some("@some_player".to_owned()) };
         assert_eq!(offer, Some(expected), "{query:?}");
     }
 }
@@ -77,7 +77,7 @@ fn an_inline_offer_may_name_its_opponent_anywhere() {
 #[test]
 fn an_opponent_is_kept_as_typed() {
     let offer = inline_offer("pvp 10 @ko", DEFAULT);
-    assert_eq!(offer, Some(InlineOffer { bet: Bet::new(10), opponent: Some("@ko") }));
+    assert_eq!(offer, Some(InlineOffer { bet: Bet::new(10), opponent: Some("@ko".to_owned()) }));
 }
 
 #[test]
@@ -164,7 +164,7 @@ async fn a_posted_offer_is_checked_only_in_a_chat_the_bot_can_tell() {
     for (case, initiator_length, opponent_length, features, chat, opponent, expected) in cases {
         set_length(&db, UID, CHAT_ID, initiator_length).await;
         set_length(&db, OPPONENT_UID, CHAT_ID, opponent_length).await;
-        let offer = InlineOffer { bet: Bet::new(50), opponent };
+        let offer = InlineOffer { bet: Bet::new(50), opponent: opponent.map(str::to_owned) };
         let initiator = telegram_user(USER_ID, NAME);
         let (opponent, refusal) = check_posted_offer(&repos(&db), features, &chat, &initiator, &offer)
             .await.expect("couldn't check the offer");

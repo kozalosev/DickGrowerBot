@@ -26,6 +26,7 @@ const CENTIMETERS: [&str; 8] = [
 /// The last part of the data on the button that calls the offer off.
 const REFUSAL_MARK: &str = "x";
 
+#[derive(Clone)]
 pub struct BattleCallbackData {
     pub(super) initiator: UserId,
     pub(super) bet: Bet,

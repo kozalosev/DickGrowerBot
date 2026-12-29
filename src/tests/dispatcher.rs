@@ -3,14 +3,14 @@ use chrono::Utc;
 use rust_i18n::t;
 use serde_json::{json, Value};
 use teloxide::types::{Me, Update};
-use crate::config::{AppConfig, ThrottledBot};
+use crate::config::{AppConfig, FeatureToggles, ThrottledBot};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TelegramChatId, TopicId};
 use crate::domain::primitives::{LanguageCode, Limit, RateLimit};
 use crate::handlers::BAN_DATE_FORMAT;
 use crate::handlers::utils::inline_message_id_of;
 use crate::help::HelpContainer;
 use crate::repo::test::{ban, count_dicks, create_user, NAME, UID};
-use crate::test_bot::{alerts, body_of, chosen_inline_result, inline_query, message, message_at, message_from};
+use crate::test_bot::{alerts, body_of, chosen_inline_result, inline_press, inline_query, message, message_at, message_from};
 use crate::test_bot::{message_json, methods, press, texts, update};
 use crate::test_bot::{Chat, TestBot, CHAT_INSTANCE, FORUM_TOPIC, GROUP_ID};
 use super::*;
@@ -56,6 +56,20 @@ async fn a_banned_user_reaches_only_what_writes_nothing() {
     let answer = bot.send(message(Chat::Private, "/help")).await;
     let help = bot.deps.get::<HelpContainer>().get_help_message(&LanguageCode::default());
     assert_eq!(texts(&answer), [help], "/help is refused to a banned user");
+}
+
+/// A button whose data can't be read is a failure, not somebody else's button, which is how the last
+/// branch would read it.
+#[tokio::test]
+async fn an_unreadable_button_is_reported_as_a_failure() {
+    let features = FeatureToggles { top_unlimited: true, ..Default::default() };
+    let bot = TestBot::start(AppConfig { features, ..AppConfig::default() }).await;
+    let failure = t!("errors.internal", locale = "en").to_string();
+
+    for data in ["loan:oops", "top:page:oops"] {
+        let answer = bot.send(inline_press(data)).await;
+        assert_eq!(alerts(&answer), [failure.as_str()], "{data}");
+    }
 }
 
 /// A message sent on behalf of a chat, by an anonymous admin or a channel, is refused a game.

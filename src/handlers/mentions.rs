@@ -18,7 +18,7 @@ use crate::domain::primitives::{LanguageCode, LocalizedText, UserId};
 use crate::domain::primitives::chat::ChatIdKind;
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, get_full_name, get_username};
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder, ParsedCallback};
 use crate::{metrics, reply_html, reply_html_ephemeral};
 use crate::instrumentation::{autometrics, span};
 
@@ -63,18 +63,20 @@ pub async fn mentions_cmd_handler(bot: ThrottledBot, msg: Message, deps: Handler
     Ok(())
 }
 
-pub fn callback_filter(query: CallbackQuery) -> bool {
-    MentionsCallbackData::check_prefix(query)
-}
-
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
-pub async fn mentions_callback_handler(bot: ThrottledBot, query: CallbackQuery, deps: HandlerDeps) -> HandlerResult {
+pub async fn mentions_callback_handler(
+    bot: ThrottledBot,
+    query: CallbackQuery,
+    data: ParsedCallback<MentionsCallbackData>,
+    deps: HandlerDeps,
+) -> HandlerResult {
+    let data = data?;
     let HandlerDeps { repos, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
     let uid = UserId::from(&query.from);
 
-    match MentionsCallbackData::parse(&query)? {
+    match data {
         MentionsCallbackData::Set(enabled) => {
             repos.users.set_shrink_mentions_enabled(uid, enabled).await?;
             metrics::CMD_MENTIONS.finished();

@@ -36,12 +36,12 @@ use crate::config::AppConfig;
 use crate::domain::primitives::LanguageCode;
 use crate::domain::primitives::chat::{ChatIdFull, ChatIdSource, TelegramChatId, TelegramChatInstanceId};
 use crate::handlers::{HandlerDeps, HandlerResult};
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder, ParsedCallback};
 use crate::metrics;
 use crate::repo::ChatMigrationOutcome;
 use crate::instrumentation::{autometrics, span};
 
-#[derive(Display)]
+#[derive(Clone, Display)]
 #[display("activate")]
 pub(crate) struct SetupCallbackData;
 
@@ -60,6 +60,14 @@ impl TryFrom<String> for SetupCallbackData {
             _ => Err(InvalidCallbackDataBuilder(&data).split_err())
         }
     }
+}
+
+/// A group that became a supergroup, and which of the two chats announced it.
+#[derive(Clone, Copy)]
+pub struct Migration {
+    old: ChatId,
+    new: ChatId,
+    in_new_chat: bool,
 }
 
 /// Posts the message whose button anchors the group once tapped.
@@ -98,8 +106,12 @@ pub async fn added_to_legacy_group_handler(bot: ThrottledBot, upd: ChatMemberUpd
 /// Telegram reports a group→supergroup migration twice: once in the old group
 /// ([`ChatMigration::To`]) and once in the new supergroup ([`ChatMigration::From`]). Either is
 /// enough to repoint the chat; the other then finds nothing left to do.
-pub fn migration_filter(msg: Message) -> bool {
-    msg.chat_migration().is_some()
+pub fn migration_of(msg: Message) -> Option<Migration> {
+    // `From` is the announcement that lands in the new supergroup.
+    msg.chat_migration().map(|migration| match migration {
+        ChatMigration::To { chat_id: new } => Migration { old: msg.chat.id, new: *new, in_new_chat: false },
+        ChatMigration::From { chat_id: old } => Migration { old: *old, new: msg.chat.id, in_new_chat: true },
+    })
 }
 
 #[autometrics(error_if = is_failure)]
@@ -107,18 +119,12 @@ pub fn migration_filter(msg: Message) -> bool {
 pub async fn migration_handler(
     bot: ThrottledBot,
     msg: Message,
+    migration: Migration,
     deps: HandlerDeps,
 ) -> HandlerResult {
     let HandlerDeps { repos, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
-    // `From` is the announcement that lands in the new supergroup, which is where the members
-    // now are — the old group is left behind, so only this side is worth answering, and picking
-    // one side also keeps the two announcements from producing two messages.
-    let (old, new, in_new_chat) = match msg.chat_migration() {
-        Some(ChatMigration::To { chat_id: new }) => (msg.chat.id, *new, false),
-        Some(ChatMigration::From { chat_id: old }) => (*old, msg.chat.id, true),
-        None => return Err(anyhow!("the migration handler got a message without a migration").into())
-    };
+    let Migration { old, new, in_new_chat } = migration;
     let outcome = repos.chats
         .migrate_chat_id(&TelegramChatId::from(old), &TelegramChatId::from(new))
         .await?;
@@ -153,15 +159,16 @@ pub async fn migration_handler(
     Ok(())
 }
 
-pub fn callback_filter(query: CallbackQuery) -> bool {
-    SetupCallbackData::check_prefix(query)
-}
-
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0))]
-pub async fn setup_callback_handler(bot: ThrottledBot, query: CallbackQuery, deps: HandlerDeps) -> HandlerResult {
+pub async fn setup_callback_handler(
+    bot: ThrottledBot,
+    query: CallbackQuery,
+    data: ParsedCallback<SetupCallbackData>,
+    deps: HandlerDeps,
+) -> HandlerResult {
+    data?;
     let HandlerDeps { repos, .. } = deps;
-    SetupCallbackData::parse(&query)?;
     let lang_code = LanguageCode::from_user(&query.from);
 
     // A non-inline callback is the whole point here: `message` gives us the real chat id, which

@@ -17,7 +17,7 @@ use crate::metrics::{RejectableOutcome, RejectionReason};
 use crate::dialogue::CachedDialogueStorage;
 use crate::handlers::{CallbackButton, HandlerDeps, HandlerImplResult, HandlerResult, reply_html};
 use crate::handlers::utils::callbacks;
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder, ParsedCallback};
 use crate::{metrics, reply_html, repo};
 use crate::domain::primitives::{AffectedRows, LanguageCode, PromoBonus, PromoCode, UserId};
 use crate::rate_limit::{Exceeded, RateLimiter};
@@ -162,20 +162,25 @@ pub async fn promo_requested_handler(
     Ok(())
 }
 
-pub fn promo_inline_filter(InlineQuery { query, .. }: InlineQuery) -> bool {
-    PromoCode::new(query).is_ok()
+/// The promo code an inline query consists of, if it can be one.
+pub fn promo_inline_code(InlineQuery { query, .. }: InlineQuery) -> Option<PromoCode> {
+    PromoCode::new(query).ok()
 }
 
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
-pub async fn promo_inline_handler(bot: ThrottledBot, query: InlineQuery, deps: HandlerDeps) -> HandlerResult {
+pub async fn promo_inline_handler(
+    bot: ThrottledBot,
+    query: InlineQuery,
+    promo_code: PromoCode,
+    deps: HandlerDeps,
+) -> HandlerResult {
     let HandlerDeps { lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
     metrics::INLINE_COUNTER.invoked();
 
-    let promo_code = query.query;
     let button_text = t!("commands.promo.inline.switch_button", locale = &lang_code, code = promo_code);
-    let encoded_query = URL_SAFE_NO_PAD.encode(promo_code.as_bytes());
+    let encoded_query = URL_SAFE_NO_PAD.encode(promo_code.value().as_bytes());
     let deeplink_start_param = format!("{}{}", PROMO_START_PARAM_PREFIX, encoded_query);
     let button = InlineQueryResultsButton {
         text: button_text.to_string(),
@@ -191,16 +196,18 @@ pub async fn promo_inline_handler(bot: ThrottledBot, query: InlineQuery, deps: H
     Ok(())
 }
 
-pub fn promo_callback_filter(query: CallbackQuery) -> bool {
-    PromoCallbackData::check_prefix(query)
-}
-
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
-pub async fn promo_callback_handler(bot: ThrottledBot, query: CallbackQuery, deps: HandlerDeps) -> HandlerResult {
+pub async fn promo_callback_handler(
+    bot: ThrottledBot,
+    query: CallbackQuery,
+    data: ParsedCallback<PromoCallbackData>,
+    deps: HandlerDeps,
+) -> HandlerResult {
+    let data = data?;
     let HandlerDeps { repos, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
-    let text = match PromoCallbackData::parse(&query)? {
+    let text = match data {
         PromoCallbackData::Confirm(code) => activate(repos.promo, &query.from, &code, &lang_code).await?.answer,
         PromoCallbackData::Cancel => t!("commands.promo.confirmation.cancelled", locale = &lang_code).into_owned(),
     };

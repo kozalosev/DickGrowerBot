@@ -2,7 +2,7 @@
 #[path = "tests/inline.rs"]
 mod tests;
 
-use anyhow::{anyhow, Context};
+use anyhow::Context;
 use rust_i18n::t;
 use teloxide::payloads::{AnswerInlineQuerySetters, EditMessageTextInlineSetters};
 use teloxide::requests::Requester;
@@ -32,8 +32,9 @@ const INLINE_REFUSAL_START_PREFIX: &str = "pvp-rejected-";
 /// The id of every inline offer among the results, by which the chosen one is recognized.
 const OFFER_RESULT_ID: &str = "pvp";
 
-pub fn inline_filter(query: InlineQuery, config: AppConfig) -> bool {
-    inline_offer(&query.query, config.pvp_default_bet).is_some()
+/// The offer an inline query asks for, if it asks for one.
+pub fn requested_offer(query: InlineQuery, config: AppConfig) -> Option<InlineOffer> {
+    inline_offer(&query.query, config.pvp_default_bet)
 }
 
 pub fn chosen_inline_result_filter(result: ChosenInlineResult) -> bool {
@@ -42,14 +43,17 @@ pub fn chosen_inline_result_filter(result: ChosenInlineResult) -> bool {
 
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
-pub async fn pvp_inline_handler(bot: ThrottledBot, query: InlineQuery, deps: HandlerDeps) -> HandlerResult {
-    let HandlerDeps { repos, lang_resolver, config, .. } = deps;
+pub async fn pvp_inline_handler(
+    bot: ThrottledBot,
+    query: InlineQuery,
+    offer: InlineOffer,
+    deps: HandlerDeps,
+) -> HandlerResult {
+    let HandlerDeps { repos, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
     metrics::INLINE_COUNTER.invoked();
 
-    let offer = inline_offer(&query.query, config.pvp_default_bet)
-        .ok_or(anyhow!("the inline query holds no bet"))?;
-    let answer = match find_inline_opponent(&repos, &query.from, offer.opponent, None).await {
+    let answer = match find_inline_opponent(&repos, &query.from, offer.opponent.as_deref(), None).await {
         Ok(opponent) => {
             let name = utils::get_full_name(&query.from);
             let res = build_inline_keyboard_article_result(query.from.id.into(), &lang_code, &name, offer.bet, opponent.as_ref());
@@ -146,11 +150,11 @@ async fn check_posted_offer(
     features: BattlesFeatureToggles,
     chat: &Option<ChatIdKind>,
     initiator: &TeloxideUser,
-    offer: &InlineOffer<'_>,
+    offer: &InlineOffer,
 ) -> anyhow::Result<(Option<InlineOpponent>, Option<PostedOfferRefusal>)> {
     use InlineOfferError::*;
     let members_of = chat.as_ref().filter(|_| features.check_inline_offer);
-    let opponent = match find_inline_opponent(repos, initiator, offer.opponent, members_of).await {
+    let opponent = match find_inline_opponent(repos, initiator, offer.opponent.as_deref(), members_of).await {
         Ok(opponent) => opponent,
         Err(Refused(InlineRefusal::Unknown(username))) if members_of.is_some() =>
             return Ok((None, Some(PostedOfferRefusal::OpponentAbsent(username)))),
@@ -280,11 +284,11 @@ impl PostedOfferRefusal {
 }
 
 /// What an inline query asks for: a bet, and the one player it is for after an `@`.
-#[derive(Debug, PartialEq)]
-struct InlineOffer<'a> {
+#[derive(Clone, Debug, PartialEq)]
+pub struct InlineOffer {
     bet: Bet,
     /// The word as typed, `@` included.
-    opponent: Option<&'a str>,
+    opponent: Option<String>,
 }
 
 /// The player an inline offer is for.
@@ -367,7 +371,7 @@ async fn find_inline_opponent(
 /// The offer an inline query asks for: a number, alone or after `pvp` or one of its aliases, in any
 /// case, with centimeters after it or not, and an `@username` anywhere among them. The command or
 /// the username without a number stands for the default bet.
-fn inline_offer(query: &str, default: Bet) -> Option<InlineOffer<'_>> {
+fn inline_offer(query: &str, default: Bet) -> Option<InlineOffer> {
     let (mentions, words): (Vec<&str>, Vec<&str>) = query.split_whitespace()
         .partition(|word| word.starts_with('@'));
     let opponent = match mentions.as_slice() {
@@ -388,7 +392,7 @@ fn inline_offer(query: &str, default: Bet) -> Option<InlineOffer<'_>> {
         Some(number) => with_ascii_digits(&without_centimeters(number)).parse().ok().map(Bet::new)?,
         None => default,
     };
-    Some(InlineOffer { bet, opponent })
+    Some(InlineOffer { bet, opponent: opponent.map(str::to_owned) })
 }
 
 fn is_battle_command(word: &str) -> bool {

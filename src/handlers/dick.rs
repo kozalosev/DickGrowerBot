@@ -206,10 +206,13 @@ pub(crate) async fn top_impl(
     Ok(res)
 }
 
-pub fn page_callback_filter(query: CallbackQuery) -> bool {
-    query.data
-        .filter(|d| d.starts_with(CALLBACK_PREFIX_TOP_PAGE))
-        .is_some()
+/// The page of the top a button asks for; `None` for a button of another kind.
+pub fn requested_page(query: CallbackQuery) -> Option<Result<Page, InvalidPage>> {
+    query.data.as_deref()
+        .and_then(|data| data.strip_prefix(CALLBACK_PREFIX_TOP_PAGE))
+        .map(|page| page.parse::<u16>()
+            .map(Page::new)
+            .map_err(|_| InvalidPage::message("not a page number")))
 }
 
 #[autometrics(error_if = is_failure)]
@@ -217,6 +220,7 @@ pub fn page_callback_filter(query: CallbackQuery) -> bool {
 pub async fn page_callback_handler(
     bot: ThrottledBot,
     q: CallbackQuery,
+    page: Result<Page, InvalidPage>,
     deps: HandlerDeps,
 ) -> HandlerResult {
     let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
@@ -227,13 +231,7 @@ pub async fn page_callback_handler(
         return answer_callback_feature_disabled(bot, &q, edit_msg_req_params, lang_code).await
     }
 
-    let page = q.data.as_ref()
-        .ok_or(InvalidPage::message("no data"))
-        .and_then(|d| d.strip_prefix(CALLBACK_PREFIX_TOP_PAGE)
-            .ok_or(InvalidPage::message("invalid prefix")))
-        .and_then(|r| r.parse::<u16>()
-            .map(Page::new)
-            .map_err(|_| InvalidPage::message("not a page number")))?;
+    let page = page?;
     let chat_id_kind: ChatIdKind = edit_msg_req_params.clone().into();
     let chat_id_partiality = ChatIdPartiality::Specific(chat_id_kind.clone());
     let from_refs = FromRefs(&q.from, &chat_id_partiality);

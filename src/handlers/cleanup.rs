@@ -24,7 +24,7 @@ use crate::domain::primitives::{DelayMinutes, LanguageCode, LocalizedText};
 use crate::domain::primitives::chat::ChatIdPartiality;
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin};
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, EditMessageReqParamsKind, InvalidCallbackData, InvalidCallbackDataBuilder};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, EditMessageReqParamsKind, InvalidCallbackData, InvalidCallbackDataBuilder, ParsedCallback};
 use crate::metrics;
 use crate::instrumentation::{autometrics, span};
 
@@ -81,21 +81,18 @@ pub async fn cleanup_cmd_handler(
     Ok(())
 }
 
-pub fn callback_filter(query: CallbackQuery) -> bool {
-    CleanupCallbackData::check_prefix(query)
-}
-
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn cleanup_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
+    data: ParsedCallback<CleanupCallbackData>,
     cleanup: CleanupPolicy,
     deps: HandlerDeps,
 ) -> HandlerResult {
+    let data = data?;
     let HandlerDeps { lang_resolver, config, self_destruction, .. } = deps;
     let lang_code = lang_resolver.execute().await;
-    let data = CleanupCallbackData::parse(&query)?;
     let answer = check_invoked_by_owner_and_get_answer_params!(bot, query, data.uid,
         on_another_user = metrics::CMD_CLEANUP_REJECTED.rejected(RejectionReason::AnotherUser));
     let edit_msg_params = callbacks::get_params_for_message_edit(&query)?;
@@ -357,7 +354,7 @@ enum CleanupAction {
 /// (checked on press), and the rest is the action. `setc` is the press that has already seen the
 /// warning about the commands the bot may not delete, and it carries the same delay the press
 /// before it did.
-#[derive(derive_more::Display)]
+#[derive(Clone, derive_more::Display)]
 #[display("{uid}:{action}")]
 pub struct CleanupCallbackData {
     uid: UserId,

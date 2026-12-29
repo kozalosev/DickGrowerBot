@@ -8,12 +8,13 @@ use crate::domain::primitives::{DaysCount, DisplayName, LanguageCode, Limit, Pag
 use crate::domain::primitives::chat::ChatIdPartiality;
 use crate::handlers::utils;
 use crate::handlers::utils::{days_word_ru, Incrementor};
+use crate::handlers::utils::callbacks::build_callback_query;
 use crate::repo;
 use crate::repo::test::{ban, create_chat, create_dick, create_user, create_user_and_dick_2, fresh_db};
 use crate::repo::test::{move_growths_to_yesterday, repos, seed_aged_dick, telegram_user};
 use crate::repo::test::{set_length, CHAT_ID, CHAT_ID_KIND, NAME, OPPONENT_NAME, OPPONENT_UID, UID, USER_ID};
 use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
-use super::{build_pagination_keyboard, grow_impl, top_impl, FromRefs, Top};
+use super::{build_pagination_keyboard, grow_impl, requested_page, top_impl, FromRefs, Top};
 
 const GROWTH: i16 = 4;
 const OTHER_NAME: &str = "other";
@@ -45,6 +46,15 @@ async fn a_page_of_an_inline_top_is_turned_in_its_message() {
     assert_eq!(edit["inline_message_id"], utils::inline_message_id_of(GROUP_ID));
     let text = edit["text"].as_str().expect("the edit has no text");
     assert!(text.contains(OPPONENT_NAME) && !text.contains(NAME), "not the second page: {text}");
+}
+
+#[test]
+fn a_button_asks_for_the_page_it_names() {
+    let page_of = |data: &str| requested_page(build_callback_query(data.to_owned()));
+
+    assert!(matches!(page_of("top:page:2"), Some(Ok(page)) if page == 2));
+    assert!(matches!(page_of("top:page:oops"), Some(Err(_))), "an unreadable page isn't an error");
+    assert!(page_of("1:top").is_none(), "another button was taken");
 }
 
 /// The first growth of the day is an event; a second one is sent away until tomorrow.
