@@ -29,6 +29,7 @@ mod distribution;
 mod rate_limit;
 mod telegram_backoff;
 mod instrumentation;
+mod localization;
 
 #[cfg(test)]
 mod test_containers;

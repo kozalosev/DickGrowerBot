@@ -2,7 +2,6 @@
 #[path = "tests/language.rs"]
 mod tests;
 
-use std::borrow::Cow;
 use anyhow::anyhow;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
@@ -20,6 +19,7 @@ use crate::domain::primitives::{LanguageCode, SupportedLanguage};
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
+use crate::localization::LocalizedText;
 use crate::metrics;
 use crate::users::LanguageService;
 use crate::instrumentation::{autometrics, span};
@@ -190,12 +190,12 @@ pub async fn language_callback_handler(
 
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(uid = uid.0, lang = %lang))]
-async fn apply_user_language<'a>(
+async fn apply_user_language(
     ls: &LanguageService,
     uid: UserId,
     lang: SupportedLanguage,
     current_lang: &LanguageCode,
-) -> anyhow::Result<Cow<'a, str>> {
+) -> anyhow::Result<LocalizedText> {
     let text = match ls.user(uid).await? {
         Some(_) => {
             let code = lang.to_string();
@@ -213,12 +213,12 @@ async fn apply_user_language<'a>(
 
 #[autometrics(error_if = is_failure)]
 #[span(skip_all, fields(chat_id = %chat_id, lang = ?selection))]
-async fn apply_chat_language<'a>(
+async fn apply_chat_language(
     ls: &LanguageService,
     chat_id: &ChatIdPartiality,
     selection: Option<SupportedLanguage>,
     current_lang: &LanguageCode,
-) -> anyhow::Result<Cow<'a, str>> {
+) -> anyhow::Result<LocalizedText> {
     ls.set_chat_language(chat_id, selection).await?;
     metrics::CMD_LANGUAGE.chat().finished();
     let text = match selection {

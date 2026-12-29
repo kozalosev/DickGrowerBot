@@ -2,7 +2,6 @@
 #[path = "tests/topics.rs"]
 mod tests;
 
-use std::borrow::Cow;
 use anyhow::anyhow;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
@@ -20,6 +19,7 @@ use crate::domain::primitives::chat::{ChatIdPartiality, TopicId};
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin, is_forum};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
+use crate::localization::LocalizedText;
 use crate::metrics;
 use crate::topics::TopicPolicy;
 use crate::instrumentation::{autometrics, span};
@@ -108,7 +108,7 @@ pub async fn topics_callback_handler(
 ///
 /// The other topics can't be named — the Bot API doesn't tell us their names — so they are a count
 /// rather than a list, and each one is managed from inside itself.
-fn render_state(allowed: &AllowedTopics, current: TopicId, lang_code: &LanguageCode) -> Cow<'static, str> {
+fn render_state(allowed: &AllowedTopics, current: TopicId, lang_code: &LanguageCode) -> LocalizedText {
     if allowed.is_unrestricted() {
         return t!("commands.topics.state.unrestricted", locale = lang_code)
     }

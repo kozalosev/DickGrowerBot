@@ -2,7 +2,6 @@
 #[path = "tests/inline.rs"]
 mod tests;
 
-use std::borrow::Cow;
 use anyhow::{anyhow, Context};
 use rust_i18n::t;
 use teloxide::payloads::{AnswerInlineQuerySetters, EditMessageTextInlineSetters};
@@ -21,6 +20,7 @@ use crate::errors::moot::IgnoreMoot;
 use crate::errors::unreachable::is_failure;
 use crate::handlers::{utils, HandlerDeps, HandlerResult};
 use crate::handlers::utils::SelfDestructionService;
+use crate::localization::{LocalizedText, TrKey};
 use crate::metrics::RejectionReason;
 use crate::repo::Repositories;
 use crate::instrumentation::{autometrics, span};
@@ -221,8 +221,8 @@ async fn refuse_offer(
 
 /// What an inline offer says: its entry in the list of results and the message posted.
 struct OfferTexts<'a> {
-    title: Cow<'a, str>,
-    text: Cow<'a, str>,
+    title: LocalizedText,
+    text: LocalizedText,
 
     lang_code: &'a LanguageCode,
 }
@@ -250,7 +250,7 @@ impl<'a> OfferTexts<'a> {
     }
 
     /// What the offer turns into when it can't stand. Only a refusal needs it.
-    fn refusal(&self, refusal: &PostedOfferRefusal) -> Cow<'a, str> {
+    fn refusal(&self, refusal: &PostedOfferRefusal) -> LocalizedText {
         use PostedOfferRefusal::*;
         match refusal {
             InitiatorShort => t!("commands.pvp.errors.not_enough.initiator", locale = self.lang_code),
@@ -311,7 +311,7 @@ enum InlineRefusal {
 
 impl InlineRefusal {
     /// The reasons a refusal may carry to `/start`, and what `/start` explains for each.
-    const REASONS: [(RejectionReason, &str); 2] = [
+    const REASONS: [(RejectionReason, TrKey); 2] = [
         (RejectionReason::NotFound, "commands.pvp.inline_refusals.not_found"),
         (RejectionReason::SamePerson, "commands.pvp.inline_refusals.same_person"),
     ];

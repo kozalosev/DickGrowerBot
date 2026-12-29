@@ -2,7 +2,6 @@
 #[path = "tests/callback.rs"]
 mod tests;
 
-use std::borrow::Cow;
 use anyhow::anyhow;
 use rust_i18n::t;
 use teloxide::payloads::AnswerCallbackQuerySetters;
@@ -20,6 +19,7 @@ use crate::handlers::{send_error_callback_answer, utils, HandlerDeps, HandlerRes
 use crate::handlers::utils::callbacks;
 use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
 use crate::handlers::utils::SelfDestructionService;
+use crate::localization::{LocalizedText, TrKey};
 use crate::metrics::RejectionReason;
 use crate::repo::{DeletionTarget, UnshownBattleResult, UnshownBattleResults};
 use crate::instrumentation::{autometrics, span};
@@ -102,7 +102,7 @@ pub async fn pvp_callback_handler(
 }
 
 /// Why the button isn't for this user, and what to tell them; `None` if it is.
-fn wrong_presser(data: &BattleCallbackData, presser: TeloxideUserId) -> Option<(RejectionReason, &'static str)> {
+fn wrong_presser(data: &BattleCallbackData, presser: TeloxideUserId) -> Option<(RejectionReason, TrKey)> {
     let is_initiator = data.initiator == presser;
     match data.action {
         BattleAction::Accept if is_initiator =>
@@ -116,7 +116,7 @@ fn wrong_presser(data: &BattleCallbackData, presser: TeloxideUserId) -> Option<(
 }
 
 /// What the offer turns into: the initiator withdrew it, or the opponent declined.
-fn refusal_text(data: &BattleCallbackData, query: &CallbackQuery, lang_code: &LanguageCode) -> Cow<'static, str> {
+fn refusal_text(data: &BattleCallbackData, query: &CallbackQuery, lang_code: &LanguageCode) -> LocalizedText {
     let name = utils::get_full_name(&query.from).escaped();
     if data.initiator == query.from.id {
         t!("commands.pvp.results.withdrawn", locale = lang_code, name = name)
@@ -132,7 +132,7 @@ async fn refuse_offer(
     query: &CallbackQuery,
     battle_locker: &BattleLocks,
     target: Option<&DeletionTarget>,
-    text: Cow<'static, str>,
+    text: LocalizedText,
 ) -> HandlerResult {
     let params = callbacks::get_params_for_message_edit(query)?;
     callbacks::edit_message_text_with_keyboard(bot, params, text, None).await?;

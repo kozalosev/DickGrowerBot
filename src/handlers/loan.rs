@@ -2,7 +2,6 @@
 #[path = "tests/loan.rs"]
 mod tests;
 
-use std::borrow::Cow;
 use anyhow::anyhow;
 use derive_more::Display;
 use rust_i18n::t;
@@ -28,6 +27,7 @@ use crate::handlers::{CallbackButton, FromRefs, HandlerDeps, HandlerImplResult, 
 use crate::handlers::utils::try_resolve_chat_id;
 use crate::handlers::utils::callbacks;
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackDataBuilder};
+use crate::localization::LocalizedText;
 use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]
@@ -226,7 +226,7 @@ fn left_to_pay(debt: Debt, lang_code: &LanguageCode) -> String {
     t!("commands.loan.debt", locale = lang_code, debt = debt).into_owned()
 }
 
-fn borrow_result_to_text(borrow_result: repo::BorrowResult, lang_code: &LanguageCode) -> Cow<'static, str> {
+fn borrow_result_to_text(borrow_result: repo::BorrowResult, lang_code: &LanguageCode) -> LocalizedText {
     match borrow_result {
         repo::BorrowResult::Granted => {
             metrics::CMD_LOAN_COUNTER.finished.inc();

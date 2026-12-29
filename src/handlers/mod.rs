@@ -60,6 +60,7 @@ use crate::config::{AppConfig, MessageGroup, ThrottledBot};
 use crate::domain::primitives::LanguageCode;
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, NoCallbackData};
 use crate::handlers::utils::SelfDestructionService;
+use crate::localization::TrKey;
 use crate::repo;
 use crate::repo::Repositories;
 use crate::users::LanguageResolver;
@@ -216,7 +217,7 @@ macro_rules! reply_html_ephemeral {
     }};
 }
 
-pub async fn send_error_callback_answer(bot: ThrottledBot, query: CallbackQuery, tr_key: &str) -> HandlerResult {
+pub async fn send_error_callback_answer(bot: ThrottledBot, query: CallbackQuery, tr_key: TrKey) -> HandlerResult {
     let lang_code = LanguageCode::from_user(&query.from);
     bot.answer_callback_query(query.id)
         .show_alert(true)

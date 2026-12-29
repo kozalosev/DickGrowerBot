@@ -9,7 +9,6 @@
 #[path = "tests/support.rs"]
 mod tests;
 
-use std::borrow::Cow;
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -35,6 +34,7 @@ use crate::errors::unreachable::is_failure;
 use crate::handlers::{HandlerDeps, HandlerResult, reply_html, rights};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::handlers::utils::get_full_name;
+use crate::localization::{LocalizedText, TrKey};
 use crate::{metrics, reply_html};
 use crate::metrics::{RejectableOutcome, RejectionReason, StartupCheck};
 use crate::instrumentation::{autometrics, span};
@@ -225,7 +225,7 @@ impl RejectableOutcome for Relayed {
 }
 
 impl Relayed {
-    fn tr_key(&self) -> &'static str {
+    fn tr_key(&self) -> TrKey {
         match self {
             Relayed::Sent => "commands.support.sent",
             Relayed::TooOften => "commands.support.too_often",
@@ -420,7 +420,7 @@ async fn relay(
     text: &str,
     lang_code: &LanguageCode,
     ticket: Option<SupportTicket>,
-) -> anyhow::Result<Cow<'static, str>> {
+) -> anyhow::Result<LocalizedText> {
     let from = msg.from.as_ref().ok_or(anyhow::anyhow!("no from user"))?;
     let relayed = support.relay(bot, from, lang_code, text, ticket).await?;
     metrics::CMD_SUPPORT_REJECTED.count(&relayed);

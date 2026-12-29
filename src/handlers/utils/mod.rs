@@ -86,10 +86,10 @@ pub fn days_word_ru(n: DaysCount) -> &'static str {
 }
 
 pub mod date {
-    use std::borrow::Cow;
     use chrono::{DateTime, Duration, Timelike, Utc};
     use rust_i18n::t;
     use crate::domain::primitives::LanguageCode;
+    use crate::localization::LocalizedText;
 
     fn now_utc() -> DateTime<Utc> {
         if cfg!(test) {
@@ -112,7 +112,7 @@ pub mod date {
             .map(|tomorrow| tomorrow - now)
     }
 
-    pub fn get_time_till_next_day_string(lang_code: &LanguageCode) -> Cow<'_, str> {
+    pub fn get_time_till_next_day_string(lang_code: &LanguageCode) -> LocalizedText {
         duration_till_next_day()
             .map(|time_left| {
                 let hrs = time_left.num_hours();

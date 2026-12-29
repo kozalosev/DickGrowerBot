@@ -2,7 +2,6 @@
 #[path = "tests/deletions.rs"]
 mod tests;
 
-use std::borrow::Cow;
 use std::num::NonZeroU32;
 use std::time::Duration;
 use chrono::Utc;
@@ -25,6 +24,7 @@ use crate::handlers::utils::resolve_inline_message_id;
 use crate::domain::objects::ChatCleanupSettings;
 use crate::domain::primitives::{Limit, RateLimit, ScheduledDeletionId};
 use crate::domain::primitives::chat::InlineMessageId;
+use crate::localization::LocalizedText;
 use crate::metrics;
 use crate::repo::{DeletionState, DeletionTarget, MessageKind, Repositories, ScheduledDeletion, Unanswered};
 use crate::instrumentation::{autometrics, span};
@@ -352,7 +352,7 @@ impl Cleaner<'_> {
         self.outcome_of(self.send(request).await, deletion).await
     }
 
-    fn warning(&self, deletion: &ScheduledDeletion) -> Cow<'static, str> {
+    fn warning(&self, deletion: &ScheduledDeletion) -> LocalizedText {
         let seconds = self.config.warning.as_secs();
         t!("self_destruction.warning", locale = &deletion.lang_code, seconds = seconds)
     }

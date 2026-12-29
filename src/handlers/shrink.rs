@@ -15,6 +15,7 @@ use crate::handlers::{answer_callback_feature_disabled, send_error_callback_answ
 use crate::handlers::utils::{callbacks, days_word_ru, PageTurn};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::handlers::mentions::MentionsCallbackData;
+use crate::localization::TrKey;
 use crate::repo::{AdjacentDates, RecentShrink, Repositories};
 use crate::instrumentation::{autometrics, span};
 
@@ -37,10 +38,17 @@ pub(crate) enum ShrinkView {
 }
 
 impl ShrinkView {
-    fn template_prefix(self) -> &'static str {
+    fn header_key(self) -> TrKey {
         match self {
-            ShrinkView::Broadcast => "commands.shrink.notification",
-            ShrinkView::Recent => "commands.shrink.recent",
+            ShrinkView::Broadcast => "commands.shrink.notification.header",
+            ShrinkView::Recent => "commands.shrink.recent.header",
+        }
+    }
+
+    fn line_key(self) -> TrKey {
+        match self {
+            ShrinkView::Broadcast => "commands.shrink.notification.line",
+            ShrinkView::Recent => "commands.shrink.recent.line",
         }
     }
 }
@@ -92,8 +100,6 @@ pub(crate) fn render_shrinks_page(
         return ShrinksPage { lines, has_more_pages: false };
     }
 
-    let prefix = view.template_prefix();
-    let line_key = format!("{prefix}.line");
     let lines = rows.iter()
         .take(usize::from(config.top_limit))
         .map(|s| {
@@ -103,12 +109,11 @@ pub(crate) fn render_shrinks_page(
             } else {
                 name
             };
-            t!(&line_key, locale = lang_code, name = name, lost = s.lost_length, length = s.length)
+            t!(view.line_key(), locale = lang_code, name = name, lost = s.lost_length, length = s.length)
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let header_key = format!("{prefix}.header");
-    let header = t!(&header_key, locale = lang_code, days = config.regular_shrink.inactivity_days,
+    let header = t!(view.header_key(), locale = lang_code, days = config.regular_shrink.inactivity_days,
         word_days = days_word_ru(config.regular_shrink.inactivity_days));
     ShrinksPage { lines: format!("{header}\n{lines}"), has_more_pages }
 }
