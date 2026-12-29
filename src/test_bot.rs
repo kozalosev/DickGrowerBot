@@ -159,6 +159,14 @@ pub fn default_answer(method: &str, body: &Value) -> Value {
     }
 }
 
+/// [`default_answer`], in a chat with no administrators.
+pub fn without_admins(method: &str, body: &Value) -> Value {
+    match method {
+        "GetChatAdministrators" => json!({ "ok": true, "result": [] }),
+        _ => default_answer(method, body),
+    }
+}
+
 /// The methods called, in order.
 pub fn methods(calls: &[(String, Value)]) -> Vec<&str> {
     calls.iter()
@@ -172,6 +180,20 @@ pub fn texts(calls: &[(String, Value)]) -> Vec<String> {
         .filter(|(path, _)| path.ends_with("SendMessage"))
         .map(|(_, body)| body["text"].as_str().expect("a message without text").to_owned())
         .collect()
+}
+
+/// The body of the first call to `method`.
+pub fn body_of<'a>(calls: &'a [(String, Value)], method: &str) -> Option<&'a Value> {
+    calls.iter()
+        .find(|(path, _)| path.rsplit('/').next() == Some(method))
+        .map(|(_, body)| body)
+}
+
+/// The text of the first edit.
+pub fn edited_text(calls: &[(String, Value)]) -> String {
+    let body = body_of(calls, "EditMessageText")
+        .expect("nothing was edited");
+    body["text"].as_str().expect("an edit without text").to_owned()
 }
 
 /// The texts of the alerts the presses were answered with.

@@ -6,11 +6,12 @@ use crate::domain::objects::CompetitorBotKind;
 use crate::handlers::ActivationOutcome;
 use crate::repo::{ChatMigrationOutcome, DeletionState, MessageKind};
 use super::{CHAT_MIGRATION, REGULAR_SHRINK, DB_POOL_CONNECTIONS_OPENED, DB_POOL_IDLE_SECONDS,
-            BROADCAST_LANGUAGE, CMD_IMPORT, import_source_label, DB_POOL_CONNECTION_AGE_SECONDS, SELF_DESTRUCTION, SELF_DESTRUCTION_BATCH_SIZE,
-            SELF_DESTRUCTION_RETRIES, TASK_REGULAR_SHRINK, force_registration, language_label, render_metrics,
-            PROMO_ATTEMPTS, PROMO_ATTEMPT_USERS, RATE_LIMIT_CHAT_WINDOWS, RATE_LIMIT_USER_WINDOWS, ThresholdCurve, RejectionCounter, RejectionReason, CMD_GROW_REJECTED, CMD_TOP_REJECTED, CMD_LOAN_REJECTED,
-            CMD_DOD_REJECTED, CMD_PVP_REJECTED, CMD_PROMO_REJECTED, CMD_LANGUAGE_REJECTED,
-            CMD_TOPICS_REJECTED, CMD_CLEANUP_REJECTED, CMD_MENTIONS_REJECTED, CMD_SUPPORT_REJECTED};
+    BROADCAST_LANGUAGE, CMD_IMPORT, import_source_label, DB_POOL_CONNECTION_AGE_SECONDS, SELF_DESTRUCTION,
+    SELF_DESTRUCTION_BATCH_SIZE, SELF_DESTRUCTION_RETRIES, TASK_REGULAR_SHRINK, force_registration, language_label,
+    render_metrics, PROMO_ATTEMPTS, PROMO_ATTEMPT_USERS, RATE_LIMIT_CHAT_WINDOWS, RATE_LIMIT_USER_WINDOWS,
+    ThresholdCurve, RejectionCounter, RejectionReason, CMD_GROW_REJECTED, CMD_TOP_REJECTED, CMD_LOAN_REJECTED,
+    CMD_DOD_REJECTED, CMD_PVP_REJECTED, CMD_PROMO_REJECTED, CMD_LANGUAGE_REJECTED, CMD_TOPICS_REJECTED,
+    CMD_CLEANUP_REJECTED, CMD_MENTIONS_REJECTED, CMD_SUPPORT_REJECTED};
 
 /// The outcomes worth alerting on are the ones that should never be incremented, so they have
 /// to be exported at zero rather than spring into existence the first time a chat is lost.
@@ -269,6 +270,10 @@ const LAZY: [&str; 15] = [
 /// The families whose series are made by the label values they are first used with.
 const LABELED_ON_USE: [&str; 3] = ["USED_LANGUAGE", "TELEGRAM_REQUEST_DURATION", "TELEGRAM_THROTTLE_WAIT"];
 
+/// The statics that name their families inside their constructors, out of the pattern's sight, so
+/// each has a test of its own above.
+const NAMED_INSIDE: [&str; 2] = ["CMD_IMPORT", "REGULAR_SHRINK"];
+
 /// A metric is registered when its static is first used, so one that `force_registration` leaves
 /// out is missing from `/metrics` until it is incremented, and a panel or an alert over it sees no
 /// data. The `TASK_*` monitors register themselves when their task is spawned.
@@ -280,15 +285,17 @@ fn every_declared_metric_is_exported_from_the_start() {
         .map(|captures| captures[1].to_owned())
         .filter(|name| !name.starts_with("TASK_") || name == "TASK_COLLECTOR_REGISTERED")
         .collect();
+    let (_, registration) = source.split_once("fn force_registration() {").expect("no force_registration");
+    let (registration, _) = registration.split_once("\n}").expect("force_registration doesn't end");
     let forced: Vec<_> = Regex::new(r"LazyLock::force\(&(\w+)\)").expect("a valid pattern")
-        .captures_iter(source)
+        .captures_iter(registration)
         .map(|captures| captures[1].to_owned())
         .collect();
     let unforced: Vec<_> = declared.iter()
         .filter(|name| !forced.contains(name) && !LAZY.contains(&name.as_str()))
         .collect();
     assert!(unforced.is_empty(), "not forced by force_registration: {unforced:?}");
-    let stale: Vec<_> = LAZY.iter().chain(&LABELED_ON_USE)
+    let stale: Vec<_> = LAZY.iter().chain(&LABELED_ON_USE).chain(&NAMED_INSIDE)
         .filter(|name| !declared.iter().any(|declared| declared == *name))
         .collect();
     assert!(stale.is_empty(), "listed above but declared nowhere: {stale:?}");
@@ -296,8 +303,15 @@ fn every_declared_metric_is_exported_from_the_start() {
     force_registration();
     let rendered = render_metrics();
     let pattern = r#"(?m)^(?:pub )?static (\w+): LazyLock<[^=]+= LazyLock::new\(\|\|\s*(\w+)::new\(\s*"(\w+)""#;
-    let missing: Vec<_> = Regex::new(pattern).expect("a valid pattern")
+    let constructed: Vec<_> = Regex::new(pattern).expect("a valid pattern")
         .captures_iter(source)
+        .collect();
+    let unread: Vec<_> = declared.iter()
+        .filter(|name| !LAZY.contains(&name.as_str()) && !NAMED_INSIDE.contains(&name.as_str()))
+        .filter(|name| !constructed.iter().any(|captures| &captures[1] == name.as_str()))
+        .collect();
+    assert!(unread.is_empty(), "built in a way the pattern doesn't read: {unread:?}");
+    let missing: Vec<_> = constructed.iter()
         .filter(|captures| !LAZY.contains(&&captures[1]) && !LABELED_ON_USE.contains(&&captures[1]))
         .filter(|captures| &captures[2] != "RejectionCounter")
         .map(|captures| captures[3].to_owned())

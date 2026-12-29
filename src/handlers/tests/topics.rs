@@ -1,5 +1,4 @@
 use rust_i18n::t;
-use serde_json::{json, Value};
 use teloxide::types::{InlineKeyboardButtonKind, UserId};
 use crate::config::AppConfig;
 use crate::domain::objects::AllowedTopics;
@@ -8,7 +7,8 @@ use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TelegramChat
 use crate::handlers::topics::{build_keyboard, TopicsAction, TopicsCallbackData};
 use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
 use crate::repo::test::{OPPONENT_NAME, OPPONENT_UID, UID};
-use crate::test_bot::{alerts, default_answer, message, other_user, press, press_by, texts, Chat, TestBot};
+use crate::test_bot::{alerts, body_of, edited_text, message, other_user, press, press_by, texts, without_admins};
+use crate::test_bot::{Chat, TestBot};
 use crate::test_bot::{FORUM_TOPIC, GROUP_ID};
 
 /// The buttons of every picker already sent carry this exact layout, so it is a contract with
@@ -70,17 +70,12 @@ async fn only_a_forum_admin_gets_the_picker() {
 
     let answer = bot.send(message(Chat::Forum, "/topics")).await;
     assert_eq!(texts(&answer), [t!("commands.topics.state.unrestricted", locale = "en")]);
-    let (_, reply) = answer.iter()
-        .find(|(path, _)| path.ends_with("SendMessage"))
+    let reply = body_of(&answer, "SendMessage")
         .expect("no reply");
     let button = &reply["reply_markup"]["inline_keyboard"][0][0]["callback_data"];
     assert_eq!(button, &format!("topics:{UID}:{FORUM_TOPIC}:a:{FORUM_TOPIC}"));
 
-    let no_admins = |method: &str, body: &Value| match method {
-        "GetChatAdministrators" => json!({ "ok": true, "result": [] }),
-        _ => default_answer(method, body),
-    };
-    let bot = TestBot::answering(AppConfig::default(), no_admins).await;
+    let bot = TestBot::answering(AppConfig::default(), without_admins).await;
     let answer = bot.send(message(Chat::Forum, "/topics")).await;
     assert_eq!(texts(&answer), [t!("commands.topics.errors.admins_only", locale = "en")]);
 }
@@ -140,11 +135,4 @@ fn keyboard_actions(allowed: &AllowedTopics, current: TopicId) -> Vec<String> {
 
 fn allowed_topics(ids: &[u32]) -> AllowedTopics {
     AllowedTopics::new(ids.iter().map(|id| TopicId::new(*id)).collect())
-}
-
-fn edited_text(answer: &[(String, Value)]) -> String {
-    let (_, body) = answer.iter()
-        .find(|(path, _)| path.ends_with("EditMessageText"))
-        .expect("the picker wasn't edited");
-    body["text"].as_str().expect("an edit without text").to_owned()
 }

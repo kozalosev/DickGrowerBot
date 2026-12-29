@@ -10,8 +10,7 @@ use crate::domain::primitives::chat::{ChatIdPartiality, InternalChatId, Telegram
 use crate::fake_telegram::FakeApi;
 use crate::repo::test::{create_chat, far_future, fresh_db, repos, seed_aged_dick, user_id, CHAT_ID};
 use crate::users::{LanguageService, UserService};
-use crate::users::fake::FakeUserService;
-use crate::users::generated::{User as ServiceUser, user::Options};
+use crate::users::fake::{self, FakeUserService};
 use super::*;
 
 #[tokio::test]
@@ -156,7 +155,7 @@ async fn a_summary_speaks_the_language_chosen_for_it() {
         seed_aged_dick(&db, tallied_chat, uid, uid, 0).await;
     }
     let (_, client) = FakeUserService::start([
-        (101, speaking(1, "fa")), (102, speaking(2, "fa")), (103, speaking(3, "it")),
+        (101, fake::user(1, Some("fa"))), (102, fake::user(2, Some("fa"))), (103, fake::user(3, Some("it"))),
     ]).await;
     let api = FakeApi::start(|_| sent()).await;
     let mut config = config();
@@ -250,15 +249,6 @@ fn config() -> AppConfig {
     let mut config = AppConfig::default();
     config.regular_shrink.broadcast.max_attempts = AttemptsCount::new(2);
     config
-}
-
-fn speaking(id: i64, language_code: &str) -> ServiceUser {
-    ServiceUser {
-        id,
-        name: None,
-        options: Some(Options { language_code: Some(language_code.to_owned()), location: None }),
-        is_premium: false,
-    }
 }
 
 /// Owns what `BroadcastDeps` borrows, so a test can build them once and hand them out.

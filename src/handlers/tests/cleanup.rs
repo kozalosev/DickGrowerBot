@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 use rust_i18n::t;
-use serde_json::{json, Value};
+use serde_json::json;
 use teloxide::types::{InlineKeyboardButtonKind, UserId};
 use crate::config::AppConfig;
 use crate::handlers::utils::callbacks::build_callback_query;
@@ -207,12 +207,8 @@ async fn only_an_admin_gets_the_picker_and_only_while_messages_self_destruct() {
     let answer = bot.send(test_bot::message(Chat::Group, "/cleanup")).await;
     assert_eq!(test_bot::texts(&answer), [t!("errors.feature_disabled", locale = "en")]);
 
-    let no_admins = |method: &str, body: &Value| match method {
-        "GetChatAdministrators" => json!({ "ok": true, "result": [] }),
-        _ => test_bot::default_answer(method, body),
-    };
     let app_config = AppConfig { self_destruction: config(), ..AppConfig::default() };
-    let bot = TestBot::answering(app_config.clone(), no_admins).await;
+    let bot = TestBot::answering(app_config.clone(), test_bot::without_admins).await;
     let answer = bot.send(test_bot::message(Chat::Group, "/cleanup")).await;
     assert_eq!(test_bot::texts(&answer), [t!("commands.cleanup.errors.admins_only", locale = "en")]);
 
@@ -238,6 +234,7 @@ async fn the_picker_buttons_store_what_they_say() {
     assert_eq!(stored_report_delay(&bot).await, None);
 
     bot.send(press(CleanupAction::SetConfirmed(MessageGroup::Report, five))).await;
+    assert_eq!(stored_report_delay(&bot).await, Some(5));
     bot.send(press(CleanupAction::Follow(MessageGroup::Report))).await;
     assert_eq!(stored_report_delay(&bot).await, None, "the group isn't left to the bot");
 

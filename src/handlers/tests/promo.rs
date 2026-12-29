@@ -16,7 +16,7 @@ use crate::repo;
 use crate::repo::PromoCodeParams;
 use crate::repo::test::{check_dick, create_dick, create_user, fresh_db, increment_of, repos, telegram_user, user_id};
 use crate::repo::test::{NAME, USER_ID};
-use crate::test_bot::{inline_query_for, message, press, texts, Chat, TestBot};
+use crate::test_bot::{inline_query_for, message, press, texts, Chat, TestBot, edited_text};
 use super::{parse_and_try_activate, promo_inline_filter, try_activate, PromoCallbackData};
 
 const CODE: &str = "test10";
@@ -181,7 +181,7 @@ async fn an_inline_code_leads_to_the_private_chat() {
 
 /// A confirmed penalty is taken, a canceled one is not, and either answer replaces the question.
 #[tokio::test]
-async fn a_confirmation_is_carried_out_or_cancelled_by_its_buttons() {
+async fn a_confirmation_is_carried_out_or_canceled_by_its_buttons() {
     let bot = TestBot::start(AppConfig::default()).await;
     create_user(&bot.db).await;
     create_dick(&bot.db).await;
@@ -189,7 +189,7 @@ async fn a_confirmation_is_carried_out_or_cancelled_by_its_buttons() {
 
     bot.send(press(Chat::Private, "promo:cancel")).await;
     let cancelled = t!("commands.promo.confirmation.cancelled", locale = "en");
-    assert_eq!(edited_text(&bot), cancelled);
+    assert_eq!(edited_text(&bot.api.calls()), cancelled);
     check_dick(&bot.db, Length::new(0)).await;
 
     let answer = bot.send(press(Chat::Private, &format!("promo:confirm:{CODE}"))).await;
@@ -267,11 +267,4 @@ fn callbacks(answer: &HandlerImplResult<PromoCallbackData>) -> Vec<String> {
             kind => panic!("not a callback button: {kind:?}"),
         })
         .collect()
-}
-
-/// The text of the first edit the bot made.
-fn edited_text(bot: &TestBot) -> String {
-    let body = bot.api.body_of("EditMessageText")
-        .expect("nothing was edited");
-    body["text"].as_str().expect("an edit without text").to_owned()
 }

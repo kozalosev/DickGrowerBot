@@ -1,5 +1,4 @@
 use rust_i18n::t;
-use serde_json::{json, Value};
 use teloxide::types::InlineKeyboardButtonKind;
 use crate::domain::objects::AuctionLink;
 use crate::domain::primitives::{LanguageCode, StartParameter, Username};
@@ -7,7 +6,7 @@ use domain_types::literal;
 use reqwest::Url;
 use crate::config::AppConfig;
 use crate::handlers::HandlerImplResult;
-use crate::test_bot::{default_answer, message, texts, Chat, TestBot};
+use crate::test_bot::{message, texts, without_admins, Chat, TestBot};
 use super::{build, InfoCommands, RESET, VOUCHER};
 
 const LANGUAGES: [&str; 6] = ["en", "ru", "it", "fa", "zh", "zh-TW"];
@@ -136,11 +135,7 @@ async fn the_leaderboard_commands_answer_in_a_group_and_reset_only_to_admins() {
     let answer = bot.send(message(Chat::Group, "/reset")).await;
     assert_eq!(texts(&answer), [RESET.get(&english)]);
 
-    let no_admins = |method: &str, body: &Value| match method {
-        "GetChatAdministrators" => json!({ "ok": true, "result": [] }),
-        _ => default_answer(method, body),
-    };
-    let bot = TestBot::answering(AppConfig::default(), no_admins).await;
+    let bot = TestBot::answering(AppConfig::default(), without_admins).await;
     let answer = bot.send(message(Chat::Group, "/reset")).await;
     assert_eq!(texts(&answer), [t!("commands.reset.errors.admins_only", locale = "en")]);
 }

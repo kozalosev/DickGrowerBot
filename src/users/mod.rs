@@ -53,7 +53,9 @@ impl CacheKey for UserKey {}
 /// Runtime gate: the integration is either connected to a real service or fully disabled
 /// (when `GRPC_ADDR_USER_SERVICE` is unset or the service was unreachable at startup).
 #[derive(Clone)]
-#[allow(clippy::large_enum_variant, reason = "only a few live at a time, so the size adds up to nothing; a box would allocate on every clone")]
+#[allow(clippy::large_enum_variant,
+    reason = "only a few live at a time, so the size adds up to nothing; a box would allocate on every clone"
+)]
 pub enum UserService {
     Connected(UserServiceClientGrpc),
     Disabled,

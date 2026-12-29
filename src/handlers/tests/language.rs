@@ -2,19 +2,16 @@ use std::time::Duration;
 use rust_i18n::t;
 use teloxide::types::{InlineKeyboardButtonKind, UserId};
 use crate::cache::Cache;
-use crate::config::{CacheConfig, CacheMode, IntegrationsConfig};
+use crate::config::{AppConfig, CacheConfig, CacheMode, IntegrationsConfig};
 use crate::domain::primitives::{LanguageCode, SupportedLanguage};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TelegramChatId};
 use crate::handlers::language::{apply_chat_language, apply_user_language, build_language_keyboard};
 use crate::handlers::language::{parse_language_arg, LanguageCallbackData, LanguageScope, LanguageSelection};
 use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
 use crate::repo::Chats;
-use serde_json::{json, Value};
-use crate::config::AppConfig;
 use crate::repo::test::{fresh_db, OPPONENT_NAME, OPPONENT_UID, CHAT_ID, UID};
 use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
-use crate::users::fake::FakeUserService;
-use crate::users::generated::{User as ServiceUser, user::Options};
+use crate::users::fake::{self, FakeUserService};
 use crate::users::{init_language_service, UserService, LanguageService};
 
 #[test]
@@ -114,13 +111,12 @@ async fn the_command_sets_the_language_its_argument_names() {
 /// Only a user the user-service knows gets a personal language, and the answer is in it.
 #[tokio::test]
 async fn a_personal_language_is_only_for_a_registered_user() {
-    let tester = ServiceUser {
-        id: 42, name: Some("tester".to_owned()), options: Some(Options::default()), is_premium: false,
-    };
+    let tester = fake::user(42, None);
     let (service, client) = FakeUserService::start([(1, tester)]).await;
     let db = fresh_db().await;
     let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
-    let languages = LanguageService::with_user_service(UserService::Connected(client), Chats::new(db, Default::default()), cache);
+    let chats = Chats::new(db, Default::default());
+    let languages = LanguageService::with_user_service(UserService::Connected(client), chats, cache);
     let english = LanguageCode::default();
 
     let text = apply_user_language(&languages, UserId(1), SupportedLanguage::IT, &english)
@@ -136,7 +132,7 @@ async fn a_personal_language_is_only_for_a_registered_user() {
 /// one it doesn't know.
 #[tokio::test]
 async fn the_command_in_private_sets_the_callers_own_language() {
-    let tester = ServiceUser { id: 42, name: None, options: Some(Options::default()), is_premium: false };
+    let tester = fake::user(42, None);
     let player: u64 = UID.try_into().expect("a positive id");
     let (service, client) = FakeUserService::start([(player, tester)]).await;
     let bot = TestBot::with_user_service(AppConfig::default(), UserService::Connected(client)).await;
@@ -172,16 +168,9 @@ async fn a_picker_is_for_its_owner_and_the_group_one_for_admins() {
     assert_eq!(stored.flatten(), None, "another member set the language");
 
     let answer = bot.send(test_bot::press(Chat::Private, &format!("lang:u:{UID}:it"))).await;
-    let (_, edit) = answer.iter()
-        .find(|(path, _)| path.ends_with("EditMessageText"))
-        .expect("the picker wasn't edited");
-    assert_eq!(edit["text"], t!("commands.language.errors.unavailable", locale = "en").as_ref());
+    assert_eq!(test_bot::edited_text(&answer), t!("commands.language.errors.unavailable", locale = "en"));
 
-    let no_admins = |method: &str, body: &Value| match method {
-        "GetChatAdministrators" => json!({ "ok": true, "result": [] }),
-        _ => test_bot::default_answer(method, body),
-    };
-    let bot = TestBot::answering(AppConfig::default(), no_admins).await;
+    let bot = TestBot::answering(AppConfig::default(), test_bot::without_admins).await;
     let answer = bot.send(test_bot::message(Chat::Group, "/language ru")).await;
     assert_eq!(test_bot::texts(&answer), [t!("commands.language.errors.admins_only", locale = "en").to_string()]);
 }

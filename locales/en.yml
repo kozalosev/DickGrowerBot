@@ -132,7 +132,7 @@ commands:
     results:
       start: "<b>%{name}</b> challenged the chat with a bet of <b>%{bet} cm</b>!"
       start_targeted: "<b>%{name}</b> challenged %{opponent} with a bet of <b>%{bet} cm</b>!"
-      finish: "The winner is <b>%{winner_name}</b>! His dick is now <b>%{winner_length} cm</b> long. The loser's is <b>%{loser_length}</b>.\nThe bet was <b>%{bet} cm</b>."
+      finish: "The winner is <b>%{winner_name}</b>! His dick is now <b>%{winner_length} cm</b> long. The loser's is <b>%{loser_length} cm</b>.\nThe bet was <b>%{bet} cm</b>."
       alert: "🏆 The winner is %{winner_name}! His dick is now %{winner_length} cm long, the loser's is %{loser_length} cm. The bet was %{bet} cm."
       position:
         winner: "<b>%{name}</b>'s position in the top is <b>%{pos}</b>."
@@ -219,9 +219,9 @@ commands:
       expired: "This promo code has expired 😞"
       exhausted: "This promo code exists, but every activation of it has already been used up 😞"
       invalid_format: "That doesn't look like a promo code 🤔 They are 3 to 16 characters long: letters, digits, hyphens and underscores."
-      already_activated: "It seems you already used this promo code earlier 🤨"
+      already_activated: "It seems you've already used this promo code 🤨"
       too_often: "Too many attempts to guess a promo code 🤚 Take a break and try again in %{minutes} minutes."
-      no_dicks: "It seems you don't have any dicks yet. 🤔 Right now is the time to add me to a chat and send the <code>/grow</code> command!"
+      no_dicks: "It seems you don't have any dicks yet. 🤔 Now is the time to add me to a chat and send the <code>/grow</code> command!"
     inline:
       switch_button: "Activate promo code '%{code}'…"
     confirmation:

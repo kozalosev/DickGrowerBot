@@ -11,7 +11,7 @@ use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
 use crate::repo::{AdjacentDates, RecentShrink};
 use crate::repo::test::{create_dick, create_user, create_user_and_dick_2, fresh_db, repos, telegram_user};
 use crate::repo::test::{CHAT_ID, NAME, UID, USER_ID};
-use crate::test_bot::{alerts, message, methods, press, Chat, TestBot, GROUP_ID};
+use crate::test_bot::{alerts, body_of, message, methods, press, Chat, TestBot, GROUP_ID};
 use super::{build_shrink_keyboard, recent_shrinks_impl, render_page, render_shrinks_page};
 use super::{ShrinkCallbackData, ShrinkView};
 
@@ -137,8 +137,7 @@ async fn a_button_opens_the_day_it_names() {
     }
 
     let answer = bot.send(press(Chat::Group, "shrink:r:2026-12-20:0")).await;
-    let (_, edit) = answer.iter()
-        .find(|(path, _)| path.ends_with("EditMessageText"))
+    let edit = body_of(&answer, "EditMessageText")
         .expect("the list wasn't edited");
     let text = edit["text"].as_str().expect("an edit without text");
     assert!(text.contains(NAME) && text.contains("lost <b>3</b> cm"), "{text}");

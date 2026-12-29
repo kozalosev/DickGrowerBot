@@ -61,8 +61,7 @@ async fn the_button_under_a_reminder_flips_the_setting_for_its_chat() {
     bot.send(test_bot::message(Chat::Group, "/grow")).await;
     for key in ["commands.shrink.mentions.stopped", "commands.shrink.mentions.resumed"] {
         let answer = bot.send(press(Chat::Group, "mentions:here")).await;
-        let (_, body) = answer.iter()
-            .find(|(path, _)| path.ends_with("AnswerCallbackQuery"))
+        let body = test_bot::body_of(&answer, "AnswerCallbackQuery")
             .expect("the press wasn't answered");
         assert_eq!(body["text"], t!(key, locale = "en").as_ref(), "{key}");
         assert!(alerts(&answer).is_empty(), "{key} is a toast, not an alert");

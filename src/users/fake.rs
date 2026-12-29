@@ -10,6 +10,7 @@ use crate::config::{CacheConfig, CacheMode};
 use super::generated::{ActivatePremiumRequest, ActivatePremiumResponse, GetUserRequest, GetUsersRequest,
     GetUsersResponse, RegistrationRequest, RegistrationResponse, UpdateUserRequest, User};
 use super::generated::update_user_request::Target;
+use super::generated::user::Options;
 use super::generated::user_service_server::{UserService as UserServiceApi, UserServiceServer};
 use super::UserServiceClientGrpc;
 
@@ -50,13 +51,26 @@ impl FakeUserService {
     }
 }
 
+/// A user of the service with the internal `id`, speaking `language_code` if there is one.
+pub fn user(id: i64, language_code: Option<&str>) -> User {
+    User {
+        id,
+        name: None,
+        options: Some(Options { language_code: language_code.map(ToOwned::to_owned), location: None }),
+        is_premium: false,
+    }
+}
+
 #[tonic::async_trait]
 impl UserServiceApi for FakeUserService {
     async fn get(&self, request: Request<GetUserRequest>) -> Result<Response<User>, Status> {
         self.gets.fetch_add(1, Ordering::Relaxed);
         let GetUserRequest { id, by_external_id } = request.into_inner();
-        assert!(by_external_id, "a user is asked for by the Telegram id");
-        let uid = u64::try_from(id).expect("a Telegram id");
+        if !by_external_id {
+            return Err(Status::invalid_argument("a user is asked for by the Telegram id"))
+        }
+        let uid = u64::try_from(id)
+            .map_err(|_| Status::invalid_argument("not a Telegram id"))?;
         self.users.lock().expect("the users are poisoned")
             .get(&uid)
             .cloned()
@@ -67,7 +81,9 @@ impl UserServiceApi for FakeUserService {
     /// A field mask leaves the user only its options, as the real service does.
     async fn get_many(&self, request: Request<GetUsersRequest>) -> Result<Response<GetUsersResponse>, Status> {
         let GetUsersRequest { ids, by_external_id, fields } = request.into_inner();
-        assert!(by_external_id, "the users are asked for by the Telegram ids");
+        if !by_external_id {
+            return Err(Status::invalid_argument("the users are asked for by the Telegram ids"))
+        }
         let users = self.users.lock().expect("the users are poisoned");
         let found = ids.into_iter()
             .filter_map(|id| {

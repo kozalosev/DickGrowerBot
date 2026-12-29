@@ -64,7 +64,10 @@ async fn a_refused_press_is_told_in_an_alert() {
     assert!(edit["reply_markup"].is_null(), "the keyboard is taken off");
 
     let api = FakeApi::start(|_| json!({ "ok": true, "result": true })).await;
-    let params = EditMessageReqParamsKind::Inline { chat_instance: "1".to_owned(), inline_message_id: "AQID".to_owned() };
+    let params = EditMessageReqParamsKind::Inline {
+        chat_instance: "1".to_owned(),
+        inline_message_id: "AQID".to_owned(),
+    };
     answer_callback_feature_disabled(api.bot.clone(), &query, params, LanguageCode::default())
         .await.expect("couldn't answer the press");
     let edit = api.body_of("EditMessageReplyMarkup").expect("the inline keyboard wasn't taken off");

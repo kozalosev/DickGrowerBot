@@ -109,8 +109,6 @@ async fn a_ban_ends_on_its_date_and_survives_an_unreachable_database() {
     assert!(list.banned_until(USER_ID).is_some(), "the previous list is kept");
 }
 
-/// The next notification, or a failure saying none came. Waits on the thing itself rather than
-/// asking repeatedly whether it has happened yet.
 /// Waits for `done` to hold, failing the test past the [`DEADLINE`].
 async fn wait_until(done: impl Fn() -> bool, failure: &str) {
     let deadline = tokio::time::Instant::now() + DEADLINE;
@@ -120,6 +118,8 @@ async fn wait_until(done: impl Fn() -> bool, failure: &str) {
     }
 }
 
+/// The next notification, or a failure saying none came. Waits on the thing itself rather than
+/// asking repeatedly whether it has happened yet.
 async fn next_notification(listener: &mut PgListener) -> String {
     tokio::time::timeout(DEADLINE, listener.recv())
         .await.expect("no notification arrived before the deadline")

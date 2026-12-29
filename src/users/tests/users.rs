@@ -12,8 +12,8 @@ use crate::handlers::utils::callbacks::build_callback_query;
 use crate::handlers::utils::inline_message_id_of;
 use crate::repo::Chats;
 use crate::repo::test::fresh_db;
-use crate::users::generated::{User as ServiceUser, user::Options};
-use crate::users::fake::FakeUserService;
+use crate::users::generated::User as ServiceUser;
+use crate::users::fake::{self, FakeUserService};
 use super::{decode_user, encode_user, inline_chat_candidates, most_popular_language,
     resolve_language_for, Cache, ChatLanguageKey, LanguageService, UserService};
 
@@ -47,7 +47,7 @@ fn most_popular_language_none_when_nothing_supported() {
 #[test]
 fn a_user_survives_the_cache_whatever_is_in_it() {
     let cases = [
-        Some(service_user(100, Some("ru"))),
+        Some(fake::user(100, Some("ru"))),
         Some(ServiceUser { id: 0, name: None, options: None, is_premium: false }),
         None,
     ];
@@ -68,11 +68,11 @@ fn anything_else_is_not_a_user() {
 /// the cache.
 #[tokio::test]
 async fn a_user_is_asked_for_once_whether_known_or_not() {
-    let (service, client) = FakeUserService::start([(PLAYER, service_user(INTERNAL_ID, Some("ru")))]).await;
+    let (service, client) = FakeUserService::start([(PLAYER, fake::user(INTERNAL_ID, Some("ru")))]).await;
 
     for _ in 0..2 {
         let user = client.get(UserId(PLAYER)).await.expect("couldn't get the user");
-        assert_eq!(user, Some(service_user(INTERNAL_ID, Some("ru"))));
+        assert_eq!(user, Some(fake::user(INTERNAL_ID, Some("ru"))));
         let nobody = client.get(UserId(STRANGER)).await.expect("couldn't get the stranger");
         assert_eq!(nobody, None);
     }
@@ -83,13 +83,13 @@ async fn a_user_is_asked_for_once_whether_known_or_not() {
 /// the service again, since the cached user is out of date.
 #[tokio::test]
 async fn a_new_language_reaches_the_service_and_is_read_back() {
-    let (service, client) = FakeUserService::start([(PLAYER, service_user(INTERNAL_ID, Some("ru")))]).await;
+    let (service, client) = FakeUserService::start([(PLAYER, fake::user(INTERNAL_ID, Some("ru")))]).await;
     client.get(UserId(PLAYER)).await.expect("couldn't get the user");
 
     client.set_language(UserId(PLAYER), "it").await.expect("couldn't set the language");
     assert_eq!(service.language_of(PLAYER), Some("it".to_owned()));
     let user = client.get(UserId(PLAYER)).await.expect("couldn't get the user");
-    assert_eq!(user, Some(service_user(INTERNAL_ID, Some("it"))));
+    assert_eq!(user, Some(fake::user(INTERNAL_ID, Some("it"))));
     assert_eq!(service.gets(), 2);
 
     let refused = client.set_language(UserId(STRANGER), "it").await
@@ -103,9 +103,9 @@ async fn a_new_language_reaches_the_service_and_is_read_back() {
 #[tokio::test]
 async fn get_user_languages_returns_only_users_with_a_language() {
     let (service, client) = FakeUserService::start([
-        (1, service_user(11, Some("ru"))),
-        (2, service_user(12, Some("it"))),
-        (3, service_user(13, None)),
+        (1, fake::user(11, Some("ru"))),
+        (2, fake::user(12, Some("it"))),
+        (3, fake::user(13, None)),
     ]).await;
 
     let found = client.get_user_languages(&[UserId(1), UserId(2), UserId(3), UserId(4)]).await
@@ -290,7 +290,7 @@ async fn a_resolver_queries_nothing_until_executed() {
 
 #[tokio::test]
 async fn stored_preference_wins_over_telegram() {
-    let (_, client) = FakeUserService::start([(1, service_user(100, Some("it")))]).await;
+    let (_, client) = FakeUserService::start([(1, fake::user(100, Some("it")))]).await;
     let svc = UserService::Connected(client);
 
     let user = tg_user(1, Some("ru"));
@@ -370,13 +370,4 @@ fn with_sender(kind: UpdateKind, user: User) -> UpdateKind {
     let UpdateKind::CallbackQuery(mut query) = kind else { panic!("a callback query is expected") };
     query.from = user;
     UpdateKind::CallbackQuery(query)
-}
-
-fn service_user(id: i64, language_code: Option<&str>) -> ServiceUser {
-    ServiceUser {
-        id,
-        name: None,
-        options: Some(Options { language_code: language_code.map(ToOwned::to_owned), location: None }),
-        is_premium: false,
-    }
 }

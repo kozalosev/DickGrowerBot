@@ -66,7 +66,8 @@ async fn the_command_answers_only_while_the_stats_are_shown() {
     assert_eq!(texts(&answer), Vec::<String>::new());
 
     let pvp = BattlesFeatureToggles { show_stats: true, ..Default::default() };
-    let bot = TestBot::start(AppConfig { features: FeatureToggles { pvp, ..Default::default() }, ..Default::default() }).await;
+    let features = FeatureToggles { pvp, ..Default::default() };
+    let bot = TestBot::start(AppConfig { features, ..Default::default() }).await;
     bot.send(message(Chat::Group, "/grow")).await;
     let answer = bot.send(message(Chat::Group, "/stats")).await;
     let [text] = texts(&answer).try_into().expect("one answer");

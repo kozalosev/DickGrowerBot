@@ -10,8 +10,8 @@ use crate::handlers::BAN_DATE_FORMAT;
 use crate::handlers::utils::inline_message_id_of;
 use crate::help::HelpContainer;
 use crate::repo::test::{ban, count_dicks, create_user, NAME, UID};
-use crate::test_bot::{alerts, chosen_inline_result, inline_query, message, message_at, message_from, message_json, methods, press,
-    texts, update};
+use crate::test_bot::{alerts, body_of, chosen_inline_result, inline_query, message, message_at, message_from};
+use crate::test_bot::{message_json, methods, press, texts, update};
 use crate::test_bot::{Chat, TestBot, CHAT_INSTANCE, FORUM_TOPIC, GROUP_ID};
 use super::*;
 
@@ -200,8 +200,7 @@ async fn a_late_or_excessive_command_is_not_carried_out() {
 
 /// The title and the text of every article an inline answer offers.
 fn inline_articles(answer: &[(String, Value)]) -> Vec<(String, String)> {
-    let (_, body) = answer.iter()
-        .find(|(path, _)| path.ends_with("AnswerInlineQuery"))
+    let body = body_of(answer, "AnswerInlineQuery")
         .expect("the inline query wasn't answered");
     body["results"].as_array()
         .expect("the answer has no results")

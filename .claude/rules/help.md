@@ -30,4 +30,6 @@ is set.
 tinytemplate reads the context through `Serialize`, never through `Display` — `render` turns it
 into a `serde_json::Value` before any formatter sees it. So a `Username`, which `Display` shows with
 its `@`, is marked `#[serde_as(as = "DisplayFromStr")]`; the derived `Serialize` writes the bare name.
+`help_pussies_percentage` is marked the same way, since it is `Display` that adds the `%` to a
+`FloatPercentage`, and its `Serialize` writes a bare number.
 
