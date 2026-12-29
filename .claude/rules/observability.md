@@ -16,8 +16,7 @@ paths:
   - "src/errors/tests/moot.rs"
   - "src/errors/unreachable.rs"
   - "src/errors/tests/unreachable.rs"
-  - "src/metrics.rs"
-  - "src/tests/metrics.rs"
+  - "src/metrics/**"
   - "src/main.rs"
   - "src/scheduler/mod.rs"
   - "src/scheduler/tests/scheduler.rs"
@@ -187,7 +186,7 @@ Aggregate function-level metrics (request rate / error rate / latency histograms
 [`autometrics`](https://docs.rs/autometrics): handlers and query-executing repo methods carry
 `#[autometrics]` (paired with `#[span]`, which is `tracing::instrument`). The exporter is
 initialized in `main.rs` (`autometrics::prometheus_exporter::init()`) and its output is appended to the
-existing `/metrics` endpoint in `src/metrics.rs`, alongside the `axum-prometheus` and custom
+existing `/metrics` endpoint in `src/metrics/mod.rs`, alongside the `axum-prometheus` and custom
 counters — all scraped by Prometheus from the same port `8080` `/metrics` route.
 
 **Both attributes are imported from `crate::instrumentation`**, never from `autometrics` or

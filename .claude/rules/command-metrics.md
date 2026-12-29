@@ -1,7 +1,6 @@
 ---
 paths:
-  - "src/metrics.rs"
-  - "src/tests/metrics.rs"
+  - "src/metrics/**"
   - "src/handlers/info/mod.rs"
   - "src/handlers/info/tests/info.rs"
   - "src/handlers/privacy/mod.rs"
@@ -45,7 +44,11 @@ ended is `invoked − finished − rejected − failed`, and a refused path must
 too.
 
 A new command that can refuse gets a `RejectionCounter` with its reasons, adding to
-`RejectionReason` only a refusal no other command gives, and joins the `LazyLock::force` list in
-`metrics::force_registration`. `every_declared_metric_is_exported_from_the_start` fails for a static
-left out of it, unless it is one of the few listed there as lazy on purpose.
+`RejectionReason` only a refusal no other command gives, and is declared in the
+`metrics!` block of `metrics/mod.rs`. That macro declares the statics and generates `force_registration`
+from the same list, so none of them can be left out of `/metrics`. A metric that must stay absent until
+its first use, such as a worker's heartbeat, goes into `lazy_metrics!` instead.
+
+A counter with one label whose values are an enum's `Display` strings is a `LabeledCounter`; one with a
+few fixed values and a method for each is declared with `counter_set!`.
 

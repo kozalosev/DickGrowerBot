@@ -493,7 +493,7 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
   repo layer does this: a query binds `uid as UserId` and sqlx's `Encode` does the converting.
 
   The metrics are the counter-example, and worth knowing before trying to tidy them. `Gauge::set`
-  and `Histogram::observe` (`src/metrics.rs`) take a bare `i64` / `f64`, and the callers name the
+  and `Histogram::observe` (`src/metrics/primitives.rs`) take a bare `i64` / `f64`, and the callers name the
   conversion. They cannot do otherwise: `domain_types` implements these traits **only for the pairs
   that lose something**, on the principle that an exact conversion must say `From`. So there is no
   `SaturatingInto<i64> for i64`, and a caller holding a Unix timestamp could not satisfy such a
