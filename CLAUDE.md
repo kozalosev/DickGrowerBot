@@ -446,7 +446,8 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
   **Localization uses two aliases, not wrappers** (`src/localization.rs`): `TrKey` for a key passed
   as a value, `LocalizedText` for what `t!` returned. Most keys stand right in a `t!` and would pass a
   wrapper by, so `every_key_in_the_code_has_a_text` checks them all against `en.yml` instead. It reads
-  literals only and doesn't see a key built with `format!`.
+  literals only and doesn't see a key built with `format!`. `every_locale_has_every_text` compares the
+  other locales with `en.yml`, because `t!` shows a text they lack in English without a word.
 
   **Booleans and `chrono` types stay bare.** A wrapper is worth it when the bare type doesn't say
   what it holds, so two values can be swapped unnoticed. A `bool` field is named at every

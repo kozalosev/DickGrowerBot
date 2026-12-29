@@ -1,8 +1,9 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use regex::Regex;
 use rust_i18n::t;
+use serde_json::Value;
 
 /// `t!` gives a missing key back as the text, so a mistyped one would be shown to the user. A key put
 /// together at runtime isn't seen here.
@@ -15,6 +16,60 @@ fn every_key_in_the_code_has_a_text() {
         .filter(|key| t!(key.as_str(), locale = "en") == key.as_str())
         .collect();
     assert!(missing.is_empty(), "no text in locales/en.yml: {missing:?}");
+}
+
+/// A text missing from a locale is silently shown in English. A regional variant may leave a text to its
+/// language, and a translation may have more placeholders than the English text, but not fewer.
+#[test]
+fn every_locale_has_every_text() {
+    let english = texts_of("en");
+    let locales = rust_i18n::available_locales!();
+    assert!(locales.len() > 1, "only {locales:?}");
+
+    let problems: Vec<_> = locales.iter()
+        .flat_map(|locale| {
+            let language = locale.split('-').next().unwrap_or(locale);
+            let mut texts = texts_of(language);
+            texts.extend(texts_of(locale));
+            english.iter()
+                .filter_map(|(key, text)| match texts.get(key) {
+                    None => Some(format!("{locale}: no {key}")),
+                    Some(translated) if !placeholders(text).is_subset(&placeholders(translated)) =>
+                        Some(format!("{locale}: a placeholder is lost in {key}")),
+                    Some(_) => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// The texts of one locale file by their keys.
+fn texts_of(locale: &str) -> BTreeMap<String, String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("locales/{locale}.yml"));
+    let content = fs::read_to_string(path).expect("a readable locale");
+    let sections: BTreeMap<String, Value> = serde_saphyr::from_str(&content).expect("a valid locale");
+    sections.into_iter()
+        .flat_map(|(key, value)| flatten(key, value))
+        .collect()
+}
+
+fn flatten(key: String, value: Value) -> Vec<(String, String)> {
+    match value {
+        Value::Object(children) => children.into_iter()
+            .flat_map(|(child, value)| flatten(format!("{key}.{child}"), value))
+            .collect(),
+        Value::String(text) => vec![(key, text)],
+        other => panic!("{key} is not a text: {other}"),
+    }
+}
+
+fn placeholders(text: &str) -> BTreeSet<&str> {
+    text.split("%{")
+        .skip(1)
+        .filter_map(|rest| rest.split_once('}'))
+        .map(|(name, _)| name)
+        .collect()
 }
 
 /// The literals that begin with a section of the locale file and are dotted like a key.

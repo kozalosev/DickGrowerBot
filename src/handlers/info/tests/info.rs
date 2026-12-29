@@ -52,27 +52,6 @@ fn embedded_texts_exist_in_every_language() {
 }
 
 #[test]
-fn translations_exist_in_every_language() {
-    let keys = [
-        "commands.voucher.description",
-        "commands.reset.description",
-        "commands.reset.errors.admins_only",
-        "commands.buy.description",
-        "commands.buy.text",
-        "commands.buy.button",
-        "commands.donate.description",
-        "commands.donate.text",
-        "commands.donate.button",
-    ];
-    for lang in LANGUAGES {
-        for key in keys {
-            let translated = t!(key, locale = lang);
-            assert_ne!(translated, key, "{lang}");
-        }
-    }
-}
-
-#[test]
 fn buy_links_to_the_auction_bot_when_there_is_one() {
     let lang_code = language("en");
 
