@@ -2,6 +2,7 @@
 #[path = "tests/import.rs"]
 mod tests;
 
+use std::str::FromStr;
 use domain_types::literal;
 use strum::IntoEnumIterator;
 use crate::domain::primitives::Username;
@@ -57,10 +58,10 @@ fn strip_mark(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-impl TryFrom<&str> for CompetitorBotKind {
-    type Error = String;
+impl FromStr for CompetitorBotKind {
+    type Err = String;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         value.parse::<Username>()
             .ok()
             .and_then(|username| Self::iter().find(|&kind| Username::from(kind) == username))

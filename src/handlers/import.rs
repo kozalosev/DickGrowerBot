@@ -272,7 +272,7 @@ fn check_reply_source_and_text(reply: &Message) -> Option<ParseResult> {
     let kind = reply.from.as_ref()
         .filter(|u| u.is_bot)
         .and_then(|u| u.username.as_deref())
-        .and_then(|name| CompetitorBotKind::try_from(name).ok())?;
+        .and_then(|name| name.parse::<CompetitorBotKind>().ok())?;
     let text = reply.text()?;
     Some(ParseResult(kind, text.to_owned()))
 }

@@ -4,6 +4,7 @@ mod tests;
 
 use std::fmt::Formatter;
 use std::ops::{Range, RangeInclusive};
+use std::str::FromStr;
 use anyhow::anyhow;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -13,12 +14,12 @@ use crate::domain::primitives::chat::TelegramChatId;
 use crate::errors::flat::flat;
 use crate::metrics;
 
-impl TryFrom<&str> for InlineMessageIdInfo {
-    type Error = InvalidIDFormat;
+impl FromStr for InlineMessageIdInfo {
+    type Err = InvalidIDFormat;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let bytes = URL_SAFE_NO_PAD.decode(value)?;
-        let format: IDFormatKind = value.try_into()?;
+        let format: IDFormatKind = value.parse()?;
         let info = format.decode(bytes)?;
         Ok(info)
     }
@@ -29,7 +30,7 @@ impl TryFrom<&str> for InlineMessageIdInfo {
 /// where a change to it shows up first.
 pub fn resolve_inline_message_id(inline_message_id: &str) -> anyhow::Result<InlineMessageIdInfo> {
     tracing::debug!(inline_message_id = %inline_message_id, "resolving an inline_message_id");
-    let info = InlineMessageIdInfo::try_from(inline_message_id)
+    let info = inline_message_id.parse::<InlineMessageIdInfo>()
         .map_err(|e| anyhow!(e))
         .inspect_err(|e| {
             metrics::UNEXPECTED_TELEGRAM_IDS.inline_message_id();
@@ -89,10 +90,10 @@ enum IDFormatKind {
     ID64,
 }
 
-impl TryFrom<&str> for IDFormatKind {
-    type Error = InvalidIDFormat;
+impl FromStr for IDFormatKind {
+    type Err = InvalidIDFormat;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value.len() {
             27 => Ok(IDFormatKind::ID32),
             32 => Ok(IDFormatKind::ID64),

@@ -59,12 +59,12 @@ fn kraft28_shows_the_first_name() {
 }
 
 #[test]
-fn competitor_bot_kind_try_from() {
+fn competitor_bot_kind_from_str() {
     let check = |variant: &str, kind| {
         let second_variant = variant.strip_prefix('@').expect("no '@' prefix");
         let valid_variants = [variant, second_variant];
         assert!(valid_variants.into_iter()
-            .all(|v| CompetitorBotKind::try_from(v)
+            .all(|v| v.parse::<CompetitorBotKind>()
                 .is_ok_and(|k| k == kind)));
 
         let invalid_variants = valid_variants.into_iter()
@@ -74,7 +74,7 @@ fn competitor_bot_kind_try_from() {
                     .expect("no 'bot' suffix")
             });
         assert!(invalid_variants.into_iter()
-            .all(|v| CompetitorBotKind::try_from(v)
+            .all(|v| v.parse::<CompetitorBotKind>()
                 .is_err()));
     } ;
 
