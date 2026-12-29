@@ -255,9 +255,10 @@ the tests of all its modules (`handlers/tests/loan.rs`, `handlers/tests/perks.rs
 directory gets one such folder whatever its number of modules, and a code file holds code only. The
 path is relative to the directory of the file that declares it, so a `foo/mod.rs` writes
 `"tests/foo.rs"` too and gets `foo/tests/foo.rs` (`users`, `help`, `scheduler`, `handlers/info`,
-`handlers/utils`). The one `../` is `checks`, declared inline in `handlers/mod.rs`: its path counts
-from `handlers/checks/`, which doesn't exist, so it writes `"../tests/checks.rs"`. The module is
-always named `tests`, and a module has one.
+`handlers/utils`). The paths inside `checks`, declared inline in `handlers/mod.rs`, would count from
+`handlers/checks/`, which doesn't exist, so the module itself carries
+`#[cfg_attr(test, path = ".")]`. Don't write a `../` from such a folder: Windows resolves it, Linux
+doesn't, and the build fails in CI only. The module is always named `tests`, and a module has one.
 
 `repo/test/` is different: a real module, sibling to the repositories, holding the fixtures they
 share and tests that go through their public methods.

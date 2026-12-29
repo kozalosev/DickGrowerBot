@@ -256,9 +256,10 @@ pub(crate) fn banned_until_of(e: &anyhow::Error) -> Option<String> {
         .map(|e| e.message().to_owned())
 }
 
+#[cfg_attr(test, path = ".")]
 pub mod checks {
     #[cfg(test)]
-    #[path = "../tests/checks.rs"]
+    #[path = "tests/checks.rs"]
     mod tests;
 
     use std::ops::Not;
