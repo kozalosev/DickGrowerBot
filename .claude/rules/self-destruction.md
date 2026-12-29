@@ -413,9 +413,11 @@ as when it was scheduled. Three bounds:
 so a warned message has no buttons. But a press made just before the warning can reach the bot
 after it, and turning the page would put it back over the warning, so the message would go with
 nothing said. The press gets the `self_destruction.too_late` alert instead (`PageTurn::TooLate`).
+`ScheduledDeletions::extend` checks the state on the row it moves, not on the one it found, so a
+`mark_warned` committed while the press waits for the row's lock is seen too, and reported as warned.
 
-One race is left open: a press handled between the worker's warning and its `mark_warned` still
-sees `created`, and puts the page back over the warning. That takes the two to overlap within one
+One race is left open: a press handled between the worker's warning edit and its `mark_warned`
+still sees `created`, and puts the page back over the warning. That takes the two to overlap within one
 request, so it gets no guard.
 
 An application answered before it expires is *cancelled* (`loan.rs`, `pvp/`): the message has

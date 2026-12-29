@@ -144,15 +144,17 @@ async fn connect(url: Url) -> Pool<Postgres> {
 }
 
 fn test_config(url: Url) -> DatabaseConfig {
-    // A test drives its database from one task, so a couple of connections is plenty. The cap
-    // matters because every test in the binary holds a pool of its own at the same time.
-    // A generous wait for a connection, unlike production's: a test that queues here is queueing
-    // behind the whole suite's containers starting up, not behind a user watching a spinner.
+    // A test of a race holds a transaction open, has a statement blocked on it and polls the
+    // database meanwhile, so the cap leaves room for that and one more. A pool opens only the
+    // connections it is asked for, so the cap costs the other tests nothing; it matters only
+    // because every test in the binary holds a pool of its own at the same time.
+    // A generous wait for a connection, unlike production's: the whole suite connects to the one
+    // Postgres at the same moment, while the other containers are still starting, and a connection
+    // that takes seconds then is load, not a failure.
     DatabaseConfig {
         url,
-        max_connections: 2,
+        max_connections: 4,
         min_connections: 1,
         acquire_timeout: Duration::from_mins(1),
     }
 }
-

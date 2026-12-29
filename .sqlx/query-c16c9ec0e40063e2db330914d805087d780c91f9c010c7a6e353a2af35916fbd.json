@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH found AS (\n                    SELECT id, state FROM Scheduled_Message_Deletions\n                    WHERE ((chat_id = $1 AND message_id = $2) OR inline_message_id = $3) AND finished_at IS NULL\n                ), extended AS (\n                    UPDATE Scheduled_Message_Deletions d\n                    SET fire_after = LEAST(GREATEST(d.fire_after, $4), d.created_at + $5::interval)\n                    FROM found WHERE d.id = found.id AND d.state = 'created' AND d.finished_at IS NULL\n                    RETURNING d.id\n                )\n                SELECT CASE WHEN state = 'created' AND NOT EXISTS (SELECT 1 FROM extended) THEN 'warned'\n                            ELSE state END AS \"state!: DeletionState\"\n                FROM found",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "state!: DeletionState",
+        "type_info": {
+          "Custom": {
+            "name": "deletion_state",
+            "kind": {
+              "Enum": [
+                "created",
+                "warned",
+                "removed",
+                "removed_before",
+                "removed_on_retry",
+                "expired",
+                "failed"
+              ]
+            }
+          }
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4",
+        "Text",
+        "Timestamptz",
+        "Interval"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c16c9ec0e40063e2db330914d805087d780c91f9c010c7a6e353a2af35916fbd"
+}

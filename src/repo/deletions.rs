@@ -335,7 +335,8 @@ repository!(ScheduledDeletions,
     /// lease included, nor later than `max_delay` after the message was sent.
     ///
     /// Says what state the waiting row was in, `None` if none was. A `warned` row is left alone:
-    /// the message is already on its way out.
+    /// the message is already on its way out. The state is checked on the row being moved, so one
+    /// the worker warns or finishes meanwhile is left alone too, and reported as warned.
     #[autometrics]
     #[span(skip_all, fields(target = ?target, fire_after = %fire_after))]
     pub async fn extend(
@@ -344,37 +345,25 @@ repository!(ScheduledDeletions,
         fire_after: DateTime<Utc>,
         max_delay: std::time::Duration,
     ) -> anyhow::Result<Option<DeletionState>> {
-        match target {
-            DeletionTarget::ChatMessage { chat_id, message_id } => sqlx::query_scalar!(
-                r#"WITH found AS (
-                        SELECT id, state FROM Scheduled_Message_Deletions
-                        WHERE chat_id = $1 AND message_id = $2 AND finished_at IS NULL
-                    ), extended AS (
-                        UPDATE Scheduled_Message_Deletions d
-                        SET fire_after = LEAST(GREATEST(d.fire_after, $3), d.created_at + $4::interval)
-                        FROM found WHERE d.id = found.id AND found.state = 'created'
-                    )
-                    SELECT state AS "state!: DeletionState" FROM found"#,
-                    chat_id as &TelegramChatId, message_id as &TelegramMessageId, fire_after,
-                    max_delay as std::time::Duration)
-                .fetch_optional(&self.pool)
-                .await
-                .context("couldn't extend the deletion of a chat message"),
-            DeletionTarget::InlineMessage(id) => sqlx::query_scalar!(
-                r#"WITH found AS (
-                        SELECT id, state FROM Scheduled_Message_Deletions
-                        WHERE inline_message_id = $1 AND finished_at IS NULL
-                    ), extended AS (
-                        UPDATE Scheduled_Message_Deletions d
-                        SET fire_after = LEAST(GREATEST(d.fire_after, $2), d.created_at + $3::interval)
-                        FROM found WHERE d.id = found.id AND found.state = 'created'
-                    )
-                    SELECT state AS "state!: DeletionState" FROM found"#,
-                    id as &InlineMessageId, fire_after, max_delay as std::time::Duration)
-                .fetch_optional(&self.pool)
-                .await
-                .context("couldn't extend the deletion of an inline message"),
-        }
+        let (chat_id, message_id, inline_message_id) = target.columns();
+        sqlx::query_scalar!(
+            r#"WITH found AS (
+                    SELECT id, state FROM Scheduled_Message_Deletions
+                    WHERE ((chat_id = $1 AND message_id = $2) OR inline_message_id = $3) AND finished_at IS NULL
+                ), extended AS (
+                    UPDATE Scheduled_Message_Deletions d
+                    SET fire_after = LEAST(GREATEST(d.fire_after, $4), d.created_at + $5::interval)
+                    FROM found WHERE d.id = found.id AND d.state = 'created' AND d.finished_at IS NULL
+                    RETURNING d.id
+                )
+                SELECT CASE WHEN state = 'created' AND NOT EXISTS (SELECT 1 FROM extended) THEN 'warned'
+                            ELSE state END AS "state!: DeletionState"
+                FROM found"#,
+                chat_id as Option<TelegramChatId>, message_id as Option<TelegramMessageId>,
+                inline_message_id as Option<InlineMessageId>, fire_after, max_delay as std::time::Duration)
+            .fetch_optional(&self.pool)
+            .await
+            .context("couldn't extend the deletion of a message")
     },
 
     /// Calls off the self-destruction of one of the bot's own messages in a chat, unless it has

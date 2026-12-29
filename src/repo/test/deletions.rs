@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use domain_types::traits::SaturatingInto;
 use chrono::Utc;
 use sqlx::{Pool, Postgres};
@@ -517,9 +517,37 @@ async fn a_warning_given_meanwhile_is_not_kept_away() {
     assert_eq!(pending, 1, "the warned message was taken out of the queue");
 }
 
+/// A warning the worker writes while a page is being turned wins: the end of the grace period
+/// stays where the warning put it, and the turn is told it came too late.
+#[tokio::test]
+async fn a_warning_given_meanwhile_is_not_extended() {
+    let db = fresh_db().await;
+    let repo = ScheduledDeletions::new(db.clone());
+    repo.schedule(&[due(chat_message(1), MessageKind::Reply)])
+        .await.expect("couldn't schedule the deletion");
+
+    let mut worker = db.begin().await.expect("couldn't start the worker's transaction");
+    sqlx::query!("UPDATE Scheduled_Message_Deletions SET state = 'warned'")
+        .execute(&mut *worker).await.expect("couldn't warn the message");
+    let extending = tokio::spawn({
+        let repo = repo.clone();
+        async move { repo.extend(&chat_message(1), Utc::now() + Duration::from_mins(10), MAX_DELAY).await }
+    });
+    wait_for_a_lock(&db).await;
+    worker.commit().await.expect("couldn't commit the warning");
+
+    let state = extending.await
+        .expect("the extending task failed")
+        .expect("couldn't extend the deletion");
+    assert_eq!(state, Some(DeletionState::Warned));
+    let claimed = repo.claim_due(Limit::new(10), far_future()).await.expect("couldn't claim the deletions");
+    assert_eq!(claimed.len(), 1, "the grace period was put off");
+}
+
 /// Waits until a statement of another connection is blocked on a row lock.
 async fn wait_for_a_lock(db: &Pool<Postgres>) {
-    for _ in 0..100 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
         let waiting = sqlx::query_scalar!(
                 r#"SELECT count(*) AS "count!" FROM pg_stat_activity
                     WHERE datname = current_database() AND wait_event_type = 'Lock'"#)
