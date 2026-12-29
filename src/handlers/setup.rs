@@ -36,7 +36,7 @@ use crate::config::AppConfig;
 use crate::domain::primitives::LanguageCode;
 use crate::domain::primitives::chat::{ChatIdFull, ChatIdSource, TelegramChatId, TelegramChatInstanceId};
 use crate::handlers::{HandlerDeps, HandlerResult};
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder, ParsedCallback};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::metrics;
 use crate::repo::ChatMigrationOutcome;
 use crate::instrumentation::{autometrics, span};
@@ -164,10 +164,8 @@ pub async fn migration_handler(
 pub async fn setup_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
-    data: ParsedCallback<SetupCallbackData>,
     deps: HandlerDeps,
 ) -> HandlerResult {
-    data?;
     let HandlerDeps { repos, .. } = deps;
     let lang_code = LanguageCode::from_user(&query.from);
 

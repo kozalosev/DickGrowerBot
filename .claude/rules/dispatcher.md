@@ -49,11 +49,13 @@ dptree hands values over by type and clones them, so such a value is `Clone` and
 branch can't carry two values of one type.
 
 **A button's data has three outcomes, not two** (`CallbackDataWithPrefix::from_press`, and
-`requested_page` for the top's pages):
+`requested_page` for the top's pages), and `checks::button` sorts them out before the handler, which
+is given the data itself:
 
 * another prefix, or none: `None`, and the next branch is tried;
-* ours: `Some(Ok(data))`;
-* ours but unreadable, an old layout say: `Some(Err(e))`, which the handler returns with `data?`.
+* ours: `Some(Ok(data))`, handed to the handler;
+* ours but unreadable, an old layout say: `Some(Err(e))`, which fails in `fail_unreadable_button`, so
+  the error is logged and the player is told that something went wrong.
 
 `parse(…).ok()` would treat the third like the first. The press would then fall through to
 `inline_callback_handler`, which reads the data of an inline message's button as `uid:command` and

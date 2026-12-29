@@ -220,7 +220,7 @@ pub fn requested_page(query: CallbackQuery) -> Option<Result<Page, InvalidPage>>
 pub async fn page_callback_handler(
     bot: ThrottledBot,
     q: CallbackQuery,
-    page: Result<Page, InvalidPage>,
+    page: Page,
     deps: HandlerDeps,
 ) -> HandlerResult {
     let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
@@ -231,7 +231,6 @@ pub async fn page_callback_handler(
         return answer_callback_feature_disabled(bot, &q, edit_msg_req_params, lang_code).await
     }
 
-    let page = page?;
     let chat_id_kind: ChatIdKind = edit_msg_req_params.clone().into();
     let chat_id_partiality = ChatIdPartiality::Specific(chat_id_kind.clone());
     let from_refs = FromRefs(&q.from, &chat_id_partiality);

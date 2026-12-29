@@ -12,7 +12,7 @@ use crate::domain::primitives::{CharCount, LanguageCode, Limit, Offset, Page};
 use crate::domain::primitives::chat::{ChatIdKind, InternalChatId};
 use crate::handlers::{answer_callback_feature_disabled, send_error_callback_answer, FromRefs, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, days_word_ru, PageTurn};
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder, ParsedCallback};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::handlers::mentions::MentionsCallbackData;
 use crate::repo::{AdjacentDates, RecentShrink, Repositories};
 use crate::instrumentation::{autometrics, span};
@@ -231,7 +231,7 @@ pub(crate) async fn recent_shrinks_impl(
 pub async fn shrink_callback_handler(
     bot: ThrottledBot,
     q: CallbackQuery,
-    data: ParsedCallback<ShrinkCallbackData>,
+    data: ShrinkCallbackData,
     deps: HandlerDeps,
 ) -> HandlerResult {
     let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
@@ -241,7 +241,6 @@ pub async fn shrink_callback_handler(
         return answer_callback_feature_disabled(bot, &q, edit_msg_req_params, lang_code).await
     }
 
-    let data = data?;
     let chat_id: ChatIdKind = edit_msg_req_params.clone().into();
     let page = shrinks_page_impl(&repos, &config, &chat_id, &lang_code, data.view, data.date, data.page).await?;
 

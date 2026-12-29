@@ -26,7 +26,7 @@ use crate::errors::unreachable::is_failure;
 use crate::handlers::{CallbackButton, FromRefs, HandlerDeps, HandlerImplResult, HandlerResult, reply_html};
 use crate::handlers::utils::try_resolve_chat_id;
 use crate::handlers::utils::callbacks;
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackDataBuilder, ParsedCallback};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackDataBuilder};
 use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]
@@ -134,10 +134,9 @@ pub(crate) async fn loan_impl(
 pub async fn loan_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
-    data: ParsedCallback<LoanCallbackData>,
+    data: LoanCallbackData,
     deps: HandlerDeps,
 ) -> HandlerResult {
-    let data = data?;
     let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
     let lang_code = lang_resolver.execute().await;
     let mut answer = check_invoked_by_owner_and_get_answer_params!(bot, query, data.uid,

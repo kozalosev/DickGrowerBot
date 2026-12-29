@@ -24,7 +24,7 @@ use crate::domain::primitives::{DelayMinutes, LanguageCode, LocalizedText};
 use crate::domain::primitives::chat::ChatIdPartiality;
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin};
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, EditMessageReqParamsKind, InvalidCallbackData, InvalidCallbackDataBuilder, ParsedCallback};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, EditMessageReqParamsKind, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::metrics;
 use crate::instrumentation::{autometrics, span};
 
@@ -86,11 +86,10 @@ pub async fn cleanup_cmd_handler(
 pub async fn cleanup_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
-    data: ParsedCallback<CleanupCallbackData>,
+    data: CleanupCallbackData,
     cleanup: CleanupPolicy,
     deps: HandlerDeps,
 ) -> HandlerResult {
-    let data = data?;
     let HandlerDeps { lang_resolver, config, self_destruction, .. } = deps;
     let lang_code = lang_resolver.execute().await;
     let answer = check_invoked_by_owner_and_get_answer_params!(bot, query, data.uid,

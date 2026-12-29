@@ -18,7 +18,7 @@ use crate::domain::primitives::{LanguageCode, LocalizedText};
 use crate::domain::primitives::chat::{ChatIdPartiality, TopicId};
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin, is_forum};
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder, ParsedCallback};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::metrics;
 use crate::topics::TopicPolicy;
 use crate::instrumentation::{autometrics, span};
@@ -69,11 +69,10 @@ pub async fn topics_cmd_handler(
 pub async fn topics_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
-    data: ParsedCallback<TopicsCallbackData>,
+    data: TopicsCallbackData,
     topics: TopicPolicy,
     deps: HandlerDeps,
 ) -> HandlerResult {
-    let data = data?;
     let HandlerDeps { lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
     let answer = check_invoked_by_owner_and_get_answer_params!(bot, query, data.uid,

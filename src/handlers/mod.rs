@@ -608,6 +608,26 @@ pub mod checks {
             .branch(require_anchored_group())
     }
 
+    /// A branch for one kind of button. `read` gives `None` for a button of another kind, which goes on
+    /// to the next branches, and an error for one of this kind that can't be read, which fails here.
+    pub fn button<T, E>(read: fn(CallbackQuery) -> Option<Result<T, E>>) -> UpdateHandler<HandlerError>
+    where
+        T: Clone + Send + Sync + 'static,
+        E: std::error::Error + Clone + Send + Sync + 'static
+    {
+        Update::filter_callback_query()
+            .filter_map(read)
+            .branch(teloxide::dptree::filter_map(Result::<T, E>::err).endpoint(fail_unreadable_button::<E>))
+            .filter_map(Result::<T, E>::ok)
+    }
+
+    #[autometrics(error_if = is_failure)]
+    #[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0))]
+    async fn fail_unreadable_button<E>(query: CallbackQuery, error: E) -> HandlerResult
+    where E: std::error::Error + Send + Sync + 'static {
+        Err(error.into())
+    }
+
     pub mod inline {
         use teloxide::payloads::AnswerInlineQuerySetters;
         use teloxide::prelude::{InlineQuery, Requester};

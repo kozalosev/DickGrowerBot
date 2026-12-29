@@ -32,7 +32,7 @@ use crate::domain::primitives::chat::TelegramChatId;
 use crate::errors::flat::flat;
 use crate::errors::unreachable::is_failure;
 use crate::handlers::{HandlerDeps, HandlerResult, reply_html, rights};
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder, ParsedCallback};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::handlers::utils::get_full_name;
 use crate::{metrics, reply_html};
 use crate::metrics::{RejectableOutcome, RejectionReason, StartupCheck};
@@ -313,11 +313,10 @@ pub async fn support_reply_handler(bot: ThrottledBot, msg: Message, recipient: S
 pub async fn support_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
-    ticket: ParsedCallback<SupportTicket>,
+    ticket: SupportTicket,
     dialogue: SupportDialogue,
     deps: HandlerDeps,
 ) -> HandlerResult {
-    let ticket = ticket?;
     let lang_code = deps.lang_resolver.execute().await;
     dialogue.update(SupportCommandState::Replying(ticket)).await?;
     bot.answer_callback_query(query.id).await.ignore_moot()?;

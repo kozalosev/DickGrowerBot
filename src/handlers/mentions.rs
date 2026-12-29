@@ -18,7 +18,7 @@ use crate::domain::primitives::{LanguageCode, LocalizedText, UserId};
 use crate::domain::primitives::chat::ChatIdKind;
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, get_full_name, get_username};
-use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder, ParsedCallback};
+use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::{metrics, reply_html, reply_html_ephemeral};
 use crate::instrumentation::{autometrics, span};
 
@@ -68,10 +68,9 @@ pub async fn mentions_cmd_handler(bot: ThrottledBot, msg: Message, deps: Handler
 pub async fn mentions_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
-    data: ParsedCallback<MentionsCallbackData>,
+    data: MentionsCallbackData,
     deps: HandlerDeps,
 ) -> HandlerResult {
-    let data = data?;
     let HandlerDeps { repos, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
     let uid = UserId::from(&query.from);

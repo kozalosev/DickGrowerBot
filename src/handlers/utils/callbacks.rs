@@ -35,9 +35,6 @@ pub enum InvalidCallbackData {
     InvalidFormat { data: String, error: Arc<dyn std::error::Error + Send + Sync> },
 }
 
-/// What a button of ours carries, for the handler to unwrap.
-pub type ParsedCallback<T> = Result<T, InvalidCallbackData>;
-
 /// Type for new fields which is not present in old messages.
 #[derive(Clone, Display)]
 pub enum NewLayoutValue<T> {
@@ -95,7 +92,7 @@ pub trait CallbackDataWithPrefix<E = InvalidCallbackData>: TryFrom<String, Error
     
     /// `None` for a button of another kind. Data of this kind that can't be read stays an error, so
     /// that the press doesn't go on to the other branches.
-    fn from_press(query: CallbackQuery) -> Option<ParsedCallback<Self>> {
+    fn from_press(query: CallbackQuery) -> Option<Result<Self, InvalidCallbackData>> {
         match Self::parse(&query) {
             Err(InvalidCallbackData::NoData | InvalidCallbackData::WrongPrefix { .. }) => None,
             parsed => Some(parsed),
