@@ -9,7 +9,7 @@ use rust_i18n::t;
 use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup};
 use crate::errors::unreachable::is_failure;
 use crate::config::{AppConfig, MessageGroup, ThrottledBot};
-use crate::domain::primitives::{CharCount, LanguageCode, Limit, Offset, Page, TrKey};
+use crate::domain::primitives::{CharCount, LanguageCode, Limit, Offset, Page};
 use crate::domain::primitives::chat::{ChatIdKind, InternalChatId};
 use crate::handlers::{answer_callback_feature_disabled, send_error_callback_answer, FromRefs, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, days_word_ru, PageTurn};
@@ -37,18 +37,12 @@ pub(crate) enum ShrinkView {
 }
 
 impl ShrinkView {
-    fn header_key(self) -> TrKey {
-        match self {
-            ShrinkView::Broadcast => "commands.shrink.notification.header",
-            ShrinkView::Recent => "commands.shrink.recent.header",
-        }
-    }
-
-    fn line_key(self) -> TrKey {
-        match self {
-            ShrinkView::Broadcast => "commands.shrink.notification.line",
-            ShrinkView::Recent => "commands.shrink.recent.line",
-        }
+    fn key(self, part: &str) -> String {
+        let section = match self {
+            ShrinkView::Broadcast => "notification",
+            ShrinkView::Recent => "recent",
+        };
+        format!("commands.shrink.{section}.{part}")
     }
 }
 
@@ -99,6 +93,7 @@ pub(crate) fn render_shrinks_page(
         return ShrinksPage { lines, has_more_pages: false };
     }
 
+    let line_key = view.key("line");
     let lines = rows.iter()
         .take(usize::from(config.top_limit))
         .map(|s| {
@@ -108,11 +103,12 @@ pub(crate) fn render_shrinks_page(
             } else {
                 name
             };
-            t!(view.line_key(), locale = lang_code, name = name, lost = s.lost_length, length = s.length)
+            t!(&line_key, locale = lang_code, name = name, lost = s.lost_length, length = s.length)
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let header = t!(view.header_key(), locale = lang_code, days = config.regular_shrink.inactivity_days,
+    let header_key = view.key("header");
+    let header = t!(&header_key, locale = lang_code, days = config.regular_shrink.inactivity_days,
         word_days = days_word_ru(config.regular_shrink.inactivity_days));
     ShrinksPage { lines: format!("{header}\n{lines}"), has_more_pages }
 }

@@ -29,6 +29,15 @@ fn the_recent_view_mentions_nobody() {
     assert!(!text.contains("tg://user"));
 }
 
+/// A missing text comes back as its key.
+#[test]
+fn both_views_have_their_texts() {
+    for view in [ShrinkView::Broadcast, ShrinkView::Recent] {
+        let text = render(view);
+        assert!(!text.contains("commands.shrink"), "{view:?}: {text}");
+    }
+}
+
 /// A page is fetched with one row more than it shows, and that row only says there is another.
 /// Without it, the page is the last.
 #[test]
