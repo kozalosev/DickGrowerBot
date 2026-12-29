@@ -26,7 +26,7 @@ use crate::metrics::RejectionReason;
 use crate::repo::Repositories;
 use crate::instrumentation::{autometrics, span};
 use super::command::BattleCommands;
-use super::shared::BattleCallbackData;
+use super::shared::{is_centimeters, with_ascii_digits, without_centimeters, BattleCallbackData};
 
 /// How the `/start` parameter of the button shown instead of a refused inline offer begins. The
 /// reason of the refusal follows it.
@@ -368,8 +368,8 @@ async fn find_inline_opponent(
 }
 
 /// The offer an inline query asks for: a number, alone or after `pvp` or one of its aliases, in any
-/// case, and an `@username` anywhere among them. The command or the username without a number
-/// stands for the default bet.
+/// case, with centimeters after it or not, and an `@username` anywhere among them. The command or
+/// the username without a number stands for the default bet.
 fn inline_offer(query: &str, default: Bet) -> Option<InlineOffer<'_>> {
     let (mentions, words): (Vec<&str>, Vec<&str>) = query.split_whitespace()
         .partition(|word| word.starts_with('@'));
@@ -381,12 +381,14 @@ fn inline_offer(query: &str, default: Bet) -> Option<InlineOffer<'_>> {
     let number = match words.as_slice() {
         [] if opponent.is_some() => None,
         [command] if is_battle_command(command) => None,
+        [number, unit] if is_centimeters(unit) => Some(number),
         [command, number] if is_battle_command(command) => Some(number),
+        [command, number, unit] if is_battle_command(command) && is_centimeters(unit) => Some(number),
         [number] => Some(number),
         _ => return None,
     };
     let bet = match number {
-        Some(number) => number.parse().ok().map(Bet::new)?,
+        Some(number) => with_ascii_digits(without_centimeters(number)).parse().ok().map(Bet::new)?,
         None => default,
     };
     Some(InlineOffer { bet, opponent })

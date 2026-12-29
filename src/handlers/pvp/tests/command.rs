@@ -29,11 +29,23 @@ fn a_bet_and_an_opponent_come_in_either_order() {
         ("  Leonid Kozarin   100 ", Some(100), true),
         ("100 Leonid Kozarin", Some(100), true),
         ("abc", None, true),
+        ("10 cm", Some(10), false),
+        ("10cm", Some(10), false),
+        ("10 سانتی\u{200c}متر", Some(10), false),
+        ("10 سانت @some_player", Some(10), true),
+        ("10厘米", Some(10), false),
+        ("@some_player 10 公分", Some(10), true),
+        ("10 см", Some(10), false),
+        ("10СМ @some_player", Some(10), true),
+        ("10 cm @some_player", Some(10), true),
+        ("@some_player 10 см", Some(10), true),
+        ("cm", None, true),
+        ("@some_player cm", None, true),
     ];
-    for (args, bet, names_someone) in cases {
+    for (args, bet, has_other_text) in cases {
         let parsed = parse(args);
         assert_eq!(parsed.stake, bet.map(|bet| Ok(Stake::Length(Bet::new(bet)))), "{args:?}");
-        assert_eq!(parsed.names_someone, names_someone, "{args:?}");
+        assert_eq!(parsed.has_other_text, has_other_text, "{args:?}");
     }
 }
 
@@ -43,6 +55,9 @@ fn a_bet_takes_any_integer_from_zero_to_the_maximum() {
         ("0", 0),
         ("+5", 5),
         ("007", 7),
+        ("۱۰۹", 109),
+        ("٥٠", 50),
+        ("۱۰ سانت", 10),
         ("4294967295", u32::MAX),
     ];
     for (args, bet) in cases {
@@ -59,11 +74,12 @@ fn an_integer_out_of_range_is_a_bet_refused_and_not_a_name() {
         "99999999999999999999999999999999999999999999999999",
         "@some_player 4294967296",
         "-1 @some_player",
+        "-5 cm",
     ];
     for args in cases {
         let parsed = parse(args);
         assert_eq!(parsed.stake, Some(Err(StakeOutOfRange::Length)), "{args:?}");
-        assert_eq!(parsed.names_someone, args.contains('@'), "{args:?}");
+        assert_eq!(parsed.has_other_text, args.contains('@'), "{args:?}");
     }
 }
 
@@ -74,25 +90,28 @@ fn a_percentage_is_a_share_with_an_opponent_or_without() {
         ("0%", share(0), false),
         ("10%", share(10), false),
         ("10％", share(10), false),
+        ("۱۰٪", share(10), false),
         ("100% @some_player", share(100), true),
         ("@some_player 10%", share(10), true),
+        ("10 %", share(10), false),
+        ("@some_player 10 %", share(10), true),
         ("101%", Err(StakeOutOfRange::Share), false),
         ("-5% @some_player", Err(StakeOutOfRange::Share), true),
         ("99999999999999999999999999999999999999999999999999%", Err(StakeOutOfRange::Share), false),
     ];
-    for (args, stake, names_someone) in cases {
+    for (args, stake, has_other_text) in cases {
         let parsed = parse(args);
         assert_eq!(parsed.stake, Some(stake), "{args:?}");
-        assert_eq!(parsed.names_someone, names_someone, "{args:?}");
+        assert_eq!(parsed.has_other_text, has_other_text, "{args:?}");
     }
 }
 
 #[test]
 fn a_word_that_is_no_integer_stays_text() {
-    for args in ["1e3", "1.5", "5cm", "٥", "2.5%", "%"] {
+    for args in ["1e3", "1.5", "5km", "2.5%", "%"] {
         let parsed = parse(args);
         assert_eq!(parsed.stake, None, "{args:?}");
-        assert!(parsed.names_someone, "{args:?}");
+        assert!(parsed.has_other_text, "{args:?}");
     }
 }
 
@@ -132,7 +151,7 @@ fn a_battle_command_parses_without_arguments_too() {
         .expect("an alias with both arguments must parse");
     let args = cmd.args();
     assert_eq!(args.stake, Some(Ok(Stake::Length(Bet::new(5)))));
-    assert!(args.names_someone);
+    assert!(args.has_other_text);
 }
 
 /// A text mention and a reply carry the user itself, so Telegram is not asked about them. The

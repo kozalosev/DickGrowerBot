@@ -11,7 +11,9 @@ paths:
 
 An inline query asks for an offer with a number, alone (`@DickGrowerBot 100`) or after `pvp` or
 any of its aliases, in any case (`@DickGrowerBot Pvp 100`, since a phone capitalizes the first
-letter). The command alone (`@DickGrowerBot pvp`) offers `PVP_DEFAULT_BET`. The names come from
+letter). The number may carry its unit, with a space or without (`100 cm`, `100см`, `100厘米`), as in
+`/pvp`; `CENTIMETERS` lists the spellings of every language. Persian and Arabic
+digits count as numbers too (`۱۰`). The command alone (`@DickGrowerBot pvp`) offers `PVP_DEFAULT_BET`. The names come from
 `BattleCommands`, so a new alias works here too. `inline_offer` is the
 one parser, for the query and for the chosen result alike. An empty query, or any other that asks for
 no offer, lists every command, the offer at `PVP_DEFAULT_BET` among them.
@@ -52,7 +54,7 @@ mention wins, then the `@username`, then the reply. The bet and the opponent com
 why a text mention spelled as several words still works. A reply to the opening message of a forum
 topic is no reply: Telegram sets it on every message of the topic.
 
-**The bet may be a percentage** (`/pvp 10%`), a whole one from 0 to 100, of the initiator's own
+**The bet may be a percentage** (`/pvp 10%`, `/pvp 10 %`), a whole one from 0 to 100, of the initiator's own
 length in the chat. It is rounded up, so a small share is still a bet, and the offer shows and
 carries centimeters: what the players agreed on doesn't move with the length. A percentage out of
 range gets `share_out_of_range`. An inline offer takes none: its text and button are built before

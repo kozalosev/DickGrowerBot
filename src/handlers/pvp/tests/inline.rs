@@ -28,6 +28,15 @@ fn an_inline_bet_is_a_number_alone_or_after_pvp() {
         ("Attack 100", 100),
         ("fight 100", 100),
         (" 5", 5),
+        ("100 cm", 100),
+        ("100cm", 100),
+        ("100 سانتیمتر", 100),
+        ("۱۰۰", 100),
+        ("pvp ١٠٠", 100),
+        ("pvp 100公分", 100),
+        ("100 см", 100),
+        ("pvp 100 См", 100),
+        ("Pvp 100см", 100),
     ];
     for (query, bet) in accepted {
         let offer = inline_offer(query, DEFAULT);
@@ -51,6 +60,8 @@ fn an_inline_offer_may_name_its_opponent_anywhere() {
         ("@some_player pvp 100", 100),
         ("100 @some_player", 100),
         ("@some_player 100", 100),
+        ("@some_player 100 cm", 100),
+        ("pvp 100 см @some_player", 100),
         ("pvp @some_player", DEFAULT.value()),
         ("@some_player", DEFAULT.value()),
     ];
@@ -84,7 +95,7 @@ fn a_refusal_button_leads_back_to_its_reason() {
 
 #[test]
 fn anything_else_holds_no_bet() {
-    let refused = ["", "pvp100", "pvp 100 200", "pvp abc", "grow 100", "grow", "-5", "abc",
+    let refused = ["", "pvp100", "pvp 100 200", "pvp abc", "grow 100", "grow", "grow 100 cm", "pvp cm", "cm", "10%", "10 %", "-5", "abc",
         "pvp 100 @some_player @other", "grow @some_player", "abc @some_player"];
     for query in refused {
         assert_eq!(inline_offer(query, DEFAULT), None, "{query:?}");

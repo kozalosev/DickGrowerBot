@@ -23,7 +23,10 @@ use crate::metrics::RejectionReason;
 use crate::repo::Repositories;
 use crate::instrumentation::{autometrics, span};
 use super::battle::BattleParams;
-use super::shared::{BattleCallbackData, UserInfo};
+use super::shared::{is_centimeters, with_ascii_digits, without_centimeters, BattleCallbackData, UserInfo};
+
+/// Chinese keyboards type a full-width sign, Persian and Arabic ones a sign of their own.
+const PERCENT_SIGNS: [&str; 3] = ["%", "％", "\u{066a}"];
 
 #[derive(BotCommands, Clone)]
 #[command(rename_rule = "lowercase")]
@@ -50,7 +53,7 @@ impl BattleCommands {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BattleArgs {
     stake: Option<Result<Stake, StakeOutOfRange>>,
-    names_someone: bool,
+    has_other_text: bool,
 }
 
 /// How much the initiator puts at stake: a length, or a share of their own one.
@@ -73,17 +76,14 @@ impl FromStr for BattleArgs {
     type Err = Infallible;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let s = s.trim();
-        let (stake, rest) = parse_stake(s)
-            .map(|stake| (Some(stake), ""))
-            .or_else(|| s.split_once(char::is_whitespace)
-                .and_then(|(first, rest)| parse_stake(first).map(|stake| (Some(stake), rest))))
-            .or_else(|| s.rsplit_once(char::is_whitespace)
-                .and_then(|(rest, last)| parse_stake(last).map(|stake| (Some(stake), rest))))
-            .unwrap_or((None, s));
+        let words: Vec<&str> = s.split_whitespace().collect();
+        let (stake, rest) = leading_stake(&words)
+            .or_else(|| trailing_stake(&words))
+            .map(|(stake, rest)| (Some(stake), rest))
+            .unwrap_or((None, &words));
         Ok(Self {
             stake,
-            names_someone: !rest.trim().is_empty(),
+            has_other_text: !rest.is_empty(),
         })
     }
 }
@@ -216,7 +216,7 @@ impl OpponentRefusal {
 /// The opponent the command names, if any. A reply to the opening message of a forum topic isn't a
 /// reply to anybody: Telegram sets it on every message of the topic.
 fn named_opponent(msg: &Message, args: &BattleArgs) -> Result<Option<NamedOpponent>, OpponentRefusal> {
-    if !args.names_someone {
+    if !args.has_other_text {
         let Some(reply) = msg.reply_to_message().filter(|reply| reply.forum_topic_created().is_none()) else {
             return Ok(None)
         };
@@ -329,14 +329,36 @@ async fn pvp_impl_start(
     Ok(HandlerImplResult::WithKeyboard { text, buttons: vec![CallbackButton::new(btn_label, btn_data)] })
 }
 
-/// A stake, an integer out of its range, or `None` for a word that is no integer, with a percent
-/// sign or without. Chinese keyboards type a full-width sign.
+/// The stake the words begin with and the words after it. Its unit may be a word of its own.
+fn leading_stake<'a, 'w>(words: &'a [&'w str]) -> Option<(Result<Stake, StakeOutOfRange>, &'a [&'w str])> {
+    match words {
+        [number, unit, rest @ ..] if is_unit(unit) => parse_stake(&format!("{number}{unit}")).map(|stake| (stake, rest)),
+        [stake, rest @ ..] => parse_stake(stake).map(|stake| (stake, rest)),
+        [] => None,
+    }
+}
+
+/// The same for the stake the words end with.
+fn trailing_stake<'a, 'w>(words: &'a [&'w str]) -> Option<(Result<Stake, StakeOutOfRange>, &'a [&'w str])> {
+    match words {
+        [rest @ .., number, unit] if is_unit(unit) => parse_stake(&format!("{number}{unit}")).map(|stake| (stake, rest)),
+        [rest @ .., stake] => parse_stake(stake).map(|stake| (stake, rest)),
+        [] => None,
+    }
+}
+
+fn is_unit(word: &str) -> bool {
+    is_centimeters(word) || PERCENT_SIGNS.contains(&word)
+}
+
+/// A stake, an integer out of its range, or `None` for a word that is no integer, with a unit or
+/// without.
 fn parse_stake(word: &str) -> Option<Result<Stake, StakeOutOfRange>> {
-    match word.strip_suffix(['%', '％']) {
+    match PERCENT_SIGNS.iter().find_map(|sign| word.strip_suffix(sign)) {
         Some(number) => parse_integer(number, StakeOutOfRange::Share, |number| i32::try_from(number).ok()
             .and_then(|number| Percentage::new(number).ok())
             .map(Stake::Share)),
-        None => parse_integer(word, StakeOutOfRange::Length, |number| u32::try_from(number).ok()
+        None => parse_integer(without_centimeters(word), StakeOutOfRange::Length, |number| u32::try_from(number).ok()
             .map(Bet::new)
             .map(Stake::Length)),
     }
@@ -347,7 +369,7 @@ fn parse_integer(
     out_of_range: StakeOutOfRange,
     to_stake: impl FnOnce(i128) -> Option<Stake>,
 ) -> Option<Result<Stake, StakeOutOfRange>> {
-    match word.parse() {
+    match with_ascii_digits(word).parse() {
         Ok(number) => Some(to_stake(number).ok_or(out_of_range)),
         Err(e) if matches!(e.kind(), IntErrorKind::PosOverflow | IntErrorKind::NegOverflow) => Some(Err(out_of_range)),
         Err(_) => None,

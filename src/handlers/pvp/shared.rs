@@ -12,6 +12,15 @@ use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackD
 
 // let's calculate time offsets from 22.06.2024
 const TIMESTAMP_MILLIS_SINCE_2024: i64 = 1719014400000;
+/// The Persian and the Arabic zero; the other digits follow each in order.
+const EASTERN_ZEROS: [char; 2] = ['\u{06f0}', '\u{0660}'];
+/// How players write the unit of a bet in the bot's languages.
+const CENTIMETERS: [&str; 12] = [
+    "cm", "Cm", "CM",
+    "см", "См", "СМ",
+    "سانتی\u{200c}متر", "سانتیمتر", "سانت",
+    "厘米", "公分", "釐米",
+];
 
 pub struct BattleCallbackData {
     pub(super) initiator: UserId,
@@ -110,4 +119,25 @@ impl Into<UserId> for UserInfo {
 
 fn new_short_timestamp() -> NewLayoutValue<i64> {
     NewLayoutValue::Some(chrono::Utc::now().timestamp_millis() - TIMESTAMP_MILLIS_SINCE_2024)
+}
+
+/// Persian and Arabic keyboards type digits of their own, which `parse` doesn't take.
+pub(super) fn with_ascii_digits(word: &str) -> String {
+    word.chars()
+        .map(|c| EASTERN_ZEROS.iter()
+            .find_map(|zero| u32::from(c).checked_sub(u32::from(*zero)))
+            .and_then(|digit| char::from_digit(digit, 10))
+            .unwrap_or(c))
+        .collect()
+}
+
+pub(super) fn is_centimeters(word: &str) -> bool {
+    CENTIMETERS.contains(&word)
+}
+
+/// The number of a bet written together with its unit: `10cm` is `10`.
+pub(super) fn without_centimeters(word: &str) -> &str {
+    CENTIMETERS.iter()
+        .find_map(|unit| word.strip_suffix(unit))
+        .unwrap_or(word)
 }
