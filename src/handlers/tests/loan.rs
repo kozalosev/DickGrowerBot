@@ -1,3 +1,6 @@
+use std::time::Duration;
+use chrono::Utc;
+use serde_json::{json, Value};
 use teloxide::types::UserId;
 use domain_types::literal;
 use crate::domain::primitives::{Debt, PayoutRatio};
@@ -16,6 +19,9 @@ use crate::repo;
 use crate::repo::test::{create_dick, create_user, fresh_db, repos, set_length, telegram_user};
 use crate::repo::test::{CHAT_ID, CHAT_ID_KIND, NAME, UID, USER_ID};
 use crate::test_bot::{self, Chat, TestBot, GROUP_ID};
+
+/// The id of the offer: what the fake Telegram gives every message sent.
+const OFFER: i32 = 100;
 
 /// There is nothing to lend to a player who isn't in debt.
 #[tokio::test]
@@ -80,6 +86,24 @@ async fn a_loan_is_refused_to_whoever_grew_positive_since_the_offer() {
         .fetch_one(&bot.db)
         .await.expect("couldn't count the loans");
     assert_eq!(loans, 0);
+}
+
+/// The command goes right after an offer that was refused and deleted. An offer the bot can't delete
+/// says that it was refused, and its command goes when it was going to.
+#[tokio::test]
+async fn the_command_follows_a_deleted_offer_only() {
+    let bot = TestBot::start(going_away_config()).await;
+    let answer = refuse_offer(&bot).await;
+    assert_eq!(test_bot::methods(&answer), ["DeleteMessage", "AnswerCallbackQuery"]);
+    assert_eq!(scheduled(&bot).await, [("command".to_owned(), true)], "the command isn't due");
+
+    let bot = TestBot::answering(going_away_config(), |method, body| match method {
+        "DeleteMessage" => json!({ "ok": false, "error_code": 400, "description": "Bad Request: message can't be deleted" }),
+        _ => test_bot::default_answer(method, body),
+    }).await;
+    let answer = refuse_offer(&bot).await;
+    assert_eq!(test_bot::edited_text(&answer), t!("commands.loan.callback.refused", locale = "en"));
+    assert_eq!(scheduled(&bot).await, [("command".to_owned(), false)], "the command was hurried");
 }
 
 #[tokio::test]
@@ -181,6 +205,44 @@ async fn call_loan(db: &Pool<Postgres>, config: AppConfig) -> HandlerImplResult<
     let lang_code = LanguageCode::default();
     loan_impl(&repos(db), FromRefs(&user, &chat_id), config, &lang_code)
         .await.expect("couldn't handle /loan")
+}
+
+/// Offers go after 5 minutes.
+fn going_away_config() -> AppConfig {
+    let mut config = config(false);
+    config.self_destruction.application = Duration::from_mins(5);
+    config
+}
+
+/// Asks for a loan in the group and refuses it. Returns what the press was answered with.
+async fn refuse_offer(bot: &TestBot) -> Vec<(String, Value)> {
+    bot.send(test_bot::message(Chat::Group, "/grow")).await;
+    set_length(&bot.db, UID, GROUP_ID, -10).await;
+    let offer = bot.send(test_bot::message(Chat::Group, "/loan")).await;
+    let refuse = offer[0].1["reply_markup"]["inline_keyboard"][0][1]["callback_data"].as_str()
+        .expect("the offer has no button to refuse it");
+
+    let mut message = test_bot::bot_message_json(Chat::Group, OFFER, Some(refuse));
+    message["reply_to_message"] = test_bot::message_json(Chat::Group, "/loan", Utc::now(), NAME);
+    let press = json!({ "callback_query": {
+        "id": "1",
+        "from": test_bot::sender(NAME),
+        "chat_instance": test_bot::CHAT_INSTANCE,
+        "data": refuse,
+        "message": message,
+    }});
+    bot.send(test_bot::update(press)).await
+}
+
+/// The kinds of the offers' messages waiting for their deletion, and whether it is due.
+async fn scheduled(bot: &TestBot) -> Vec<(String, bool)> {
+    sqlx::query!(r#"SELECT message_kind::text AS "kind!", fire_after <= current_timestamp AS "due!"
+            FROM Scheduled_Message_Deletions WHERE message_group = 'application' AND finished_at IS NULL"#)
+        .fetch_all(&bot.db)
+        .await.expect("couldn't read the scheduled deletions")
+        .into_iter()
+        .map(|row| (row.kind, row.due))
+        .collect()
 }
 
 fn config(multiple_loans: bool) -> AppConfig {

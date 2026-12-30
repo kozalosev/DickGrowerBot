@@ -203,6 +203,8 @@ pub async fn loan_callback_handler(
                     if unable_to_delete_message {
                         bot.edit_message_text(chat_id, message_id, updated_text)
                             .await.ignore_moot()?;
+                    } else {
+                        self_destruction.hurry_command_behind(&query).await;
                     }
                 }
                 EditMessageReqParamsKind::Inline { inline_message_id, .. } => {

@@ -280,6 +280,17 @@ impl SelfDestructionService {
         }
     }
 
+    /// Makes the command behind a message that has just been deleted go now, unless it was to be kept.
+    #[span(skip_all)]
+    pub async fn hurry_command_behind(&self, q: &CallbackQuery) {
+        let command = q.message.as_ref()
+            .and_then(|message| message.regular_message())
+            .and_then(|message| message.reply_to_message());
+        if let Some(command) = command {
+            self.mark_warned(&target_of(command), Utc::now()).await;
+        }
+    }
+
     async fn mark_warned(&self, target: &DeletionTarget, fire_after: DateTime<Utc>) -> bool {
         self.deletions.mark_message_warned(target, fire_after).await
             .inspect_err(|e| tracing::error!(error = flat!(e), "couldn't mark the message as warned"))

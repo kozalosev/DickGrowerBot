@@ -434,6 +434,11 @@ so the worker removes the message without putting its warning over the text that
 over. An offer with no row was to be kept, by the settings or with `/keep`, and stays with that text;
 the command behind it isn't moved either.
 
+**A refused loan offer is deleted at once, and its command follows**
+(`SelfDestructionService::hurry_command_behind`): the command's row becomes due, so the worker removes it on
+its next tick, with the usual check of the bot's rights. A command with no row stays, as the settings
+say. Where the offer couldn't be deleted, it says that it was refused, and the command keeps its schedule.
+
 **A member can keep a message too**, with `/keep` in reply to it (`handlers/keep.rs`). Its row is
 deleted (`ScheduledDeletions::keep`), and the message gets a 🗿 reaction, one of the few emoji
 Telegram lets a bot react with. Where the chat forbids that reaction, a `kept` notice says the same.
