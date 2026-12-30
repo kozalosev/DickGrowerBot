@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.name AS \"name: DisplayName\" FROM Dick_of_Day dod\n                JOIN Users u ON u.uid = dod.winner_uid\n                WHERE dod.chat_id = $1 AND dod.created_at = current_date",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name: DisplayName",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "80d842a4e2820178fd35512152109ed89da2e0f257eda3d709fc051a86709d59"
+}

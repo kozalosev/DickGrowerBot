@@ -1,9 +1,9 @@
-use autometrics::autometrics;
 use num_traits::ToPrimitive;
 use sqlx::FromRow;
 use crate::domain::primitives::{Length, UserId};
 use crate::errors::details::DetailedContext;
 use crate::repository;
+use crate::instrumentation::{autometrics, span};
 
 #[derive(FromRow)]
 struct PersonalStatsEntity {
@@ -30,7 +30,7 @@ impl From<PersonalStatsEntity> for PersonalStats {
 
 repository!(PersonalStatsRepo,
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(uid = user_id.value()))]
+    #[span(skip_all, fields(uid = user_id.value()))]
     pub async fn get_personal_stats(&self, user_id: UserId) -> anyhow::Result<PersonalStats> {
         sqlx::query_as!(PersonalStatsEntity,
                 r#"SELECT count(chat_id) AS chats,

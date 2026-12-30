@@ -1,4 +1,7 @@
-use autometrics::autometrics;
+#[cfg(test)]
+#[path = "tests/promo.rs"]
+mod tests;
+
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rust_i18n::t;
@@ -9,6 +12,7 @@ use teloxide::types::{InlineQueryResultsButton, InlineQueryResultsButtonKind, Me
 use crate::errors::moot::IgnoreMoot;
 use crate::config::ThrottledBot;
 use crate::errors::flat::flat;
+use crate::errors::unreachable::is_failure;
 use crate::metrics::{RejectableOutcome, RejectionReason};
 use crate::dialogue::CachedDialogueStorage;
 use crate::handlers::{CallbackButton, HandlerDeps, HandlerImplResult, HandlerResult, reply_html};
@@ -18,6 +22,7 @@ use crate::{metrics, reply_html, repo};
 use crate::domain::primitives::{AffectedRows, LanguageCode, PromoBonus, PromoCode, UserId};
 use crate::rate_limit::{Exceeded, RateLimiter};
 use crate::repo::ActivationError;
+use crate::instrumentation::{autometrics, span};
 
 pub(crate) const PROMO_START_PARAM_PREFIX: &str = "promo-";
 
@@ -42,9 +47,9 @@ pub type PromoCodeDialogue = Dialogue<PromoCommandState, CachedDialogueStorage<P
 
 /// What became of one activation attempt. The refusals are named as the translations of their
 /// answers are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, strum_macros::Display, strum_macros::IntoStaticStr)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum_macros::Display, strum_macros::IntoStaticStr, strum_macros::EnumIter)]
 #[strum(serialize_all = "snake_case")]
-enum ActivationOutcome {
+pub enum ActivationOutcome {
     Success,
     /// Asked to confirm a code that shrinks.
     Confirmation,
@@ -97,8 +102,8 @@ struct PromoCodeActivationResult {
     outcome: ActivationOutcome,
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn promo_cmd_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -129,8 +134,8 @@ pub async fn promo_cmd_handler(
     Ok(())
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn promo_requested_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -157,20 +162,25 @@ pub async fn promo_requested_handler(
     Ok(())
 }
 
-pub fn promo_inline_filter(InlineQuery { query, .. }: InlineQuery) -> bool {
-    PromoCode::new(query).is_ok()
+/// The promo code an inline query consists of, if it can be one.
+pub fn promo_inline_code(InlineQuery { query, .. }: InlineQuery) -> Option<PromoCode> {
+    PromoCode::new(query).ok()
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
-pub async fn promo_inline_handler(bot: ThrottledBot, query: InlineQuery, deps: HandlerDeps) -> HandlerResult {
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
+pub async fn promo_inline_handler(
+    bot: ThrottledBot,
+    query: InlineQuery,
+    promo_code: PromoCode,
+    deps: HandlerDeps,
+) -> HandlerResult {
     let HandlerDeps { lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
     metrics::INLINE_COUNTER.invoked();
 
-    let promo_code = query.query;
     let button_text = t!("commands.promo.inline.switch_button", locale = &lang_code, code = promo_code);
-    let encoded_query = URL_SAFE_NO_PAD.encode(promo_code.as_bytes());
+    let encoded_query = URL_SAFE_NO_PAD.encode(promo_code.value().as_bytes());
     let deeplink_start_param = format!("{}{}", PROMO_START_PARAM_PREFIX, encoded_query);
     let button = InlineQueryResultsButton {
         text: button_text.to_string(),
@@ -186,16 +196,17 @@ pub async fn promo_inline_handler(bot: ThrottledBot, query: InlineQuery, deps: H
     Ok(())
 }
 
-pub fn promo_callback_filter(query: CallbackQuery) -> bool {
-    PromoCallbackData::check_prefix(query)
-}
-
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
-pub async fn promo_callback_handler(bot: ThrottledBot, query: CallbackQuery, deps: HandlerDeps) -> HandlerResult {
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+pub async fn promo_callback_handler(
+    bot: ThrottledBot,
+    query: CallbackQuery,
+    data: PromoCallbackData,
+    deps: HandlerDeps,
+) -> HandlerResult {
     let HandlerDeps { repos, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
-    let text = match PromoCallbackData::parse(&query)? {
+    let text = match data {
         PromoCallbackData::Confirm(code) => activate(repos.promo, &query.from, &code, &lang_code).await?.answer,
         PromoCallbackData::Cancel => t!("commands.promo.confirmation.cancelled", locale = &lang_code).into_owned(),
     };
@@ -205,9 +216,33 @@ pub async fn promo_callback_handler(bot: ThrottledBot, query: CallbackQuery, dep
     Ok(())
 }
 
+/// A code the type refuses is answered here and never reaches the limit or the database.
+pub async fn parse_and_try_activate(
+    promo_repo: repo::Promo,
+    limiter: &RateLimiter,
+    user: &User,
+    code: String,
+    lang_code: &LanguageCode,
+) -> anyhow::Result<Option<HandlerImplResult<PromoCallbackData>>> {
+    match PromoCode::new(code) {
+        Ok(code) => try_activate(promo_repo, limiter, user, code, lang_code).await,
+        Err(e) => {
+            tracing::info!(error = flat!(e), "the promo code doesn't fit the format");
+            Ok(Some(refuse_malformed_code(lang_code)))
+        }
+    }
+}
+
+/// The answer to something that can't be a code at all.
+pub(super) fn refuse_malformed_code(lang_code: &LanguageCode) -> HandlerImplResult<PromoCallbackData> {
+    record_attempt(ActivationOutcome::InvalidFormat);
+    metrics::CMD_PROMO_REJECTED.rejected(RejectionReason::InvalidArgument);
+    HandlerImplResult::OnlyText(t!("commands.promo.errors.invalid_format", locale = lang_code).into_owned())
+}
+
 /// Every attempt is counted against the user's limit before it reaches the database. `None` is an
 /// attempt that gets no answer at all.
-pub(crate) async fn try_activate(
+async fn try_activate(
     promo_repo: repo::Promo,
     limiter: &RateLimiter,
     user: &User,
@@ -229,25 +264,6 @@ pub(crate) async fn try_activate(
     Ok(answer)
 }
 
-/// A code the type refuses is answered here and never reaches the limit or the database.
-async fn parse_and_try_activate(
-    promo_repo: repo::Promo,
-    limiter: &RateLimiter,
-    user: &User,
-    code: String,
-    lang_code: &LanguageCode,
-) -> anyhow::Result<Option<HandlerImplResult<PromoCallbackData>>> {
-    match PromoCode::new(code) {
-        Ok(code) => try_activate(promo_repo, limiter, user, code, lang_code).await,
-        Err(e) => {
-            tracing::info!(error = flat!(e), "the promo code doesn't fit the format");
-            record_attempt(ActivationOutcome::InvalidFormat);
-            metrics::CMD_PROMO_REJECTED.rejected(RejectionReason::InvalidArgument);
-            let text = t!("commands.promo.errors.invalid_format", locale = lang_code).into_owned();
-            Ok(Some(HandlerImplResult::OnlyText(text)))
-        }
-    }
-}
 
 /// Asks for a confirmation first when the code would take a lot away.
 async fn promo_activation_impl(
@@ -308,7 +324,7 @@ async fn activate(
 }
 
 fn record_attempt(outcome: ActivationOutcome) {
-    metrics::PROMO_ATTEMPTS.inc(&[outcome.into()]);
+    metrics::PROMO_ATTEMPTS.record(outcome);
 }
 
 fn confirmation_buttons(code: &PromoCode, lang_code: &LanguageCode) -> Vec<CallbackButton<PromoCallbackData>> {
@@ -358,58 +374,4 @@ fn get_chats_in_russian(count: AffectedRows) -> String {
     } else {
         "чатах"
     }.to_owned()
-}
-
-
-#[cfg(test)]
-mod test {
-    use teloxide::types::{InlineQuery, InlineQueryId, User, UserId};
-    use domain_types::literal;
-    use crate::domain::primitives::PromoCode;
-    use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
-    use super::{promo_inline_filter, PromoCallbackData};
-
-    /// Every answer survives the button, and the longest code still fits Telegram's 64 bytes.
-    #[test]
-    fn callback_data_round_trip() {
-        let longest = literal!(PromoCode = "промокодпромокод");
-        for data in [PromoCallbackData::Confirm(longest), PromoCallbackData::Cancel] {
-            let wire = data.to_data_string();
-            assert!(wire.len() <= 64, "{wire} is too long for a button");
-            let parsed = PromoCallbackData::parse(&build_callback_query(wire))
-                .expect("couldn't parse the callback data");
-            assert_eq!(parsed, data);
-        }
-    }
-
-    fn query(text: &str) -> InlineQuery {
-        InlineQuery {
-            id: InlineQueryId("1".to_owned()),
-            from: User {
-                id: UserId(1),
-                is_bot: false,
-                first_name: "test".to_owned(),
-                last_name: None,
-                username: None,
-                language_code: None,
-                is_premium: false,
-                added_to_attachment_menu: false,
-            },
-            query: text.to_owned(),
-            offset: String::default(),
-            chat_type: None,
-            location: None,
-        }
-    }
-
-    /// The inline button is offered for what the type would accept, and for nothing else.
-    #[test]
-    fn only_a_well_formed_code_is_offered() {
-        for accepted in ["TESTPROMO", "test-11_1", "промо-код", "тест1234", "T34"] {
-            assert!(promo_inline_filter(query(accepted)), "{accepted} should be offered");
-        }
-        for refused in ["T3", "PROMO!", "VERYVERYLONGLONGPROMOCODE"] {
-            assert!(!promo_inline_filter(query(refused)), "{refused} should not be offered");
-        }
-    }
 }

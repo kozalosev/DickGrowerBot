@@ -8,7 +8,7 @@
 //! The containers deliberately outlive the run: each is marked reusable, so the next run finds it
 //! instead of paying the startup again. `task test:clean` is the only thing that removes them.
 
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt, ReuseDirective};
 use testcontainers::core::{IntoContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
@@ -36,6 +36,8 @@ pub struct SharedContainer {
     /// Waited out after those lines, for a server whose port opens a moment behind them.
     settle_millis: u64,
     env: &'static [(&'static str, &'static str)],
+    /// Replaces the image's command when not empty.
+    cmd: &'static [&'static str],
     started: OnceCell<(ContainerAsync<GenericImage>, u16)>,
 }
 
@@ -51,6 +53,7 @@ impl SharedContainer {
             service, image, tag, port, ready,
             settle_millis: 0,
             env: &[],
+            cmd: &[],
             started: OnceCell::const_new(),
         }
     }
@@ -62,6 +65,11 @@ impl SharedContainer {
 
     pub const fn with_env(mut self, env: &'static [(&'static str, &'static str)]) -> Self {
         self.env = env;
+        self
+    }
+
+    pub const fn with_cmd(mut self, cmd: &'static [&'static str]) -> Self {
+        self.cmd = cmd;
         self
     }
 
@@ -88,6 +96,9 @@ impl SharedContainer {
         for (key, value) in self.env {
             image = image.with_env_var(*key, *value);
         }
+        if !self.cmd.is_empty() {
+            image = image.with_cmd(self.cmd.iter().copied());
+        }
 
         let container = image.start()
             .await
@@ -108,7 +119,7 @@ where
     RUNTIME.spawn(future)
 }
 
-static RUNTIME: Lazy<Runtime> = Lazy::new(|| {
+static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
     Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

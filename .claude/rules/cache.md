@@ -1,11 +1,15 @@
 ---
 paths:
   - "src/cache.rs"
+  - "src/tests/cache.rs"
   - "src/dialogue.rs"
+  - "src/tests/dialogue.rs"
   - "src/config/cache.rs"
   - "src/config/caches.rs"
-  - "src/handlers/utils/locks.rs"
+  - "src/handlers/pvp/locks.rs"
+  - "src/handlers/pvp/tests/locks.rs"
   - "src/rate_limit.rs"
+  - "src/tests/rate_limit.rs"
   - "docker-compose.override.yml"
   - "docker-compose.yml"
 ---
@@ -15,7 +19,7 @@ paths:
 Everything the bot keeps briefly lives in `src/cache.rs`, which is the one place that keeps
 anything: the three per-chat settings (`topics.rs`, `cleanup.rs`, the chat language in
 `users/mod.rs`), the users fetched from user-service, what is known about the bot's rights in a
-chat, the PVP locks (`handlers/utils/locks.rs`) and the dialogue states (`dialogue.rs`).
+chat, the PVP locks (`handlers/pvp/locks.rs`) and the dialogue states (`dialogue.rs`).
 
 ```
 REDIS_HOST=localhost    # unset => the values are kept in this process
@@ -169,4 +173,9 @@ DIALOGUE_STATE_TIME=1h     # how long a half-finished command waits for its next
 That is not a staleness: it is how long the conversation stays open, and every answer starts it
 again. `remove_dialogue` refuses when there was nothing to remove, which is what `InMemStorage` does
 and what `Dialogue::exit` expects.
+
+**Only a private chat holds a dialogue.** Storing any state but the starting one for a group fails
+with `DialogueStorageError::NotPrivate`: in a group the dispatcher queues button presses by user,
+apart from the chat's messages, so a dialogue there would race (see `dispatcher.md`). Forgetting a
+state always works, since `enter_dialogue` writes the default on every message of every chat.
 

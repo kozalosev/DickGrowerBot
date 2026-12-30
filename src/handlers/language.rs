@@ -1,5 +1,7 @@
-use std::borrow::Cow;
-use autometrics::autometrics;
+#[cfg(test)]
+#[path = "tests/language.rs"]
+mod tests;
+
 use anyhow::anyhow;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
@@ -7,17 +9,19 @@ use teloxide::payloads::SendMessageSetters;
 use teloxide::prelude::{CallbackQuery, Message, UserId};
 use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, ReplyMarkup};
 use crate::errors::moot::IgnoreMoot;
+use crate::errors::unreachable::is_failure;
 use crate::commands::{CommandToggles, MenuScope, PublishedCommands};
 use crate::config::ThrottledBot;
 use crate::metrics::RejectionReason;
 use crate::{check_invoked_by_owner_and_get_answer_params, reply_html};
 use crate::domain::primitives::chat::{ChatIdFull, ChatIdPartiality, ChatIdSource, TelegramChatId, TelegramChatInstanceId};
-use crate::domain::primitives::{LanguageCode, SupportedLanguage};
+use crate::domain::primitives::{LanguageCode, LocalizedText, SupportedLanguage};
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::metrics;
-use crate::users::{LanguageService, UserServiceClient};
+use crate::users::LanguageService;
+use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]
 #[command(rename_rule = "lowercase")]
@@ -48,8 +52,8 @@ impl LanguageCommands {
     }
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn language_cmd_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -73,8 +77,8 @@ pub async fn language_cmd_handler(
     }
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = from_id.0, lang_code = %lang_code))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = from_id.0, lang_code = %lang_code))]
 async fn handle_personal_language(
     bot: ThrottledBot,
     msg: Message,
@@ -103,8 +107,8 @@ async fn handle_personal_language(
     Ok(())
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = from_id.0, lang_code = %lang_code))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = from_id.0, lang_code = %lang_code))]
 async fn handle_chat_language(
     bot: ThrottledBot,
     msg: Message,
@@ -134,21 +138,17 @@ async fn handle_chat_language(
     Ok(())
 }
 
-pub fn callback_filter(query: CallbackQuery) -> bool {
-    LanguageCallbackData::check_prefix(query)
-}
-
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn language_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
+    data: LanguageCallbackData,
     language_service: LanguageService,
     deps: HandlerDeps,
 ) -> HandlerResult {
     let HandlerDeps { lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
-    let data = LanguageCallbackData::parse(&query)?;
     let answer = check_invoked_by_owner_and_get_answer_params!(bot, query, data.uid,
         on_another_user = metrics::CMD_LANGUAGE_REJECTED.rejected(RejectionReason::AnotherUser));
     let edit_msg_params = callbacks::get_params_for_message_edit(&query)?;
@@ -183,14 +183,14 @@ pub async fn language_callback_handler(
     Ok(())
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(uid = uid.0, lang = %lang))]
-async fn apply_user_language<'a, C: UserServiceClient>(
-    ls: &LanguageService<C>,
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(uid = uid.0, lang = %lang))]
+async fn apply_user_language(
+    ls: &LanguageService,
     uid: UserId,
     lang: SupportedLanguage,
     current_lang: &LanguageCode,
-) -> anyhow::Result<Cow<'a, str>> {
+) -> anyhow::Result<LocalizedText> {
     let text = match ls.user(uid).await? {
         Some(_) => {
             let code = lang.to_string();
@@ -206,14 +206,14 @@ async fn apply_user_language<'a, C: UserServiceClient>(
     Ok(text)
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = %chat_id, lang = ?selection))]
-async fn apply_chat_language<'a, C: UserServiceClient>(
-    ls: &LanguageService<C>,
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = %chat_id, lang = ?selection))]
+async fn apply_chat_language(
+    ls: &LanguageService,
     chat_id: &ChatIdPartiality,
     selection: Option<SupportedLanguage>,
     current_lang: &LanguageCode,
-) -> anyhow::Result<Cow<'a, str>> {
+) -> anyhow::Result<LocalizedText> {
     ls.set_chat_language(chat_id, selection).await?;
     metrics::CMD_LANGUAGE.chat().finished();
     let text = match selection {
@@ -277,7 +277,7 @@ impl LanguageSelection {
 /// Callback payload of the language picker. The wire format is `lang:<u|c>:<uid>:<code|auto>`:
 /// `scope` distinguishes the personal (`u`) from the chat-wide (`c`) setting, `uid` is the invoker
 /// (checked on press), and the selection is either a language code or `auto` (chat reset).
-#[derive(derive_more::Display)]
+#[derive(Clone, derive_more::Display)]
 #[display("{scope}:{uid}:{selection}")]
 pub struct LanguageCallbackData {
     scope: LanguageScope,
@@ -308,73 +308,5 @@ impl TryFrom<String> for LanguageCallbackData {
             code => LanguageSelection::Set(code.parse().map_err(|_| err.split_err())?),
         };
         Ok(Self { scope, uid, selection })
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use teloxide::types::UserId;
-    use crate::domain::primitives::SupportedLanguage;
-    use crate::handlers::language::{parse_language_arg, LanguageCallbackData, LanguageScope, LanguageSelection};
-    use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
-    use crate::users::mock::UserServiceClientMock;
-    use crate::users::generated::{User as ServiceUser, user::Options};
-    use crate::users::{UserService, UserServiceClient};
-
-    #[test]
-    fn test_parse_language_arg() {
-        assert_eq!(parse_language_arg("ru"), Some(SupportedLanguage::RU));
-        assert_eq!(parse_language_arg("RU"), Some(SupportedLanguage::RU));
-        assert_eq!(parse_language_arg("uk"), Some(SupportedLanguage::RU));
-        assert_eq!(parse_language_arg("en-US"), Some(SupportedLanguage::EN));
-        assert_eq!(parse_language_arg("🇷🇺"), Some(SupportedLanguage::RU));
-        assert_eq!(parse_language_arg("🇬🇧"), Some(SupportedLanguage::EN));
-        assert_eq!(parse_language_arg("🇨🇳"), Some(SupportedLanguage::ZH));
-        assert_eq!(parse_language_arg("xx"), None);
-        assert_eq!(parse_language_arg(""), None);
-    }
-
-    #[test]
-    fn test_callback_data_roundtrip() {
-        let uid = UserId(123456);
-        let user_data = LanguageCallbackData { scope: LanguageScope::User, uid, selection: LanguageSelection::Set(SupportedLanguage::RU) };
-        assert_eq!(user_data.to_data_string(), "lang:u:123456:ru");
-
-        let parsed = LanguageCallbackData::parse(&build_callback_query("lang:u:123456:ru".to_owned()))
-            .expect("user callback data must be parsed successfully");
-        assert_eq!(parsed.uid, uid);
-        assert_eq!(parsed.scope, LanguageScope::User);
-        assert!(matches!(parsed.selection, LanguageSelection::Set(SupportedLanguage::RU)));
-
-        let auto_data = LanguageCallbackData { scope: LanguageScope::Chat, uid, selection: LanguageSelection::Auto };
-        assert_eq!(auto_data.to_data_string(), "lang:c:123456:auto");
-
-        let parsed = LanguageCallbackData::parse(&build_callback_query("lang:c:123456:auto".to_owned()))
-            .expect("chat callback data must be parsed successfully");
-        assert_eq!(parsed.scope, LanguageScope::Chat);
-        assert!(matches!(parsed.selection, LanguageSelection::Auto));
-    }
-
-    #[tokio::test]
-    async fn test_set_language_registered_and_unregistered() {
-        let uid = UserId(1);
-        let unregistered = UserId(2);
-        let mock = match UserServiceClientMock::new() {
-            UserService::Connected(client) => client,
-            UserService::Disabled => panic!("mock must be connected"),
-        };
-        mock.insert(uid, ServiceUser {
-            id: 42,
-            name: Some("tester".to_owned()),
-            options: Some(Options::default()),
-            is_premium: false,
-        });
-
-        mock.set_language(uid, "ru").await.expect("registered user should be updated");
-        assert_eq!(mock.language_of(uid).as_deref(), Some("ru"));
-
-        // An unregistered user must not be created.
-        assert!(mock.set_language(unregistered, "ru").await.is_err());
-        assert!(mock.get(unregistered).await.expect("get must succeed").is_none());
     }
 }

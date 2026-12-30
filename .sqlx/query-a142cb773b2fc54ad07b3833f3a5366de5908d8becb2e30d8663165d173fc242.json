@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE Scheduled_Message_Deletions SET created_at = current_timestamp - interval '47 hours'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "a142cb773b2fc54ad07b3833f3a5366de5908d8becb2e30d8663165d173fc242"
+}

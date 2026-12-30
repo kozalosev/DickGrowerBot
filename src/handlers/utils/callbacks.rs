@@ -1,5 +1,10 @@
+#[cfg(test)]
+#[path = "tests/callbacks.rs"]
+mod tests;
+
 use std::future::IntoFuture;
 use std::str::{FromStr, Split};
+use std::sync::Arc;
 use anyhow::Context;
 use derive_more::{Display, Error};
 use futures::future::join;
@@ -10,13 +15,14 @@ use teloxide::payloads::{EditMessageTextInlineSetters, EditMessageTextSetters};
 use teloxide::prelude::ChatId;
 use teloxide::requests::Requester;
 use teloxide::types::{CallbackQuery, InlineKeyboardMarkup, MessageId, ParseMode, UserId};
+use teloxide::RequestError;
 use crate::errors::moot::IgnoreMoot;
 use crate::config::ThrottledBot;
 use crate::domain::primitives::chat::ChatIdKind;
 use crate::domain::primitives::LanguageCode;
 use super::disabled_link_preview;
 
-#[derive(Debug, Display, Error)]
+#[derive(Clone, Debug, Display, Error)]
 pub enum InvalidCallbackData {
     NoData,
     #[display("WrongPrefix(data={data}, prefix={prefix})")]
@@ -26,11 +32,11 @@ pub enum InvalidCallbackData {
     #[display("MissingPart(data={data}, part={part})")]
     MissingPart { data: String, part: String },
     #[display("InvalidFormat(data={data}, error={error})")]
-    InvalidFormat { data: String, error: Box<dyn std::error::Error + Send + Sync> },
+    InvalidFormat { data: String, error: Arc<dyn std::error::Error + Send + Sync> },
 }
 
 /// Type for new fields which is not present in old messages.
-#[derive(Display)]
+#[derive(Clone, Display)]
 pub enum NewLayoutValue<T> {
     Some(T),
 
@@ -74,7 +80,7 @@ impl <'a, T: ToString> InvalidCallbackDataBuilder<'a, T> {
     pub fn parsing_err(&self, err: impl std::error::Error + Send + Sync + 'static) -> InvalidCallbackData {
         InvalidCallbackData::InvalidFormat {
             data: self.0.to_string(),
-            error: Box::new(err)
+            error: Arc::new(err)
         }
     }
 }
@@ -84,12 +90,15 @@ pub trait CallbackDataWithPrefix<E = InvalidCallbackData>: TryFrom<String, Error
 {
     fn prefix() -> &'static str;
     
-    fn check_prefix(query: CallbackQuery) -> bool {
-        query.data
-            .filter(|data| data.starts_with(Self::prefix()))
-            .is_some()
+    /// `None` for a button of another kind. Data of this kind that can't be read stays an error, so
+    /// that the press doesn't go on to the other branches.
+    fn from_press(query: CallbackQuery) -> Option<Result<Self, InvalidCallbackData>> {
+        match Self::parse(&query) {
+            Err(InvalidCallbackData::NoData | InvalidCallbackData::WrongPrefix { .. }) => None,
+            parsed => Some(parsed),
+        }
     }
-    
+
     fn parse(query: &CallbackQuery) -> Result<Self, InvalidCallbackData> {
         let data = query.data.as_ref().ok_or(InvalidCallbackData::NoData)?;
         Self::from_data_string(data)
@@ -166,7 +175,7 @@ pub async fn edit_message_text(
     bot: &ThrottledBot,
     params: EditMessageReqParamsKind,
     text: impl Into<String>,
-) -> Result<(), teloxide::RequestError> {
+) -> Result<(), RequestError> {
     let text = text.into();
     match params {
         EditMessageReqParamsKind::Chat(chat_id, message_id) => {
@@ -190,7 +199,7 @@ pub async fn edit_message_text_with_keyboard(
     params: EditMessageReqParamsKind,
     text: impl Into<String>,
     keyboard: Option<InlineKeyboardMarkup>,
-) -> Result<(), teloxide::RequestError> {
+) -> Result<(), RequestError> {
     let text = text.into();
     match params {
         EditMessageReqParamsKind::Chat(chat_id, message_id) => {
@@ -255,7 +264,7 @@ pub async fn prepare_callback_answer_params(
     bot: &ThrottledBot,
     query: &CallbackQuery,
     user_id: UserId,
-) -> Result<CallbackAnswerParams, teloxide::RequestError> {
+) -> Result<CallbackAnswerParams, RequestError> {
     let lang_code = LanguageCode::from_user(&query.from);
     let mut answer = bot.answer_callback_query(query.id.clone());
     let res = if query.from.id != user_id {

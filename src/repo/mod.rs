@@ -23,7 +23,8 @@ pub_use_modules!(
     deletions,
     broadcasts,
     perks,
-    player_settings);
+    player_settings,
+    unshown_battles);
 
 #[cfg(test)]
 pub(crate) mod test;
@@ -49,6 +50,7 @@ pub struct Repositories {
     pub broadcasts: ScheduledBroadcasts,
     pub perk_states: PerkStates,
     pub player_settings: PlayerSettings,
+    pub unshown_battles: UnshownBattleResults,
 }
 
 impl Repositories {
@@ -72,13 +74,17 @@ impl Repositories {
             broadcasts: ScheduledBroadcasts::new(db_conn.clone()),
             perk_states: PerkStates::new(db_conn.clone()),
             player_settings: PlayerSettings::new(db_conn.clone()),
+            unshown_battles: UnshownBattleResults::new(db_conn.clone()),
         }
     }
 }
 
 pub async fn establish_database_connection(config: &DatabaseConfig) -> Result<Pool<Postgres>, anyhow::Error> {
     migrate(config).await?;
+    connect(config).await
+}
 
+async fn connect(config: &DatabaseConfig) -> Result<Pool<Postgres>, anyhow::Error> {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .after_connect(|_conn: &mut sqlx::PgConnection, _meta| Box::pin(async move {
             crate::metrics::DB_POOL_CONNECTIONS_OPENED.inc();
@@ -190,4 +196,14 @@ fn ensure_only_one_row_updated(res: PgQueryResult) -> Result<(), anyhow::Error> 
         x => Err(Details::new("not only one row was updated")
             .affected_rows(AffectedRows::new(x)).into())
     }.map(|_| ())
+}
+
+/// Whether the statement changed a row; more than one is an error.
+fn at_most_one_row_updated(res: PgQueryResult) -> Result<bool, anyhow::Error> {
+    match res.rows_affected() {
+        0 => Ok(false),
+        1 => Ok(true),
+        x => Err(Details::new("more than one row was updated")
+            .affected_rows(AffectedRows::new(x)).into())
+    }
 }

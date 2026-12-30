@@ -1,5 +1,7 @@
-use std::borrow::Cow;
-use autometrics::autometrics;
+#[cfg(test)]
+#[path = "tests/loan.rs"]
+mod tests;
+
 use anyhow::anyhow;
 use derive_more::Display;
 use rust_i18n::t;
@@ -8,6 +10,7 @@ use teloxide::prelude::{CallbackQuery, Message, UserId};
 use teloxide::requests::Requester;
 use teloxide::types::ReplyMarkup;
 use callbacks::{EditMessageReqParamsKind, InvalidCallbackData};
+use crate::errors::flood::FallBackToAlert;
 use crate::errors::moot::IgnoreMoot;
 use crate::config::ThrottledBot;
 
@@ -15,14 +18,16 @@ use crate::metrics::RejectionReason;
 use crate::{check_invoked_by_owner_and_get_answer_params, metrics, reply_html_ephemeral, repo};
 use crate::config::{AppConfig, MessageGroup};
 use crate::domain::objects::Loan;
-use crate::domain::primitives::{Debt, FloatPercentage, LanguageCode, PayoutRatio, UserId as DomainUserId};
+use crate::domain::primitives::{Debt, FloatPercentage, LanguageCode, LocalizedText, PayoutRatio, UserId as DomainUserId};
 use domain_types::literal;
 use crate::domain::primitives::chat::{ChatIdPartiality, InlineMessageId};
 use crate::errors::flat::flat;
+use crate::errors::unreachable::is_failure;
 use crate::handlers::{CallbackButton, FromRefs, HandlerDeps, HandlerImplResult, HandlerResult, reply_html};
 use crate::handlers::utils::try_resolve_chat_id;
 use crate::handlers::utils::callbacks;
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackDataBuilder};
+use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]
 #[command(rename_rule = "lowercase")]
@@ -32,8 +37,8 @@ pub enum LoanCommands {
     Borrow,
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn loan_cmd_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -64,13 +69,14 @@ pub(crate) async fn loan_impl(
     let (from, chat_id_part) = (from_refs.0, from_refs.1);
     let chat_id_kind = chat_id_part.kind();
 
-    let maybe_loan = repos.loans.get_active_loan(DomainUserId::from(from), &chat_id_kind).await?;
-    if let Some(Loan { debt, .. }) = maybe_loan
+    let active_debt = repos.loans.get_active_loan(DomainUserId::from(from), &chat_id_kind)
+        .await?
+        .map(|Loan { debt, .. }| debt);
+    if let Some(debt) = active_debt
         && !config.features.multiple_loans
     {
         metrics::CMD_LOAN_REJECTED.rejected(RejectionReason::Debt);
-        let left_to_pay = t!("commands.loan.debt", locale = lang_code, debt = debt).into_owned();
-        return Ok(HandlerImplResult::OnlyText(left_to_pay))
+        return Ok(HandlerImplResult::OnlyText(left_to_pay(debt, lang_code)))
     }
 
     if config.loan_payout_ratio <= 0.0 || config.loan_payout_ratio >= 1.0 {
@@ -82,12 +88,23 @@ pub(crate) async fn loan_impl(
     let length = repos.dicks.fetch_length(DomainUserId::from(from), &chat_id_kind).await?;
     if length >= 0 {
         metrics::CMD_LOAN_REJECTED.rejected(RejectionReason::PositiveLength);
-        let err_text = t!("commands.loan.errors.positive_length", locale = lang_code).into_owned();
+        let err_text = active_debt
+            .map(|debt| left_to_pay(debt, lang_code))
+            .unwrap_or_else(|| t!("commands.loan.errors.positive_length", locale = lang_code).into_owned());
         return Ok(HandlerImplResult::OnlyText(err_text))
     }
 
     let debt = Debt::new(length.unsigned_abs());
     let payout_percentage = FloatPercentage::from(config.loan_payout_ratio).to_string();
+    let confirmation = t!("commands.loan.confirmation.text", locale = lang_code,
+        debt = debt, payout_percentage = payout_percentage);
+    let text = match active_debt {
+        Some(active_debt) => {
+            let total = t!("commands.loan.confirmation.total_debt", locale = lang_code, total = active_debt + debt);
+            format!("{confirmation}\n\n{total}")
+        }
+        None => confirmation.into_owned(),
+    };
 
     let btn_agree = CallbackButton::new(
         t!("commands.loan.confirmation.buttons.agree", locale = lang_code).into_owned(),
@@ -107,26 +124,21 @@ pub(crate) async fn loan_impl(
         }
     );
     Ok(HandlerImplResult::WithKeyboard {
-        text: t!("commands.loan.confirmation.text", locale = lang_code,
-            debt = debt, payout_percentage = payout_percentage).into_owned(),
+        text,
         buttons: vec![btn_agree, btn_disagree]
     })
 }
 
-pub fn callback_filter(query: CallbackQuery) -> bool {
-    LoanCallbackData::check_prefix(query)
-}
-
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn loan_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
+    data: LoanCallbackData,
     deps: HandlerDeps,
 ) -> HandlerResult {
     let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
     let lang_code = lang_resolver.execute().await;
-    let data = LoanCallbackData::parse(&query)?;
     let mut answer = check_invoked_by_owner_and_get_answer_params!(bot, query, data.uid,
         on_another_user = metrics::CMD_LOAN_REJECTED.rejected(RejectionReason::AnotherUser));
 
@@ -150,8 +162,9 @@ pub async fn loan_callback_handler(
                 EditMessageReqParamsKind::Chat(chat_id, message_id) => {
                     let borrow_result = repos.loans.borrow(data.uid.into(), &chat_id.into(), debt).await?;
                     let updated_text = borrow_result_to_text(borrow_result, &lang_code);
-                    bot.edit_message_text(chat_id, message_id, updated_text)
-                        .await.ignore_moot()?;
+                    bot.edit_message_text(chat_id, message_id, updated_text.clone())
+                        .await.ignore_moot()
+                        .fall_back_to_alert(&mut answer, &updated_text)?;
                 }
                 EditMessageReqParamsKind::Inline { chat_instance, inline_message_id } => {
                     let maybe_chat_id = try_resolve_chat_id(&inline_message_id)
@@ -168,8 +181,9 @@ pub async fn loan_callback_handler(
 
                     let borrow_result = repos.loans.borrow(data.uid.into(), &chat_id.kind(), debt).await?;
                     let updated_text = borrow_result_to_text(borrow_result, &lang_code);
-                    bot.edit_message_text_inline(inline_message_id, updated_text)
-                        .await.ignore_moot()?;
+                    bot.edit_message_text_inline(inline_message_id, updated_text.clone())
+                        .await.ignore_moot()
+                        .fall_back_to_alert(&mut answer, &updated_text)?;
                 }
             }
         }
@@ -189,6 +203,8 @@ pub async fn loan_callback_handler(
                     if unable_to_delete_message {
                         bot.edit_message_text(chat_id, message_id, updated_text)
                             .await.ignore_moot()?;
+                    } else {
+                        self_destruction.hurry_command_behind(&query).await;
                     }
                 }
                 EditMessageReqParamsKind::Inline { inline_message_id, .. } => {
@@ -203,7 +219,11 @@ pub async fn loan_callback_handler(
     Ok(())
 }
 
-fn borrow_result_to_text(borrow_result: repo::BorrowResult, lang_code: &LanguageCode) -> Cow<'static, str> {
+fn left_to_pay(debt: Debt, lang_code: &LanguageCode) -> String {
+    t!("commands.loan.debt", locale = lang_code, debt = debt).into_owned()
+}
+
+fn borrow_result_to_text(borrow_result: repo::BorrowResult, lang_code: &LanguageCode) -> LocalizedText {
     match borrow_result {
         repo::BorrowResult::Granted => {
             metrics::CMD_LOAN_COUNTER.finished.inc();
@@ -217,14 +237,14 @@ fn borrow_result_to_text(borrow_result: repo::BorrowResult, lang_code: &Language
     }
 }
 
-#[derive(Display)]
+#[derive(Clone, Display)]
 #[display("{uid}:{action}")]
 pub(crate) struct LoanCallbackData {
     uid: UserId,
     action: LoanCallbackAction
 }
 
-#[derive(Display)]
+#[derive(Clone, Display)]
 #[cfg_attr(test, derive(PartialEq, Debug))]
 pub(crate) enum LoanCallbackAction {
     #[display("confirmed:{value}:{payout_ratio}")]
@@ -266,70 +286,4 @@ impl TryFrom<String> for LoanCallbackData {
         };
         Ok(Self { uid, action })
     }
-}
-
-
-#[cfg(test)]
-mod test {
-    use teloxide::types::UserId;
-    use domain_types::literal;
-    use crate::domain::primitives::{Debt, PayoutRatio};
-    use crate::handlers::loan::{LoanCallbackAction, LoanCallbackData};
-    use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
-
-    #[test]
-    fn test_parse() {
-        let (uid, value, payout_ratio) = get_test_params();
-        let [cd_confirmed, cd_refused] = get_strings(uid, value, payout_ratio)
-            .map(build_callback_query);
-        {
-            let lcd_confirmed = LoanCallbackData::parse(&cd_confirmed)
-                .expect("callback data for 'confirmed' must be parsed successfully");
-            assert_eq!(lcd_confirmed.uid, uid);
-            assert_eq!(lcd_confirmed.action, LoanCallbackAction::Confirmed { value, payout_ratio });
-        }{
-            let lcd_refused = LoanCallbackData::parse(&cd_refused)
-                .expect("callback data for 'refused' must be parsed successfully");
-            assert_eq!(lcd_refused.uid, uid);
-            assert_eq!(lcd_refused.action, LoanCallbackAction::Refused)
-        }
-    }
-    
-    #[test]
-    fn test_parse_old() {
-        let (uid, value, _) = get_test_params();
-        let cd_confirmed = build_callback_query(format!("loan:{uid}:confirmed:{value}"));
-        
-        let lcd_confirmed = LoanCallbackData::parse(&cd_confirmed)
-            .expect("callback data for 'confirmed' must be parsed successfully");
-        assert_eq!(lcd_confirmed.uid, uid);
-        assert_eq!(lcd_confirmed.action, LoanCallbackAction::Confirmed { value, payout_ratio: literal!(PayoutRatio = 0.0) });
-    }
-
-    #[test]
-    fn test_serialize() {
-        let (uid, value, payout_ratio) = get_test_params();
-        let lcd_confirmed = LoanCallbackData {
-            uid,
-            action: LoanCallbackAction::Confirmed { value, payout_ratio }
-        };
-        let lcd_refused = LoanCallbackData {
-            uid,
-            action: LoanCallbackAction::Refused
-        };
-
-        let [expected_confirmed, expected_refused] = get_strings(uid, value, payout_ratio);
-
-        assert_eq!(lcd_confirmed.to_data_string(), expected_confirmed);
-        assert_eq!(lcd_refused.to_data_string(), expected_refused);
-    }
-
-    fn get_test_params() -> (UserId, Debt, PayoutRatio) {
-        (UserId(123456), Debt::new(10), literal!(PayoutRatio = 0.1))
-    }
-
-    fn get_strings(uid: UserId, value: Debt, payout_ratio: PayoutRatio) -> [String; 2] {[
-        format!("loan:{uid}:confirmed:{value}:{payout_ratio}"),
-        format!("loan:{uid}:refused"),
-    ]}
 }

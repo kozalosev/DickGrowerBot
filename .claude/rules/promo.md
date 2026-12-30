@@ -1,9 +1,12 @@
 ---
 paths:
   - "src/handlers/promo.rs"
+  - "src/handlers/tests/promo.rs"
   - "src/handlers/start.rs"
+  - "src/handlers/tests/start.rs"
   - "src/repo/promo.rs"
   - "src/rate_limit.rs"
+  - "src/tests/rate_limit.rs"
   - "src/domain/primitives/promo.rs"
 ---
 
@@ -12,7 +15,9 @@ paths:
 The channel posts hints and readers guess, so a limit on promo codes has to leave room for that.
 `/promo <code>`, its dialogue step and the `/start` deeplink each count as one attempt; the confirm
 button doesn't, since it only follows an attempt already counted. All three go through
-`handlers::try_activate`, which asks `RateLimiter::promo_exceeded` before anything else.
+`handlers::parse_and_try_activate`, which refuses a malformed code and asks
+`RateLimiter::promo_exceeded` before anything else. A link that doesn't decode is refused the same
+way.
 
 **The limit was read off the curve below.** Over the first weeks it was measured, 1380 users tried a
 code within an hour, 22 of them reached 20 attempts, 11 reached 30, 2 reached 50 and none reached

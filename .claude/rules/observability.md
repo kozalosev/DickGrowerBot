@@ -1,14 +1,25 @@
 ---
 paths:
   - "src/observability.rs"
+  - "src/tests/observability.rs"
+  - "src/config/observability.rs"
   - "src/errors/details.rs"
+  - "src/errors/tests/details.rs"
   - "src/errors/flat.rs"
+  - "src/errors/tests/flat.rs"
+  - "src/errors/flood.rs"
+  - "src/errors/tests/flood.rs"
   - "src/errors/handler.rs"
+  - "src/errors/tests/handler.rs"
   - "src/errors/mod.rs"
   - "src/errors/moot.rs"
-  - "src/metrics.rs"
+  - "src/errors/tests/moot.rs"
+  - "src/errors/unreachable.rs"
+  - "src/errors/tests/unreachable.rs"
+  - "src/metrics/**"
   - "src/main.rs"
   - "src/scheduler/mod.rs"
+  - "src/scheduler/tests/scheduler.rs"
   - "docker-compose.override.yml"
   - "docker-compose.yml"
 ---
@@ -16,7 +27,8 @@ paths:
 ## Observability / tracing
 
 Logging and tracing go through `tracing` (initialized in `src/observability.rs` via
-`observability::init_tracing()` in `main.rs`). The bot logs with `tracing::{info,warn,error,debug}!`
+`observability::init_tracing()` in `main.rs`, with the settings below read by
+`config::ObservabilityConfig`; only `RUST_LOG` is read by `tracing_subscriber` itself). The bot logs with `tracing::{info,warn,error,debug}!`
 only; the `log::*` records of the libraries (teloxide, sqlx, reqwest) are captured by the
 `tracing-log` bridge, so everything shares one pipeline.
 
@@ -87,9 +99,9 @@ constant; the values are fields" pay off in the log database rather than only on
 message that leaves `chat_id` out of its text is still searchable by it. It takes the
 `experimental_span_attributes` feature of `opentelemetry-appender-tracing` and
 `build_logs_bridge`; without them the SDK exports the two ids and nothing else, and every
-`#[tracing::instrument(fields(…))]` in the bot is worth something to the traces and nothing to
+`#[span(fields(…))]` in the bot is worth something to the traces and nothing to
 VictoriaLogs. Every field is taken rather than a named few — a span's fields are already chosen by
-hand at each `#[tracing::instrument]`, and an allowlist would be a second list to keep in step.
+hand at each `#[span]`, and an allowlist would be a second list to keep in step.
 
 **A span decorates only what is logged while it is entered**, which is the catch for an error that
 travels. A repository returns its errors instead of logging them, and teloxide's `ErrorHandler`
@@ -105,7 +117,9 @@ failed button press with the same text on the callback, so the button stops spin
 is the one Telegram reports for the user, since resolving the chat's would need the database that
 has probably just failed. For the same reason the reply doesn't delete itself: scheduling that is a
 database write. An inline query gets nothing, and a plain group message the bot ignores gets
-nothing either. A fallback that can't be sent is logged at `debug` only, so an outage of Telegram
+nothing either. Neither does a chat that doesn't let the bot write: that is logged at `info`
+rather than as a failure (see `telegram-api.md`), and a flood wait gets
+`errors.flood_wait` with the seconds to wait instead of the apology, logged at `warn`. A fallback that can't be sent is logged at `debug` only, so an outage of Telegram
 itself doesn't log each update twice. What it can't recover is the finer fields of the repo's own span (`topic_id`, a loan's id).
 
 **The `update` span is what ties the records of one update together.** It is the root of the
@@ -170,10 +184,33 @@ are network-internal and the in-Docker bot reaches them at `jaeger:4317` and `vi
 
 Aggregate function-level metrics (request rate / error rate / latency histograms) come from
 [`autometrics`](https://docs.rs/autometrics): handlers and query-executing repo methods carry
-`#[autometrics]` (paired with `#[tracing::instrument]`). The exporter is initialized
-in `main.rs` (`autometrics::prometheus_exporter::init()`) and its output is appended to the
-existing `/metrics` endpoint in `src/metrics.rs`, alongside the `axum-prometheus` and custom
+`#[autometrics]` (paired with `#[span]`, which is `tracing::instrument`). The exporter is
+initialized in `main.rs` (`autometrics::prometheus_exporter::init()`) and its output is appended to the
+existing `/metrics` endpoint in `src/metrics/mod.rs`, alongside the `axum-prometheus` and custom
 counters — all scraped by Prometheus from the same port `8080` `/metrics` route.
+
+**Both attributes are imported from `crate::instrumentation`**, never from `autometrics` or
+`tracing`. rustc can't see the body of a function either of them rewrites (tokio-rs/tracing#2082),
+so the coverage would leave out every handler. Built with `cfg(coverage)`, which cargo-llvm-cov
+sets, the module takes `tracing-instrument-mock` for both instead, an attribute that leaves the
+function as it is. A file that imports them from the crates themselves still builds, and its
+functions silently drop out of the coverage.
+
+**The running release is the `version` label of autometrics' `build_info`**, which the dashboard
+shows. The version is compiled in: on a tag push `publish.yaml` passes the tag's `1.2.3` to the
+`Dockerfile` as the `BOT_VERSION` build argument, and `build.rs` hands it to the compiler as
+`AUTOMETRICS_VERSION`, which the `#[autometrics]` macro reads with `option_env!`. So the number
+can't disagree with the binary it is in. That name is autometrics' and stays inside the build:
+despite it, it is our version, not the library's (that one is the `autometrics_version` label). It
+can't be set at startup instead, since `AutometricsSettings` has no setter for it. A build without
+`BOT_VERSION` (`cargo build`, `task up`) reports `dev`. It is a build argument, not a setting:
+nothing in `.env` changes it. The `commit` label comes the same way, from the `BOT_COMMIT` build
+argument (`github.sha` in `publish.yaml`) through `AUTOMETRICS_COMMIT`, and is empty without it. The
+Docker context has no `.git` (`.dockerignore`), so the commit can't be read from the repository
+while the image is built. The series appears with the first
+instrumented call. Its `service_name` and `repo_url`, which every `function_*` series carries too,
+are set in `main.rs` through `AutometricsSettings`: the library's defaults are `env!`s written
+inside it, so they name autometrics itself.
 
 **A panic is caught by a process-wide hook** (`observability::install_panic_hook`, called from
 `main.rs` right after `init_tracing`), not left to Rust's default. The default hook writes straight

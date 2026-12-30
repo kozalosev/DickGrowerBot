@@ -1,8 +1,12 @@
-use autometrics::autometrics;
+#[cfg(test)]
+#[path = "tests/stats.rs"]
+mod tests;
+
 use anyhow::anyhow;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
 use teloxide::prelude::Message;
+use crate::errors::unreachable::is_failure;
 use crate::config::MessageGroup::Report;
 use crate::handlers::{FromRefs, HandlerDeps, HandlerResult, reply_html};
 use crate::{metrics, reply_html_ephemeral, repo};
@@ -10,6 +14,7 @@ use crate::config::{BattlesFeatureToggles, ThrottledBot};
 use crate::domain::primitives::{LanguageCode, UserId};
 use crate::domain::objects::WinRateAware;
 use crate::handlers::utils::{DickId, Incrementor};
+use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]
 #[command(rename_rule = "lowercase")]
@@ -18,8 +23,8 @@ pub enum StatsCommands {
     Stats
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn stats_cmd_handler(
     bot: ThrottledBot,
     msg: Message,

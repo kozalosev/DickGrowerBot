@@ -1,26 +1,38 @@
+#[cfg(test)]
+#[path = "tests/handler.rs"]
+mod tests;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::ops::ControlFlow;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use futures::future::BoxFuture;
 use teloxide::{ApiError, RequestError};
 use teloxide::dispatching::{DpHandlerDescription, UpdateHandler};
 use teloxide::dptree::{HandlerDescription, HandlerSignature};
 use teloxide::dptree::di::DependencyMap;
 use teloxide::error_handlers::ErrorHandler;
-use teloxide::types::{Update, UpdateKind};
+use teloxide::payloads::AnswerCallbackQuerySetters;
+use teloxide::requests::Requester;
+use teloxide::types::{ChatId, Update, UpdateKind};
 use rust_i18n::t;
 use tracing::{Instrument, Span};
 use crate::config::ThrottledBot;
 use crate::domain::primitives::LanguageCode;
-use crate::handlers::{HandlerResult, reply_html, send_error_callback_answer};
+use crate::handlers::{FailedReply, reply_html};
 use crate::errors::details::ErrorFields;
 use crate::errors::flat::flat;
-use crate::errors::moot::Moot;
+use crate::errors::flood;
+use crate::errors::flood::FloodWaitAnswer;
+use crate::errors::moot::{IgnoreMoot, Moot};
+use crate::errors::unreachable;
 use crate::handlers::checks::is_our_command;
 use crate::domain::objects::BotNames;
+use crate::metrics;
+use crate::repo::Repositories;
 
-type HandlerError = Box<dyn Error + Send + Sync>;
+pub type HandlerError = Box<dyn Error + Send + Sync>;
 
 /// Runs every update inside a span of its own, the root of its trace, with the ids of the update as
 /// fields, so every record written while it is handled carries them and the trace id. A failure is
@@ -33,7 +45,11 @@ type HandlerError = Box<dyn Error + Send + Sync>;
 /// afterwards for the failure alone.
 ///
 /// The error is logged here and not passed on, so the dispatcher's handler sees none of them. The
-/// sender is told that something went wrong, unless the update was a group message the bot ignores.
+/// sender is told that something went wrong, unless the update was a group message the bot ignores
+/// or the chat doesn't let the bot write, which is no failure and is logged at `info`. When the
+/// refused request was the text answer to the update's message, the chat is marked unreachable as
+/// well. A flood wait is no failure either: it is logged at `warn`, and the sender is told how long
+/// to wait.
 pub fn trace_updates(handler: UpdateHandler<HandlerError>) -> UpdateHandler<HandlerError> {
     let description = handler.description().clone();
     let signature = handler.sig().clone();
@@ -42,6 +58,7 @@ pub fn trace_updates(handler: UpdateHandler<HandlerError>) -> UpdateHandler<Hand
         let update = deps.try_get::<Update>();
         let names = deps.try_get::<BotNames>();
         let bot = deps.try_get::<ThrottledBot>();
+        let repos = deps.try_get::<Repositories>();
         let slot = UpdateSpan::default();
         let ignored = update.as_deref()
             .is_some_and(|update| is_ignored_group_message(update, names.as_deref()));
@@ -49,11 +66,32 @@ pub fn trace_updates(handler: UpdateHandler<HandlerError>) -> UpdateHandler<Hand
         deps.insert(slot.clone());
         async move {
             match handler.execute(deps, cont).instrument(span).await {
+                ControlFlow::Break(Err(error)) if unreachable::find(error.as_ref()).is_some() => {
+                    let span = slot.open(update.as_deref());
+                    span.in_scope(|| tracing::info!(error = flat!(error), "the chat doesn't let the bot write"));
+                    let refused = unreachable_chat(error.as_ref(), update.as_deref());
+                    if let (Some(repos), Some(chat_id)) = (repos, refused) {
+                        repos.chats.mark_unreachable(&chat_id.into())
+                            .instrument(span)
+                            .await
+                            .unwrap_or_else(|e| tracing::warn!(error = flat!(e), "couldn't mark the chat as unreachable"));
+                    }
+                    ControlFlow::Break(Ok(()))
+                }
+                ControlFlow::Break(Err(error)) if let Some(wait) = flood::find(error.as_ref()) => {
+                    let span = slot.open(update.as_deref());
+                    span.in_scope(|| tracing::warn!(error = flat!(error), retry_after = ?wait,
+                        "telegram limits the requests in the chat"));
+                    if let (Some(bot), Some(update)) = (bot, update) && !ignored {
+                        apologize(&bot, &update, Apology::FloodWait(wait)).instrument(span).await;
+                    }
+                    ControlFlow::Break(Ok(()))
+                }
                 ControlFlow::Break(Err(error)) => {
                     let span = slot.open(update.as_deref());
                     span.in_scope(|| ErrorFields::of(error.as_ref()).log_failed_update(error.as_ref()));
                     if let (Some(bot), Some(update)) = (bot, update) && !ignored {
-                        apologize(&bot, &update).instrument(span).await;
+                        apologize(&bot, &update, Apology::Internal).instrument(span).await;
                     }
                     ControlFlow::Break(Ok(()))
                 }
@@ -131,6 +169,8 @@ pub fn classify(error: &RequestError) -> &'static str {
         // Telegram answered, but there was nothing left to do. Kept apart so that `api` stays the
         // count of requests that were really wrong.
         RequestError::Api(_) if let Some(moot) = Moot::of(error) => moot.label(),
+        // The bot was kicked, blocked or muted there. The chat's choice, not a wrong request.
+        RequestError::Api(_) if unreachable::is_chat_unreachable(error) => "unreachable",
         RequestError::Api(_) | RequestError::MigrateToChatId(_) => "api",
         _ => "other",
     }
@@ -146,23 +186,55 @@ fn is_ignored_group_message(update: &Update, names: Option<&BotNames>) -> bool {
     in_group && names.is_some_and(|names| !is_our_command(msg, names))
 }
 
-/// Tells the sender that their update failed: a command would otherwise get no answer, and a
-/// button would spin until Telegram gave up on it. An inline query is left unanswered.
-async fn apologize(bot: &ThrottledBot, update: &Update) {
-    const TR_KEY: &str = "errors.internal";
-    let sent: HandlerResult = match &update.kind {
+/// The update's chat, if Telegram refused the text answer to a message there because the bot can't
+/// write in that chat. Only such an answer is proof enough to stop writing to the chat: another
+/// chat's refusal says nothing about this one, and a refused photo leaves text allowed.
+fn unreachable_chat(error: &(dyn Error + 'static), update: Option<&Update>) -> Option<ChatId> {
+    let reply = std::iter::successors(Some(error), |&error| error.source())
+        .find_map(|error| error.downcast_ref::<FailedReply>())?;
+    let chat_id = update?.chat()?.id;
+    (reply.chat_id == chat_id && unreachable::is_chat_unreachable(reply.request_error())).then_some(chat_id)
+}
+
+/// Why the sender of an update is told it wasn't handled.
+enum Apology {
+    Internal,
+    FloodWait(Duration),
+}
+
+impl Apology {
+    fn text(&self, lang_code: &LanguageCode) -> String {
+        match self {
+            Apology::Internal => t!("errors.internal", locale = lang_code),
+            Apology::FloodWait(wait) => t!("errors.flood_wait", locale = lang_code, seconds = wait.as_secs()),
+        }.into_owned()
+    }
+}
+
+/// Tells the sender that their update wasn't handled: a command would otherwise get no answer, and
+/// a button would spin until Telegram gave up on it. An inline query is left unanswered.
+async fn apologize(bot: &ThrottledBot, update: &Update, apology: Apology) {
+    let sent = match &update.kind {
         UpdateKind::Message(msg) => {
             let lang_code = LanguageCode::from_maybe_user(msg.from.as_ref());
-            reply_html(bot, msg, t!(TR_KEY, locale = &lang_code))
+            reply_html(bot, msg, apology.text(&lang_code))
                 .await
                 .map(drop)
-                .map_err(Into::into)
         }
-        UpdateKind::CallbackQuery(query) => send_error_callback_answer(bot.clone(), query.clone(), TR_KEY).await,
+        UpdateKind::CallbackQuery(query) => {
+            let lang_code = LanguageCode::from_user(&query.from);
+            bot.answer_callback_query(query.id.clone())
+                .show_alert(true)
+                .text(apology.text(&lang_code))
+                .await
+                .ignore_moot()
+        }
         _ => return,
     };
-    if let Err(error) = sent {
-        tracing::debug!(error = flat!(error), "couldn't tell the user that the update failed");
+    match sent {
+        Ok(()) if matches!(apology, Apology::FloodWait(_)) => metrics::FLOOD_WAIT_ANSWERS.record(FloodWaitAnswer::Apology),
+        Ok(()) => {},
+        Err(error) => tracing::debug!(error = flat!(error), "couldn't tell the user that the update wasn't handled"),
     }
 }
 
@@ -190,328 +262,4 @@ fn update_span(update: Option<&Update>) -> Span {
         _ => (None, None, None),
     };
     tracing::info_span!("update", update_id, chat_id, uid, chat_instance, inline_message_id, callback_data)
-}
-
-#[cfg(test)]
-mod test {
-    use std::io::Write;
-    use std::ops::ControlFlow;
-    use serde_json::json;
-    use crate::fake_telegram::FakeApi;
-    use std::sync::{Arc, Mutex};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use teloxide::dispatching::UpdateHandler;
-    use tracing::Subscriber;
-    use tracing::span::{Attributes, Id};
-    use tracing_subscriber::Layer;
-    use tracing_subscriber::layer::{Context, SubscriberExt};
-    use teloxide::dptree;
-    use teloxide::types::{Update, UpdateKind};
-    use crate::domain::primitives::{LengthChange, UserId, Username};
-    use crate::domain::objects::BotNames;
-    use crate::errors::details::{DetailedContext, Details};
-    use super::HandlerError;
-
-    /// An answer that leaves nothing to do is counted apart from the requests that were wrong.
-    #[test]
-    fn a_moot_answer_is_not_counted_as_an_api_error() {
-        use teloxide::{ApiError, RequestError};
-        use super::classify;
-
-        let cases = [
-            (ApiError::InvalidQueryId, "stale_query"),
-            (ApiError::MessageNotModified, "not_modified"),
-            (ApiError::MessageToDeleteNotFound, "message_gone"),
-            (ApiError::MessageCantBeEdited, "api"),
-        ];
-        for (api, kind) in cases {
-            assert_eq!(classify(&RequestError::Api(api)), kind);
-        }
-    }
-
-    #[test]
-    fn a_failed_update_is_logged_with_its_ids() {
-        let failing: UpdateHandler<HandlerError> = dptree::endpoint(|| async {
-            Err::<(), HandlerError>("the inner error".into())
-        });
-
-        let (result, logs) = dispatch(super::trace_updates(failing));
-
-        assert!(matches!(result, ControlFlow::Break(Ok(()))));
-        assert!(logs.contains("an update failed"), "{logs}");
-        assert!(logs.contains("chat_id=-1001234567890"), "{logs}");
-        assert!(logs.contains("uid=42"), "{logs}");
-        assert!(logs.contains("error=the inner error"), "{logs}");
-    }
-
-    #[test]
-    fn the_values_an_error_names_are_logged_as_fields() {
-        let failing: UpdateHandler<HandlerError> = dptree::endpoint(|| async {
-            Err::<(), _>(std::fmt::Error)
-                .detailed_context(Details::new("couldn't update the length")
-                    .subject_uid(UserId::new(7))
-                    .length_change(LengthChange::signed(-3)))?;
-            Ok(())
-        });
-
-        let (_, logs) = dispatch(super::trace_updates(failing));
-
-        assert!(logs.contains("uid=42"), "{logs}");
-        assert!(logs.contains("subject_uid=7"), "{logs}");
-        assert!(logs.contains("length_change=-3"), "{logs}");
-        assert!(logs.contains("error=couldn't update the length: an error"), "{logs}");
-    }
-
-    #[test]
-    fn what_a_handler_logs_carries_the_ids_of_the_update() {
-        let logging: UpdateHandler<HandlerError> = dptree::endpoint(|| async {
-            tracing::info!("handled");
-            Ok(())
-        });
-
-        let (_, logs) = dispatch(super::trace_updates(logging));
-
-        assert!(logs.contains("update_id=1"), "{logs}");
-        assert!(logs.contains("chat_id=-1001234567890"), "{logs}");
-        assert!(logs.contains("uid=42"), "{logs}");
-    }
-
-    #[test]
-    fn a_plain_group_message_gets_no_span_up_front() {
-        let logging: UpdateHandler<HandlerError> = dptree::endpoint(|| async {
-            tracing::info!("handled");
-            Ok(())
-        });
-
-        let (_, logs) = dispatch_text(super::trace_updates(logging), "hello");
-
-        assert!(logs.contains("handled"), "{logs}");
-        assert!(!logs.contains("update_id"), "{logs}");
-    }
-
-    #[test]
-    fn a_branch_may_open_the_span_for_a_plain_group_message() {
-        let logging: UpdateHandler<HandlerError> = super::open_update_span().endpoint(|| async {
-            tracing::info!("handled");
-            Ok(())
-        });
-
-        let (_, logs, spans) = run(super::trace_updates(logging), "hello");
-
-        assert!(logs.contains("update_id=1"), "{logs}");
-        assert_eq!(spans, 1);
-    }
-
-    #[test]
-    fn a_failure_after_the_span_was_opened_is_logged_in_it() {
-        let failing: UpdateHandler<HandlerError> = super::open_update_span().endpoint(|| async {
-            tracing::info!("handled");
-            Err::<(), HandlerError>("the inner error".into())
-        });
-
-        let (_, logs, spans) = run(super::trace_updates(failing), "hello");
-
-        assert!(logs.contains("handled"), "{logs}");
-        assert!(logs.contains("an update failed"), "{logs}");
-        assert_eq!(logs.matches("update_id=1").count(), 2, "{logs}");
-        assert_eq!(spans, 1);
-    }
-
-    #[test]
-    fn a_later_branch_runs_inside_the_span_an_earlier_one_opened() {
-        let tree: UpdateHandler<HandlerError> = dptree::entry()
-            .branch(super::open_update_span().inspect(|| tracing::info!("passed on")))
-            .branch(super::open_update_span().endpoint(|| async {
-                tracing::info!("handled");
-                Ok(())
-            }));
-
-        let (_, logs, spans) = run(super::trace_updates(tree), "hello");
-
-        assert_eq!(logs.matches("update_id=1").count(), 2, "{logs}");
-        assert_eq!(spans, 1);
-    }
-
-    #[test]
-    fn opening_the_span_of_a_command_again_changes_nothing() {
-        let logging: UpdateHandler<HandlerError> = super::open_update_span().endpoint(|| async {
-            tracing::info!("handled");
-            Ok(())
-        });
-
-        let (_, logs, spans) = run(super::trace_updates(logging), "/grow");
-
-        assert_eq!(logs.matches("update{").count(), 1, "{logs}");
-        assert_eq!(spans, 1);
-    }
-
-    #[test]
-    fn a_failed_plain_group_message_is_still_logged_with_its_ids() {
-        let failing: UpdateHandler<HandlerError> = dptree::endpoint(|| async {
-            Err::<(), HandlerError>("the inner error".into())
-        });
-
-        let (_, logs) = dispatch_text(super::trace_updates(failing), "hello");
-
-        assert!(logs.contains("an update failed"), "{logs}");
-        assert!(logs.contains("update_id=1"), "{logs}");
-        assert!(logs.contains("uid=42"), "{logs}");
-    }
-
-    #[test]
-    fn a_successful_update_is_left_alone() {
-        let succeeding: UpdateHandler<HandlerError> = dptree::endpoint(|| async { Ok(()) });
-
-        let (result, logs) = dispatch(super::trace_updates(succeeding));
-
-        assert!(matches!(result, ControlFlow::Break(Ok(()))));
-        assert!(logs.is_empty(), "{logs}");
-    }
-
-    #[tokio::test]
-    async fn a_failed_command_is_answered() {
-        let api = fake_api().await;
-
-        let _ = failing().dispatch(dptree::deps![update("/grow"), names(), api.bot.clone()]).await;
-
-        let calls = api.calls();
-        assert_eq!(api.methods(), ["SendMessage"]);
-        let (_, body) = &calls[0];
-        assert_eq!(body["chat_id"], -1001234567890_i64);
-        assert_eq!(body["reply_parameters"]["message_id"], 1);
-        assert_eq!(body["text"], "Something went wrong on my side. Try again in a few minutes.");
-    }
-
-    #[tokio::test]
-    async fn a_failed_button_press_stops_the_button_spinning() {
-        let api = fake_api().await;
-
-        let _ = failing().dispatch(dptree::deps![callback(), names(), api.bot.clone()]).await;
-
-        let calls = api.calls();
-        assert_eq!(api.methods(), ["AnswerCallbackQuery"]);
-        let (_, body) = &calls[0];
-        assert_eq!(body["callback_query_id"], "7");
-        assert_eq!(body["text"], "У меня что-то сломалось. Попробуйте ещё раз через несколько минут.");
-    }
-
-    #[tokio::test]
-    async fn a_failed_plain_group_message_is_not_answered() {
-        let api = fake_api().await;
-
-        let _ = failing().dispatch(dptree::deps![update("hello"), names(), api.bot.clone()]).await;
-
-        assert!(api.calls().is_empty());
-    }
-
-    fn failing() -> UpdateHandler<HandlerError> {
-        super::trace_updates(dptree::endpoint(|| async {
-            Err::<(), HandlerError>("the inner error".into())
-        }))
-    }
-
-    async fn fake_api() -> FakeApi {
-        FakeApi::start(|method| match method {
-            "SendMessage" => json!({
-                "ok": true,
-                "result": {
-                    "message_id": 2,
-                    "date": 0,
-                    "chat": { "id": -1001234567890_i64, "type": "supergroup", "title": "Test" },
-                    "text": "sent"
-                }
-            }),
-            _ => json!({ "ok": true, "result": true }),
-        }).await
-    }
-
-    fn callback() -> Update {
-        let json = json!({
-            "update_id": 1,
-            "callback_query": {
-                "id": "7",
-                "from": { "id": 42, "is_bot": false, "first_name": "Tester", "language_code": "ru" },
-                "chat_instance": "1",
-                "data": "page:2"
-            }
-        });
-        let update: Update = serde_json::from_str(&json.to_string()).expect("couldn't build the update");
-        assert!(matches!(update.kind, UpdateKind::CallbackQuery(_)), "{:?}", update.kind);
-        update
-    }
-
-    fn dispatch(handler: UpdateHandler<HandlerError>) -> (ControlFlow<Result<(), HandlerError>, ()>, String) {
-        dispatch_text(handler, "/grow")
-    }
-
-    fn dispatch_text(handler: UpdateHandler<HandlerError>, text: &str) -> (ControlFlow<Result<(), HandlerError>, ()>, String) {
-        let (result, logs, _) = run(handler, text);
-        (result, logs)
-    }
-
-    /// Dispatches a message with the given text and returns the outcome, the logs and how many
-    /// `update` spans were created.
-    fn run(handler: UpdateHandler<HandlerError>, text: &str) -> (ControlFlow<Result<(), HandlerError>, ()>, String, usize) {
-        let buffer = Buffer::default();
-        let writer = buffer.clone();
-        let spans = UpdateSpanCounter::default();
-        let subscriber = tracing_subscriber::registry()
-            .with(tracing_subscriber::fmt::layer()
-                .with_ansi(false)
-                .with_writer(move || writer.clone()))
-            .with(spans.clone());
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build().expect("couldn't build a runtime");
-
-        let result = tracing::subscriber::with_default(subscriber, || {
-            runtime.block_on(handler.dispatch(dptree::deps![update(text), names()]))
-        });
-        let logs = String::from_utf8(buffer.0.lock().unwrap().clone()).expect("the logs are not UTF-8");
-        (result.map_continue(|_| ()), logs, spans.0.load(Ordering::SeqCst))
-    }
-
-    fn update(text: &str) -> Update {
-        let json = r#"{
-            "update_id": 1,
-            "message": {
-                "message_id": 1,
-                "date": 0,
-                "chat": { "id": -1001234567890, "type": "supergroup", "title": "Test", "is_forum": false },
-                "from": { "id": 42, "is_bot": false, "first_name": "Tester" },
-                "text": "TEXT"
-            }
-        }"#.replace("TEXT", text);
-        let update: Update = serde_json::from_str(&json).expect("couldn't build the update");
-        assert!(matches!(update.kind, UpdateKind::Message(_)), "{:?}", update.kind);
-        update
-    }
-
-    fn names() -> BotNames {
-        BotNames::new(Username::from("DickGrowerBot"), [])
-    }
-
-    #[derive(Clone, Default)]
-    struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for Buffer {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    #[derive(Clone, Default)]
-    struct UpdateSpanCounter(Arc<AtomicUsize>);
-
-    impl<S: Subscriber> Layer<S> for UpdateSpanCounter {
-        fn on_new_span(&self, attrs: &Attributes<'_>, _: &Id, _: Context<'_, S>) {
-            if attrs.metadata().name() == "update" {
-                self.0.fetch_add(1, Ordering::SeqCst);
-            }
-        }
-    }
 }

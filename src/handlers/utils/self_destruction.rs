@@ -1,8 +1,12 @@
+#[cfg(test)]
+#[path = "tests/self_destruction.rs"]
+mod tests;
+
 use std::time::Duration;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use teloxide::prelude::Requester;
-use teloxide::types::{ChatId, Message, MessageId, UserId as TeloxideUserId};
-use crate::config::{MessageGroup, SelfDestructionConfig, ThrottledBot, MAX_DELAY};
+use teloxide::types::{CallbackQuery, ChatId, Message, MessageId, UserId as TeloxideUserId};
+use crate::config::{InlineRemoval, MessageGroup, SelfDestructionConfig, ThrottledBot, MAX_DELAY};
 use crate::errors::flat::flat;
 use crate::handlers::rights;
 use crate::handlers::utils::try_resolve_chat_id;
@@ -11,7 +15,8 @@ use crate::domain::objects::ChatCleanupSettings;
 use crate::domain::primitives::chat::{ChatIdKind, InlineMessageId, TelegramChatId, TelegramMessageId};
 use crate::cache::Cache;
 use crate::cleanup::CleanupPolicy;
-use crate::repo::{DeletionTarget, MessageKind, NewDeletion, ScheduledDeletions};
+use crate::repo::{DeletionState, DeletionTarget, Keeping, MessageKind, NewDeletion, ScheduledDeletions};
+use crate::instrumentation::span;
 
 /// Estimated time needed to read `char_count` visible characters at `cpm` characters per
 /// minute. Returns zero when `cpm` is zero (reading-time adjustment disabled).
@@ -39,6 +44,23 @@ pub struct SelfDestructionService {
     bot_admin_ttl: Duration,
 }
 
+/// Whether a message may be turned to another page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageTurn {
+    Allowed,
+    /// The message already carries the warning and is about to go.
+    TooLate,
+}
+
+impl PageTurn {
+    fn of(state: Option<DeletionState>) -> Self {
+        match state {
+            Some(DeletionState::Warned) => Self::TooLate,
+            _ => Self::Allowed,
+        }
+    }
+}
+
 impl SelfDestructionService {
     pub fn new(
         config: SelfDestructionConfig,
@@ -59,7 +81,7 @@ impl SelfDestructionService {
     ///
     /// A failure to write the rows is logged and swallowed: the answer has already been sent, and
     /// a message that outlives its welcome is a far smaller problem than a command that fails.
-    #[tracing::instrument(skip_all, fields(group = %group, chat_id = %sent.chat.id, message_id = %sent.id))]
+    #[span(skip_all, fields(group = %group, chat_id = %sent.chat.id, message_id = %sent.id))]
     pub async fn schedule(
         &self,
         bot: &ThrottledBot,
@@ -68,17 +90,10 @@ impl SelfDestructionService {
         group: MessageGroup,
         lang_code: &LanguageCode,
     ) {
-        if sent.chat.is_private() {
-            return
-        }
-        let settings = self.cleanup.settings(&sent.chat.id.into()).await;
-        let Some(base_delay) = self.config.delay_for_chat(group, &settings) else {
+        let Some(base_delay) = self.chat_delay(sent, group).await else {
             return
         };
-        let char_count = CharCount::of(sent.text().unwrap_or_default());
-        let delay = base_delay
-            .max(reading_time(char_count, self.config.reading_speed_cpm))
-            .min(MAX_DELAY);
+        let delay = self.stretched(base_delay, CharCount::of(sent.text().unwrap_or_default()));
 
         let with_command = self.config.deletes_commands()
             && self.may_delete_commands(bot, sent.chat.id).await;
@@ -112,6 +127,40 @@ impl SelfDestructionService {
             .unwrap_or_else(|e| tracing::error!(error = flat!(e), "couldn't schedule the self-destruction"));
     }
 
+    /// Schedules a command that is answered with no message of its own, when the bot may delete it.
+    /// Nothing is left to read, so the group's delay is all it gets.
+    #[span(skip_all, fields(group = %group, chat_id = %command.chat.id, message_id = %command.id))]
+    pub async fn schedule_command(
+        &self,
+        bot: &ThrottledBot,
+        command: &Message,
+        group: MessageGroup,
+        lang_code: &LanguageCode,
+    ) {
+        let Some(delay) = self.chat_delay(command, group).await else {
+            return
+        };
+        if !self.config.deletes_commands() || !self.may_delete_commands(bot, command.chat.id).await {
+            return
+        }
+        let row = NewDeletion {
+            target: target_of(command),
+            kind: MessageKind::Command,
+            group,
+            lang_code: lang_code.clone(),
+            fire_after: Utc::now() + delay,
+        };
+        tracing::debug!(delay = ?delay, "scheduling the self-destruction of a command");
+        self.deletions.schedule(&[row]).await
+            .unwrap_or_else(|e| tracing::error!(error = flat!(e), "couldn't schedule the self-destruction"));
+    }
+
+    /// Calls off the self-destruction of one of the bot's own messages, unless it has already been
+    /// warned.
+    pub async fn keep(&self, message: &Message) -> anyhow::Result<Keeping> {
+        self.deletions.keep(message.chat.id.into(), message.id.into()).await
+    }
+
     /// Schedules an inline message to self-destruct on the terms of the chat it went to.
     ///
     /// In a supergroup the `inline_message_id` names the chat and the message, so a bot that may
@@ -122,7 +171,7 @@ impl SelfDestructionService {
     ///
     /// `chat` is `None` where the update doesn't name one: a legacy group without an anchor, or a
     /// chosen result whose `inline_message_id` encodes no chat. Then the bot's own settings apply.
-    #[tracing::instrument(skip_all, fields(group = %group, inline_message_id = %inline_message_id, chat_id = ?chat))]
+    #[span(skip_all, fields(group = %group, inline_message_id = %inline_message_id, chat_id = ?chat))]
     pub async fn schedule_inline(
         &self,
         inline_message_id: InlineMessageId,
@@ -131,20 +180,10 @@ impl SelfDestructionService {
         char_count: CharCount,
         lang_code: &LanguageCode,
     ) {
-        let settings = match &chat {
-            Some(chat) => self.cleanup.settings(chat).await,
-            None => ChatCleanupSettings::default(),
-        };
-        let deletable = match try_resolve_chat_id(inline_message_id.value()) {
-            Some(chat_id) => rights::may_delete_inline(&self.cache, chat_id.into()).await,
-            None => false,
-        };
-        let Some(base_delay) = self.config.inline_delay(group, &settings, deletable) else {
+        let delay = self.inline_delay(&inline_message_id, chat.as_ref(), group, char_count).await;
+        let Some(InlineDelay { delay, removal }) = delay else {
             return
         };
-        let delay = base_delay
-            .max(reading_time(char_count, self.config.reading_speed_cpm))
-            .min(MAX_DELAY);
 
         let row = NewDeletion {
             target: DeletionTarget::InlineMessage(inline_message_id),
@@ -153,14 +192,114 @@ impl SelfDestructionService {
             lang_code: lang_code.clone(),
             fire_after: Utc::now() + delay,
         };
-        tracing::debug!(delay = ?delay, deletable = %deletable, "scheduling the self-destruction of an inline message");
+        tracing::debug!(delay = ?delay, removal = ?removal, "scheduling the self-destruction of an inline message");
         self.deletions.schedule(&[row]).await
             .unwrap_or_else(|e| tracing::error!(error = flat!(e), "couldn't schedule the self-destruction"));
     }
 
+    /// Puts off the self-destruction of a message whose page is about to be turned: somebody is
+    /// reading it. The deletion moves to where a fresh answer of `char_count` characters would have
+    /// it, the command behind the answer along with it. Nothing changes for a message that isn't
+    /// waiting for its deletion.
+    ///
+    /// A message that already carries the warning is going, and its page isn't turned: the edit
+    /// would put the page back over the warning, and the message would go with nothing said.
+    ///
+    /// `chat` is the chat the query came from, whose settings decide the delay.
+    #[span(skip_all, fields(group = %group))]
+    pub async fn extend_page(
+        &self,
+        q: &CallbackQuery,
+        chat: &ChatIdKind,
+        group: MessageGroup,
+        char_count: CharCount,
+    ) -> PageTurn {
+        match (&q.message, &q.inline_message_id) {
+            (Some(message), _) => match message.regular_message() {
+                Some(message) => self.extend_message(message, group, char_count).await,
+                None => PageTurn::Allowed,
+            },
+            (None, Some(inline_message_id)) => {
+                let inline_message_id = InlineMessageId::new(inline_message_id.clone());
+                self.extend_inline(inline_message_id, chat, group, char_count).await
+            },
+            (None, None) => PageTurn::Allowed,
+        }
+    }
+
+    async fn extend_inline(
+        &self,
+        inline_message_id: InlineMessageId,
+        chat: &ChatIdKind,
+        group: MessageGroup,
+        char_count: CharCount,
+    ) -> PageTurn {
+        let delay = self.inline_delay(&inline_message_id, Some(chat), group, char_count).await;
+        let Some(InlineDelay { delay, .. }) = delay else {
+            return PageTurn::Allowed
+        };
+        let state = self.extend(DeletionTarget::InlineMessage(inline_message_id), Utc::now() + delay).await;
+        PageTurn::of(state)
+    }
+
+    async fn extend_message(&self, message: &Message, group: MessageGroup, char_count: CharCount) -> PageTurn {
+        let Some(base_delay) = self.chat_delay(message, group).await else {
+            return PageTurn::Allowed
+        };
+        let fire_after = Utc::now() + self.stretched(base_delay, char_count);
+        let state = self.extend(target_of(message), fire_after).await;
+        if state == Some(DeletionState::Created) && let Some(command) = message.reply_to_message() {
+            self.extend(target_of(command), fire_after + self.config.warning).await;
+        }
+        PageTurn::of(state)
+    }
+
+    /// The state the message's row was in. A failure counts as no row: the page is turned, and
+    /// the message goes when it was going to.
+    async fn extend(&self, target: DeletionTarget, fire_after: DateTime<Utc>) -> Option<DeletionState> {
+        self.deletions.extend(&target, fire_after, MAX_DELAY).await
+            .inspect_err(|e| tracing::error!(error = flat!(e), "couldn't extend a self-destruction"))
+            .unwrap_or_default()
+    }
+
+    /// Counts the new text of the message as the warning, for one that says it is over: the message goes
+    /// after the warning's grace period, and the command behind it at the same time. A message that
+    /// was to be kept stays.
+    #[span(skip_all)]
+    pub async fn count_as_warned(&self, q: &CallbackQuery) {
+        let fire_after = Utc::now() + self.config.warning;
+        let message = q.message.as_ref().and_then(|message| message.regular_message());
+        let target = message.map(target_of)
+            .or_else(|| q.inline_message_id.clone().map(InlineMessageId::new).map(DeletionTarget::InlineMessage));
+        let Some(target) = target else {
+            return
+        };
+        let was_waiting = self.mark_warned(&target, fire_after).await;
+        if was_waiting && let Some(command) = message.and_then(|message| message.reply_to_message()) {
+            self.mark_warned(&target_of(command), fire_after).await;
+        }
+    }
+
+    /// Makes the command behind a message that has just been deleted go now, unless it was to be kept.
+    #[span(skip_all)]
+    pub async fn hurry_command_behind(&self, q: &CallbackQuery) {
+        let command = q.message.as_ref()
+            .and_then(|message| message.regular_message())
+            .and_then(|message| message.reply_to_message());
+        if let Some(command) = command {
+            self.mark_warned(&target_of(command), Utc::now()).await;
+        }
+    }
+
+    async fn mark_warned(&self, target: &DeletionTarget, fire_after: DateTime<Utc>) -> bool {
+        self.deletions.mark_message_warned(target, fire_after).await
+            .inspect_err(|e| tracing::error!(error = flat!(e), "couldn't mark the message as warned"))
+            .unwrap_or_default()
+    }
+
     /// Calls off the self-destruction of an inline message that has become worth keeping — an
     /// application answered before it could expire.
-    #[tracing::instrument(skip_all, fields(inline_message_id = %inline_message_id))]
+    #[span(skip_all, fields(inline_message_id = %inline_message_id))]
     pub async fn cancel_inline(&self, inline_message_id: InlineMessageId) {
         if !self.config.enabled() {
             return
@@ -170,7 +309,7 @@ impl SelfDestructionService {
 
     /// The same for a message of a chat: an application that has just been answered is no longer
     /// one, and its outcome is worth as much as any other event.
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, message_id = %message_id))]
+    #[span(skip_all, fields(chat_id = %chat_id, message_id = %message_id))]
     pub async fn cancel_message(&self, chat_id: ChatId, message_id: MessageId) {
         if !self.config.enabled() {
             return
@@ -234,74 +373,54 @@ impl SelfDestructionService {
         rights::remember_deletion_right(&self.cache, chat_id, is_admin, self.bot_admin_ttl).await;
         is_admin
     }
+
+    /// `None` when the message is kept.
+    async fn inline_delay(
+        &self,
+        inline_message_id: &InlineMessageId,
+        chat: Option<&ChatIdKind>,
+        group: MessageGroup,
+        char_count: CharCount,
+    ) -> Option<InlineDelay> {
+        let settings = match chat {
+            Some(chat) => self.cleanup.settings(chat).await,
+            None => ChatCleanupSettings::default(),
+        };
+        let removal = match try_resolve_chat_id(inline_message_id.value()) {
+            Some(chat_id) => rights::inline_removal(&self.cache, chat_id.into()).await,
+            None => InlineRemoval::Shrink,
+        };
+        self.config.inline_delay(group, &settings, removal)
+            .map(|base_delay| InlineDelay { delay: self.stretched(base_delay, char_count), removal })
+    }
+
+    /// The chat's delay for the group; `None` where the message is kept: a private chat, or a
+    /// permanent group.
+    async fn chat_delay(&self, message: &Message, group: MessageGroup) -> Option<Duration> {
+        if message.chat.is_private() {
+            return None
+        }
+        let settings = self.cleanup.settings(&message.chat.id.into()).await;
+        self.config.delay_for_chat(group, &settings)
+    }
+
+    /// A message lives at least as long as it takes to read, and never past the cap.
+    fn stretched(&self, base_delay: Duration, char_count: CharCount) -> Duration {
+        base_delay
+            .max(reading_time(char_count, self.config.reading_speed_cpm))
+            .min(MAX_DELAY)
+    }
+}
+
+/// When an inline message goes, and how.
+struct InlineDelay {
+    delay: Duration,
+    removal: InlineRemoval,
 }
 
 fn target_of(msg: &Message) -> DeletionTarget {
     DeletionTarget::ChatMessage {
         chat_id: TelegramChatId::from(msg.chat.id),
         message_id: TelegramMessageId::from(msg.id),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use sqlx::{Pool, Postgres};
-    use crate::config::{CacheConfig, CacheMode, DeletionMode, InlineGroups};
-    use crate::handlers::utils::tghack;
-    use crate::repo::Chats;
-    use crate::repo::test::fresh_db;
-    use super::*;
-
-    #[test]
-    fn reading_time_scales_with_length() {
-        // 1000 chars/min => 1000 chars take a minute, 2000 take two.
-        assert_eq!(reading_time(CharCount::new(0), 1000), Duration::ZERO);
-        assert_eq!(reading_time(CharCount::new(1000), 1000), Duration::from_mins(1));
-        assert_eq!(reading_time(CharCount::new(2000), 1000), Duration::from_mins(2));
-    }
-
-    #[test]
-    fn reading_time_zero_speed_disables_adjustment() {
-        assert_eq!(reading_time(CharCount::new(5000), 0), Duration::ZERO);
-    }
-
-    /// The bot opens no group for the placeholder, so only a message it can delete is scheduled.
-    #[tokio::test]
-    async fn only_a_deletable_inline_message_ignores_the_placeholder_policy() {
-        const CHAT_ID: i64 = -1001100294568;
-        let db = fresh_db().await;
-        let cache = Cache::connect(CacheConfig::without_redis(CacheMode::Local)).await;
-        let service = service(&db, &cache);
-        let lang_code = LanguageCode::new("en".to_owned());
-        let schedule = |id: String| service.schedule_inline(InlineMessageId::new(id), None, MessageGroup::Report,
-                                                            CharCount::new(0), &lang_code);
-
-        schedule("AgAAAOEcAABzXwsRJ0Cs2A".to_owned()).await;
-        assert_eq!(scheduled(&db).await, 0, "an id that names no chat can only be shrunk");
-
-        schedule(tghack::inline_message_id_of(CHAT_ID)).await;
-        assert_eq!(scheduled(&db).await, 1, "a supergroup's message is deleted on the ordinary delay");
-
-        rights::remember_deletion_right(&cache, ChatId(CHAT_ID - 1), false, Duration::from_hours(1)).await;
-        schedule(tghack::inline_message_id_of(CHAT_ID - 1)).await;
-        assert_eq!(scheduled(&db).await, 1, "a chat known to refuse can only be shrunk");
-    }
-
-    fn service(db: &Pool<Postgres>, cache: &Cache) -> SelfDestructionService {
-        let config = SelfDestructionConfig {
-            mode: DeletionMode::Enabled,
-            report: Duration::from_mins(2),
-            inline_groups: InlineGroups::default(),
-            ..Default::default()
-        };
-        let cleanup = CleanupPolicy::new(Chats::new(db.clone(), Default::default()), cache.clone(), Duration::from_hours(1));
-        SelfDestructionService::new(config, ScheduledDeletions::new(db.clone()), cleanup, cache.clone(),
-                                    TeloxideUserId(1), Duration::from_hours(1))
-    }
-
-    async fn scheduled(db: &Pool<Postgres>) -> i64 {
-        sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM Scheduled_Message_Deletions"#)
-            .fetch_one(db)
-            .await.expect("couldn't count the scheduled deletions")
     }
 }

@@ -1,18 +1,12 @@
-use num_traits::ToPrimitive;
 use sqlx::{Pool, Postgres};
 use crate::config::FeatureToggles;
 use crate::domain::objects::{DickOfDayResult, GrowthResult};
-use crate::domain::primitives::{Bet, DaysCount, Length, LengthChange, Limit, Offset, Position, UserId};
+use crate::domain::primitives::{Bet, Limit, Offset, Position, UserId};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality};
 use crate::repo;
 use crate::repo::DickOfDayIntentStatus;
-use crate::repo::test::{bonus_attempts_of, fresh_db, get_chat_id_and_dicks, internal_chat_id, repos, seed_aged_dick, user_id, CHAT_ID_KIND, NAME, UID, USER_ID};
-
-const INACTIVITY_DAYS: DaysCount = DaysCount::new(7);
-
-fn increment_of(value: i64) -> LengthChange {
-    LengthChange::signed(value)
-}
+use crate::repo::test::{bonus_attempts_of, create_dick, create_user, create_user_and_dick_2, fresh_db, increment_of, internal_chat_id,
+    repos, seed_aged_dick, user_id, CHAT_ID_KIND, INACTIVITY_DAYS, NAME, UID, USER_ID};
 
 /// Crowns `user_id` and insists the election went through.
 async fn elect(
@@ -149,13 +143,13 @@ async fn test_hide_inactive_zero_length_from_top() {
 
     // A stale, zero-length dick (settled there by the shrink job) — hidden by the toggle.
     let stale_uid = UID + 1;
-    users.create_or_update(user_id(stale_uid), "stale-zero")
+    users.create_or_update(user_id(stale_uid), "stale-zero", None)
         .await.expect("couldn't create the stale user");
     seed_aged_dick(&db, internal_chat_id, stale_uid, 0, 10).await;
 
     // A fresh, zero-length dick (just created today) — must stay visible despite length = 0.
     let fresh_uid = UID + 2;
-    users.create_or_update(user_id(fresh_uid), "fresh-zero")
+    users.create_or_update(user_id(fresh_uid), "fresh-zero", None)
         .await.expect("couldn't create the fresh user");
     dicks.create_or_grow(user_id(fresh_uid), &chat_id_partiality, increment_of(0))
         .await.expect("couldn't create the fresh zero-length dick");
@@ -190,7 +184,7 @@ async fn test_hide_inactive_zero_length_from_top_disabled() {
     let internal_chat_id = internal_chat_id(&db).await;
 
     let stale_uid = UID + 1;
-    users.create_or_update(user_id(stale_uid), "stale-zero")
+    users.create_or_update(user_id(stale_uid), "stale-zero", None)
         .await.expect("couldn't create the stale user");
     seed_aged_dick(&db, internal_chat_id, stale_uid, 0, 10).await;
 
@@ -240,50 +234,6 @@ async fn test_pvp() {
     }
 }
 
-pub async fn create_user(db: &Pool<Postgres>) {
-    let users = repo::Users::new(db.clone());
-    users.create_or_update(USER_ID, NAME)
-        .await.expect("couldn't create a user");
-}
-
-pub async fn create_user_and_dick_2(db: &Pool<Postgres>, chat_id: &ChatIdPartiality, name: &str) {
-    create_another_user_and_dick(db, chat_id, 2, name, 1).await;
-}
-
-pub async fn create_another_user_and_dick(
-    db: &Pool<Postgres>,
-    chat_id: &ChatIdPartiality,
-    n: u8,
-    name: &str,
-    increment: i64,
-) {
-    assert!(n > 1);
-    let n = n.to_i64().expect("couldn't convert n to i64");
-
-    let repo::Repositories { users, dicks, .. } = repos(db);
-    let uid2 = user_id(UID + n - 1);
-    users.create_or_update(uid2, name)
-        .await.unwrap_or_else(|_| panic!("couldn't create a user #{n}"));
-    dicks.create_or_grow(uid2, chat_id, increment_of(increment))
-        .await.unwrap_or_else(|_| panic!("couldn't create a dick #{n}"));
-}
-
-pub async fn create_dick(db: &Pool<Postgres>) {
-    let (chat_id, dicks) = get_chat_id_and_dicks(db);
-    dicks.create_or_grow(USER_ID, &chat_id.into(), increment_of(0))
-        .await
-        .expect("couldn't create a dick");
-}
-
-pub async fn check_dick(db: &Pool<Postgres>, length: Length) {
-    let (chat_id, dicks) = get_chat_id_and_dicks(db);
-    let top = dicks.get_top(&chat_id, Offset::new(0), Limit::new(2), INACTIVITY_DAYS)
-        .await.expect("couldn't fetch the top");
-    assert_eq!(top.len(), 1);
-    assert_eq!(top[0].length, length);
-    assert_eq!(top[0].owner_name, NAME);
-}
-
 async fn check_top(dicks: &repo::Dicks, chat_id: &ChatIdKind, length: i64) {
     let d = dicks.get_top(chat_id, Offset::new(0), Limit::new(1), INACTIVITY_DAYS)
         .await.expect("couldn't fetch the top again");
@@ -300,7 +250,7 @@ async fn a_second_election_on_the_same_day_is_refused() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
     let chat_id = ChatIdPartiality::from(CHAT_ID_KIND);
-    users.create_or_update(USER_ID, NAME).await.expect("couldn't create the user");
+    users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
     dicks.create_or_grow(USER_ID, &chat_id, increment_of(5))
         .await
         .expect("couldn't create the dick")
@@ -320,41 +270,28 @@ async fn a_second_election_on_the_same_day_is_refused() {
     assert_eq!(length, 10, "a refused election must grow nobody");
 }
 
-/// The once-a-day rule itself: the growth `create_or_grow` refuses is the one it answers `None` to.
+/// The once-a-day rule: the growth `create_or_grow` refuses is the one it answers `None` to, and a
+/// bought attempt pays for a second growth, and is spent doing so.
 #[tokio::test]
-async fn a_second_growth_on_the_same_day_is_refused() {
+async fn a_second_growth_on_the_same_day_takes_a_bonus_attempt() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
-    users.create_or_update(USER_ID, NAME).await.expect("couldn't create the user");
+    users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
 
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(5))
         .await
         .expect("couldn't grow the dick")
         .expect("the first growth of the day must be allowed");
-
     let refused = dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(5))
         .await.expect("the second growth must be refused, not fail");
     assert!(refused.is_none(), "the second growth of the day must be refused");
-}
 
-/// The other half of the rule: a bought attempt pays for a second growth, and is spent doing so.
-#[tokio::test]
-async fn a_bonus_attempt_pays_for_a_second_growth() {
-    let db = fresh_db().await;
-    let repo::Repositories { dicks, users, .. } = repos(&db);
-    users.create_or_update(USER_ID, NAME).await.expect("couldn't create the user");
-    dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(5))
-        .await
-        .expect("couldn't create the dick")
-        .expect("the first growth of the day must be allowed");
     let chat_id = internal_chat_id(&db).await;
     set_bonus_attempts(&db, UID, chat_id, 1).await;
-
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(5))
         .await
         .expect("couldn't grow the dick")
         .expect("a bonus attempt must pay for the second growth");
-
     assert_eq!(bonus_attempts_of(&db, UID, chat_id).await, 0, "the attempt must be spent");
 }
 
@@ -364,7 +301,7 @@ async fn a_bonus_attempt_pays_for_a_second_growth() {
 async fn the_first_growth_of_the_day_spends_no_bonus_attempt() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
-    users.create_or_update(USER_ID, NAME).await.expect("couldn't create the user");
+    users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(5))
         .await
         .expect("couldn't create the dick")
@@ -387,13 +324,14 @@ async fn the_first_growth_of_the_day_spends_no_bonus_attempt() {
         "the day's first growth must not spend an attempt");
 }
 
-/// A write that is not a growth leaves the counter of bought attempts alone: only `create_or_grow`
-/// spends one.
+/// Only `create_or_grow` spends a bought attempt. A write that is not a growth leaves the counter
+/// alone and moves neither `updated_at` nor the day with it, so the rule still holds after one.
+/// Without this the day would reopen on every lost battle.
 #[tokio::test]
-async fn a_write_that_is_not_a_growth_spends_no_bonus_attempt() {
+async fn a_write_that_is_not_a_growth_touches_neither_the_attempts_nor_the_day() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
-    users.create_or_update(USER_ID, NAME).await.expect("couldn't create the user");
+    users.create_or_update(USER_ID, NAME, None).await.expect("couldn't create the user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(100))
         .await
         .expect("couldn't create the dick")
@@ -401,28 +339,12 @@ async fn a_write_that_is_not_a_growth_spends_no_bonus_attempt() {
     let chat_id = internal_chat_id(&db).await;
     set_bonus_attempts(&db, UID, chat_id, 2).await;
 
-    dicks.grow_no_attempts_check(&CHAT_ID_KIND, USER_ID, increment_of(7))
-        .await.expect("couldn't grow without the attempts check");
-
-    assert_eq!(bonus_attempts_of(&db, UID, chat_id).await, 2,
-        "a write that is not a growth must not spend an attempt");
-}
-
-/// A non-growth write moves neither `updated_at` nor the day with it, so the rule still holds after
-/// one. Without this the day would reopen on every lost battle.
-#[tokio::test]
-async fn a_write_that_is_not_a_growth_does_not_reopen_the_day() {
-    let db = fresh_db().await;
-    let repo::Repositories { dicks, users, .. } = repos(&db);
-    users.create_or_update(USER_ID, NAME).await.expect("couldn't create the user");
-    dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(100))
-        .await
-        .expect("couldn't create the dick")
-        .expect("the first growth of the day must be allowed");
-
     dicks.grow_no_attempts_check(&CHAT_ID_KIND, USER_ID, increment_of(-10))
         .await.expect("couldn't apply the non-growth change");
+    assert_eq!(bonus_attempts_of(&db, UID, chat_id).await, 2,
+        "a write that is not a growth must not spend an attempt");
 
+    set_bonus_attempts(&db, UID, chat_id, 0).await;
     let refused = dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), increment_of(5))
         .await.expect("the growth must be refused, not fail");
     assert!(refused.is_none(), "the day must still be closed");

@@ -13,25 +13,22 @@ mod broadcasts;
 mod deletions;
 mod perks;
 mod mentions;
+mod unshown_battles;
+mod fixtures;
 
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
-use chrono::{DateTime, Utc};
 use tokio::sync::OnceCell;
 use reqwest::Url;
-use domain_types::traits::SaturatingInto;
 use sqlx::{Pool, Postgres};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::AssertSqlSafe;
 use crate::config::DatabaseConfig;
-use crate::domain::primitives::UserId;
-use crate::domain::primitives::chat::TelegramChatId;
 use crate::repo;
-use crate::repo::ChatIdKind;
 use crate::test_containers::{self, SharedContainer};
 
-pub use dicks::{create_user, create_dick};
+pub use fixtures::*;
 
 const POSTGRES_USER: &str = "test";
 const POSTGRES_PASSWORD: &str = "test_pw";
@@ -42,21 +39,14 @@ const TEMPLATE_DB: &str = "test_template";
 const TEST_DB_PREFIX: &str = "test_run";
 const POSTGRES_PORT: u16 = 5432;
 
-/// The raw column value, so that a test can do arithmetic on it and hand it to a query. The domain
-/// value is [`USER_ID`], and [`user_id`] makes one out of a computed number.
-pub const UID: i64 = 12345;
-pub const CHAT_ID: i64 = -67890;
-pub const NAME: &str = "test";
-
-pub const USER_ID: UserId = UserId::new(UID as u64);
-pub const CHAT_ID_KIND: ChatIdKind = ChatIdKind::ID(TelegramChatId::new(CHAT_ID));
-
 static CONTAINER: SharedContainer = SharedContainer::new(
         "postgres", "postgres", "latest", POSTGRES_PORT,
         // Postgres prints this while setting itself up and again when it is really up.
         &["PostgreSQL init process complete; ready for start up.",
           "PostgreSQL init process complete; ready for start up."])
     .with_settle_millis(300)
+    // A throwaway database needs no durability, and Docker Desktop makes every flush to disk slow.
+    .with_cmd(&["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"])
     .with_env(&[("POSTGRES_USER", POSTGRES_USER),
                 ("POSTGRES_PASSWORD", POSTGRES_PASSWORD),
                 ("POSTGRES_DB", POSTGRES_DB)]);
@@ -72,71 +62,7 @@ pub async fn fresh_db() -> Pool<Postgres> {
         async { POSTGRES.get_or_init(SharedPostgres::start).await.create_database().await })
         .await
         .expect("the shared Postgres task failed");
-    connect_and_migrate(url).await
-}
-
-/// A user id a test computes instead of writing down, like `UID + 1` or an id taken from a loop.
-/// Such a value is not known while the code is compiled, so `literal!` does not fit.
-pub fn user_id(value: i64) -> UserId {
-    UserId::new(value.saturating_into())
-}
-
-pub fn get_chat_id_and_dicks(db: &Pool<Postgres>) -> (ChatIdKind, repo::Dicks) {
-    let dicks = repo::Dicks::new(db.clone(), Default::default());
-    let chat_id = ChatIdKind::ID(TelegramChatId::new(CHAT_ID));
-    (chat_id, dicks)
-}
-
-/// Every repository over the same database, built the way `main` builds them.
-///
-/// Meant to be destructured, so a test names the repositories it wants and no more:
-/// `let repo::Repositories { users, dicks, .. } = repos(&db);`. A test that needs a repository
-/// configured differently — a feature toggle turned on — still builds that one itself.
-pub fn repos(db: &Pool<Postgres>) -> repo::Repositories {
-    repo::Repositories::new(db, &Default::default(), Default::default())
-}
-
-/// The `Chats.id` of [`CHAT_ID`], which is what every other table's `chat_id` column points at.
-pub async fn internal_chat_id(db: &Pool<Postgres>) -> i64 {
-    sqlx::query_scalar!("SELECT id FROM Chats WHERE chat_id = $1", CHAT_ID)
-        .fetch_one(db)
-        .await
-        .expect("couldn't resolve the internal chat id")
-}
-
-/// A chat with nothing but a Telegram id, for the tests that need a second one or a chat without
-/// any of the rows `create_or_grow` would bring with it.
-pub async fn create_chat(db: &Pool<Postgres>, telegram_id: i64) -> i64 {
-    sqlx::query_scalar!("INSERT INTO Chats (chat_id) VALUES ($1) RETURNING id", telegram_id)
-        .fetch_one(db)
-        .await
-        .expect("couldn't create the chat")
-}
-
-/// A dick inserted directly, with a length and an age of the test's choosing.
-///
-/// A direct `INSERT` is the only way to give one an age: every write in the repositories stamps
-/// `updated_at` with the current time or leaves it where it is.
-pub async fn seed_aged_dick(db: &Pool<Postgres>, internal_chat_id: i64, uid: i64, length: i64, days_ago: i32) {
-    sqlx::query!(
-        "INSERT INTO Dicks (uid, chat_id, length, updated_at) \
-            VALUES ($1, $2, $3, current_timestamp - make_interval(days => $4))",
-        uid, internal_chat_id, length, days_ago)
-        .execute(db)
-        .await
-        .expect("couldn't seed an aged dick");
-}
-
-/// A lease, or any other deadline, far enough out that nothing under test can outlive it.
-pub async fn bonus_attempts_of(db: &Pool<Postgres>, uid: i64, internal_chat_id: i64) -> i32 {
-    sqlx::query_scalar!("SELECT bonus_attempts FROM Dicks WHERE uid = $1 AND chat_id = $2", uid, internal_chat_id)
-        .fetch_one(db)
-        .await
-        .expect("couldn't read bonus_attempts")
-}
-
-pub fn far_future() -> DateTime<Utc> {
-    Utc::now() + Duration::from_mins(10)
+    connect(url).await
 }
 
 /// One Postgres for the whole binary, reused across runs, with a database per test.
@@ -170,7 +96,8 @@ impl SharedPostgres {
                 .execute(&pool)
                 .await.unwrap_or_else(|e| panic!("couldn't run `{stmt}`: {e}"));
         }
-        let template = connect_and_migrate(db_url(port, TEMPLATE_DB)).await;
+        let template = repo::establish_database_connection(&test_config(db_url(port, TEMPLATE_DB)))
+            .await.expect("couldn't migrate the template database");
         // `CREATE DATABASE ... TEMPLATE` refuses to run while anyone is connected to the template.
         template.close().await;
 
@@ -210,18 +137,24 @@ fn db_url(port: u16, database: &str) -> Url {
         .expect("invalid database URL")
 }
 
-async fn connect_and_migrate(url: Url) -> Pool<Postgres> {
-    // A test drives its database from one task, so a couple of connections is plenty. The cap
-    // matters because every test in the binary holds a pool of its own at the same time.
-    // A generous wait for a connection, unlike production's: a test that queues here is queueing
-    // behind the whole suite's containers starting up, not behind a user watching a spinner.
-    let conf = DatabaseConfig {
-        url,
-        max_connections: 2,
-        min_connections: 1,
-        acquire_timeout: Duration::from_mins(1),
-    };
-    repo::establish_database_connection(&conf)
+/// A copy of the template is migrated already, so a test only connects to it.
+async fn connect(url: Url) -> Pool<Postgres> {
+    repo::connect(&test_config(url))
         .await.expect("couldn't establish a database connection")
 }
 
+fn test_config(url: Url) -> DatabaseConfig {
+    // A test of a race holds a transaction open, has a statement blocked on it and polls the
+    // database meanwhile, so the cap leaves room for that and one more. A pool opens only the
+    // connections it is asked for, so the cap costs the other tests nothing; it matters only
+    // because every test in the binary holds a pool of its own at the same time.
+    // A generous wait for a connection, unlike production's: the whole suite connects to the one
+    // Postgres at the same moment, while the other containers are still starting, and a connection
+    // that takes seconds then is load, not a failure.
+    DatabaseConfig {
+        url,
+        max_connections: 4,
+        min_connections: 1,
+        acquire_timeout: Duration::from_mins(1),
+    }
+}

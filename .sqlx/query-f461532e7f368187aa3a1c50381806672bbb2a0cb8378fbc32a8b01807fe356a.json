@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH found AS (\n                    SELECT id FROM Scheduled_Message_Deletions\n                    WHERE chat_id = $1 AND message_id = $2 AND message_kind = 'reply' AND finished_at IS NULL\n                ), kept AS (\n                    DELETE FROM Scheduled_Message_Deletions d\n                    USING found WHERE d.id = found.id AND d.state = 'created' AND d.finished_at IS NULL\n                    RETURNING d.id\n                )\n                SELECT EXISTS (SELECT 1 FROM kept) AS \"kept!\" FROM found",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kept!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f461532e7f368187aa3a1c50381806672bbb2a0cb8378fbc32a8b01807fe356a"
+}

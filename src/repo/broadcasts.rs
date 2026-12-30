@@ -1,10 +1,10 @@
-use autometrics::autometrics;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDate, Utc};
 use crate::domain::primitives::{AttemptsCount, Count, Limit, ScheduledBroadcastId, SupportedLanguage};
 use crate::domain::primitives::chat::{InternalChatId, TelegramChatId};
 use crate::errors::flat::flat;
 use crate::repository;
+use crate::instrumentation::{autometrics, span};
 
 /// How far a summary got. `Created` is the only actionable one; the rest are terminal and stay in
 /// the table until the cleaning process removes them, so that a queue which isn't doing its job can
@@ -62,7 +62,7 @@ repository!(ScheduledBroadcasts,
     /// Rows a concurrent claim holds are skipped rather than waited for; they are the claim's to
     /// finish.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(limit = %limit))]
+    #[span(skip_all, fields(limit = %limit))]
     pub async fn expire_stale(&self, limit: Limit) -> anyhow::Result<ExpiredBroadcasts> {
         let row = sqlx::query!(
             r#"WITH expired AS (
@@ -93,7 +93,7 @@ repository!(ScheduledBroadcasts,
     /// A row whose chat has since lost its Telegram id is finished as failed rather than skipped:
     /// the lease runs out, and a row nobody can act on would come back with every tick for ever.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(limit = %limit))]
+    #[span(skip_all, fields(limit = %limit))]
     pub async fn claim_due(&self, limit: Limit, lease_until: DateTime<Utc>) -> anyhow::Result<Vec<ScheduledBroadcast>> {
         let rows = sqlx::query!(
             r#"UPDATE Scheduled_Shrink_Broadcasts b SET fire_after = $2
@@ -140,7 +140,7 @@ repository!(ScheduledBroadcasts,
     /// visible before the chats are. The finished rows are left out: they are history, and counting
     /// them would make the gauge grow on its own until the cleaning process runs.
     #[autometrics]
-    #[tracing::instrument(skip_all)]
+    #[span(skip_all)]
     pub async fn count_pending(&self) -> anyhow::Result<Count<ScheduledBroadcast>> {
         sqlx::query_scalar!(
             r#"SELECT count(*) AS "count!: Count<ScheduledBroadcast>"
@@ -157,7 +157,7 @@ repository!(ScheduledBroadcasts,
     /// which an extra round trip here would have spent in advance. `NULL` leaves what is stored
     /// alone, so a caller that never worked the language out cannot erase one that did.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(id = %id))]
+    #[span(skip_all, fields(id = %id))]
     pub async fn postpone(
         &self,
         id: ScheduledBroadcastId,
@@ -178,7 +178,7 @@ repository!(ScheduledBroadcasts,
     /// Pushes the row back to `retry_after` without counting an attempt. `lang` behaves as in
     /// [`Self::postpone`].
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(id = %id))]
+    #[span(skip_all, fields(id = %id))]
     pub async fn defer(
         &self,
         id: ScheduledBroadcastId,
@@ -199,7 +199,7 @@ repository!(ScheduledBroadcasts,
     /// did — and what it couldn't do — can be read out of the table until the cleaning process
     /// takes it away. `lang` behaves as in [`Self::postpone`].
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(id = %id, state = %state))]
+    #[span(skip_all, fields(id = %id, state = %state))]
     pub async fn finish(
         &self,
         id: ScheduledBroadcastId,
@@ -219,7 +219,7 @@ repository!(ScheduledBroadcasts,
 
     /// Removes the rows that were finished before `older_than`, and says how many went.
     #[autometrics]
-    #[tracing::instrument(skip_all)]
+    #[span(skip_all)]
     pub async fn delete_finished(&self, older_than: DateTime<Utc>) -> anyhow::Result<u64> {
         let result = sqlx::query!(
             "DELETE FROM Scheduled_Shrink_Broadcasts WHERE finished_at IS NOT NULL AND finished_at < $1",

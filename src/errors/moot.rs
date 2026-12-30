@@ -1,6 +1,10 @@
 //! The failures of a request that leave nothing to do: the outcome it was after is already there,
 //! or nobody is waiting for it any more.
 
+#[cfg(test)]
+#[path = "tests/moot.rs"]
+mod tests;
+
 use teloxide::{ApiError, RequestError};
 
 /// Why a failed request is moot.
@@ -45,40 +49,5 @@ impl<T> IgnoreMoot for Result<T, RequestError> {
             .or_else(|error| Moot::of(&error)
                 .map(|moot| tracing::debug!(moot = moot.label(), "a request turned out to be moot"))
                 .ok_or(error))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use teloxide::{ApiError, RequestError};
-    use super::{IgnoreMoot, Moot};
-
-    #[test]
-    fn the_failures_that_leave_nothing_to_do_are_moot() {
-        let cases = [
-            (ApiError::InvalidQueryId, Moot::StaleQuery),
-            (ApiError::MessageNotModified, Moot::NotModified),
-            (ApiError::MessageToEditNotFound, Moot::MessageGone),
-            (ApiError::MessageToDeleteNotFound, Moot::MessageGone),
-            (ApiError::MessageIdInvalid, Moot::MessageGone),
-        ];
-        for (api, moot) in cases {
-            assert_eq!(Moot::of(&RequestError::Api(api)), Some(moot));
-        }
-    }
-
-    #[test]
-    fn a_refusal_is_not_moot() {
-        for api in [ApiError::MessageCantBeEdited, ApiError::BotBlocked, ApiError::Unknown("Bad Gateway".to_owned())] {
-            let result: Result<(), _> = Err(RequestError::Api(api));
-            assert!(result.ignore_moot().is_err());
-        }
-    }
-
-    #[test]
-    fn a_moot_failure_is_ignored() {
-        let result: Result<(), _> = Err(RequestError::Api(ApiError::InvalidQueryId));
-        let ignored = result.ignore_moot();
-        assert!(ignored.is_ok(), "a moot failure must not be an error");
     }
 }

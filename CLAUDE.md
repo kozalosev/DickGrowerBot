@@ -35,6 +35,9 @@ cargo build && cargo clippy --tests && cargo test
 # Regenerate sqlx offline query cache
 cargo sqlx prepare -- --tests
 
+# Coverage of every file, with the lines no test reached (cargo-llvm-cov, as in CI)
+cargo llvm-cov --workspace --show-missing-lines
+
 # Start via Docker Compose
 docker-compose up
 ```
@@ -51,23 +54,43 @@ The same gap hides dead code, since an unused function only warns on the non-tes
 that exists for the tests is marked `#[cfg(test)]` rather than left `pub` — `Cache::get_json` and
 `CacheConfig::redis` are the two of those.
 
+### New code comes with tests
+
+**Every new path gets a reasonable test in the same change**: a new branch of a handler, a query,
+a parser, a worker's outcome. Test what a user or Telegram can really send, and check what the
+path is for (the reply, the stored row, the request to Telegram), not only that it ran. A test
+that would still pass with the code broken tests nothing: break the code once and watch the
+test fail.
+
+Some paths aren't worth a test: wiring and startup (`main.rs`, registering the metrics), a
+fallback that only logs, a case the types or the bot itself rule out. Leave such a path
+untested only on purpose, and tell the user which paths and why when presenting the change.
+
+**A finished feature ends with a coverage report**, given to the user with the change: run
+`cargo llvm-cov --workspace --show-missing-lines` and show, for each file the feature added or
+changed, its line coverage and which of the *new* lines no test reached, each with the reason it
+was left. Lines that were uncovered before the change are not part of the report.
+
+Where a test goes is in *Feature-oriented handler/repo pairing* below. `test_bot::TestBot` drives
+a whole update through the dispatcher (see `dispatcher.md`), and `repo/test/` holds the
+repositories' fixtures.
+
+`#[autometrics]` and `#[span]`, which is `tracing::instrument`, are imported from
+`crate::instrumentation`, or the coverage can't see the function's body (see `observability.md`).
+
 ### Adding a new environment variable
 
-**Reading the variable in `config/` is only the first of six places.** A variable that works locally
-and is silently missing in production has been shipped more than once, because the container passes
-through an explicit list. Every new variable goes into **all** of these:
+**Reading the variable in `config/` is only the first of four places.** A variable that works locally
+and is silently missing in production has been shipped more than once. Every new variable goes into
+**all** of these:
 
 1. `src/config/` — where it is read;
 2. `.env.example` — commented out, with both the `localhost` and the in-Docker form when the value
-   is a host;
-3. `docker-compose.yml` — the `environment:` list of the `DickGrowerBot` service. **Missing it here
-   means the variable never reaches the container**, no matter what `.env` says;
-4. `Dockerfile` — the `ARG` list at the bottom. It changes nothing at runtime (`ARG` is build-time
-   only), but the list is kept complete as the inventory of what the image understands;
-5. the topic's file in `.claude/rules/` (see below) — what it does and what happens when it is
+   is a host. `docker-compose.yml` takes the whole `.env` through `env_file`, so it needs no change;
+3. the topic's file in `.claude/rules/` (see below) — what it does and what happens when it is
    unset. **Not `README.md`**: it is the
    project's index, and a variable's name, default or tuning advice is not what belongs there;
-6. the server-configs repo — the line in `DickGrowerBot/.env`, committed in plain text there; a secret goes into
+4. the server-configs repo — the line in `DickGrowerBot/.env`, committed in plain text there; a secret goes into
    `DickGrowerBot/.env.secrets.sops` instead, which only the user edits (`make secret-edit DIR=DickGrowerBot`), so
    give them the line. **`.env` lists every variable the bot reads**, a default value
    included; one whose mere presence changes something (a `DISABLE_*` switch) goes in commented
@@ -124,11 +147,12 @@ since "below" means nothing across files.
 | What each signal means | `signals.md` |
 | How a span of time is written in a setting | `durations.md` |
 | The pool's acquire timeout, `statement_timeout` | `database-pool.md` |
-| The bot's usernames; how a player's name is shown | `bot-names-and-usernames.md` |
+| The bot's usernames; a player's username; how a player's name is shown | `bot-names-and-usernames.md` |
 | Restricting the bot to forum topics | `topics.md` |
 | Self-destruction of messages and its worker | `self-destruction.md` |
-| The daily shrink and its broadcast queue | `daily-shrink.md` |
+| The regular shrink and its broadcast queue | `regular-shrink.md` |
 | The one `Throttle` | `throttle.md` |
+| Which updates the dispatcher handles in order | `dispatcher.md` |
 | Tracing, logs, errors, panics | `observability.md` |
 | Telegram API observer, moot refusals, unexpected ids | `telegram-api.md` |
 | The store of short-lived values (cache, locks), dialogue state | `cache.md` |
@@ -206,10 +230,38 @@ with a signed number — `LengthChange::value`, a Prometheus gauge — casts at 
 
 ### Feature-oriented handler/repo pairing
 
-Each bot feature is a vertical slice: a file in `handlers/` (e.g. `dick.rs`, `pvp.rs`,
-`loan.rs`, `promo.rs`, `perks.rs`, `dod.rs`, `import.rs`) driving business logic, backed
+Each bot feature is a vertical slice: a file in `handlers/` (e.g. `dick.rs`, `loan.rs`,
+`promo.rs`, `perks.rs`, `dod.rs`, `import.rs`) driving business logic, backed
 by a matching file in `repo/` (`dicks.rs`, `pvpstats.rs`, `loans.rs`, …) that owns the
 SQL. When adding a feature, follow this pairing rather than mixing DB access into handlers.
+
+A feature too big for one file becomes a directory split by purpose, as `handlers/pvp/` is: the
+command, the inline mode, the button press, the fight, and what they share. `mod.rs` only declares
+the modules and re-exports what the rest of the bot uses, so the callers' paths don't change.
+
+**A module's unit tests live in a `tests/` folder beside the module's file**, named after the
+module, and the module points at them at its top, below its other `mod` declarations:
+
+```rust
+// src/handlers/loan.rs
+#[cfg(test)]
+#[path = "tests/loan.rs"]
+mod tests;
+```
+
+`#[path]` only says where the file is read from; the module is still `loan::tests`, a *child* of
+`loan`, so it reaches private items, and the module's own file stays where it was. A folder holds
+the tests of all its modules (`handlers/tests/loan.rs`, `handlers/tests/perks.rs`, …), so a
+directory gets one such folder whatever its number of modules, and a code file holds code only. The
+path is relative to the directory of the file that declares it, so a `foo/mod.rs` writes
+`"tests/foo.rs"` too and gets `foo/tests/foo.rs` (`users`, `help`, `scheduler`, `handlers/info`,
+`handlers/utils`). The paths inside `checks`, declared inline in `handlers/mod.rs`, would count from
+`handlers/checks/`, which doesn't exist, so the module itself carries
+`#[cfg_attr(test, path = ".")]`. Don't write a `../` from such a folder: Windows resolves it, Linux
+doesn't, and the build fails in CI only. The module is always named `tests`, and a module has one.
+
+`repo/test/` is different: a real module, sibling to the repositories, holding the fixtures they
+share and tests that go through their public methods.
 
 ### Dependency injection
 
@@ -221,9 +273,9 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
 
 ## Code Style
 
-- **`new` builds a domain value; `literal!` is for the validated types only.** Six types validate
+- **`new` builds a domain value; `literal!` is for the validated types only.** Seven types validate
   anything: `Ratio`, `Percentage`, `FloatPercentage` (`ratio.rs`), `PromoCode` (`promo.rs`),
-  `PerkName` (`perk.rs`) and `StartParameter` (`deeplink.rs`).
+  `PerkName` (`perk.rs`), `StartParameter` (`deeplink.rs`) and `Username` (`username.rs`).
   They alone have the `check_literal`/`from_literal` pair, and
   `literal!(Ratio = 0.5)` is what makes the `assert!` run while the code is compiled; a bare
   `Ratio::from_literal(0.5)` skips the `const` block, and with it the check.
@@ -250,6 +302,11 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
   the source and the values arriving from the database, the environment and Telegram. Working on
   `&str` in a `const fn` means working on bytes, since `chars()` isn't const; `validators.rs` has
   the helpers.
+
+  **A string type may also take a looser form at runtime**, through
+  `validated(…, normalizer(f))`: `new` passes the `String` through `f` before the check, and so do
+  `FromStr` and `Deserialize`, which go through `new`. `check_literal` doesn't, so a literal in the
+  source has one spelling only. `Username` takes the `@` off this way.
 
   **Nothing has to be remembered here** — the compiler picks for you. A validated `new` returns a
   `Result`, so it will not compile where the value itself is wanted; an unvalidated type has no
@@ -279,7 +336,7 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
 
 - **A comment never points against the dependencies.** This one is strict. A module may describe
   what it is and what it depends on; it must **not** name, list or explain the things that depend on
-  it. No `[`crate::handlers::…`]` in `cache.rs`, no "used by the daily shrink" in a repo method, no
+  it. No `[`crate::handlers::…`]` in `cache.rs`, no "used by the regular shrink" in a repo method, no
   roll-call of call sites anywhere.
 
   Two reasons, and the first is enough. Such a comment is a second place to update when the caller
@@ -301,19 +358,20 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
   reasoning is worth keeping, it goes in this file, in a topic of `.claude/rules/`, or in the
   commit message.
 
-- **A file reads from its public surface downwards.** Constants and statics first, then the types,
-  then the functions; within each group, what callers use comes before what only this file uses. A
+- **A file reads from its public surface downwards.** The `mod` declarations open it, the tests'
+  among them, then come the constants and statics, the types and the functions; within each group,
+  what callers use comes before what only this file uses. A
   private helper — a small constructor, a one-line wrapper around a library call — belongs near the
   bottom, under the thing it serves.
 
   ```rust
   // ✅ src/cache.rs
+  #[cfg(test)] #[path = "tests/cache.rs"] mod tests;  // the tests, in src/tests/cache.rs
   pub enum Cache { … }          // what the rest of the bot sees
   impl Cache { … }
   trait CacheKey: Display {}    // how it spells its keys
   struct BotAdminKey(…);
   async fn connect_to(…) { … }  // a helper of one call site
-  #[cfg(test)] mod test { … }
   ```
 
   Not a rule to follow off a cliff: a type that only makes sense next to its user stays next to it,
@@ -329,7 +387,7 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
 
   ```rust
   // ❌ the values are baked into the text, the message is unique every time
-  tracing::warn!("daily shrink: couldn't notify chat {chat_id}: {err:#}");
+  tracing::warn!("regular shrink: couldn't notify chat {chat_id}: {err:#}");
 
   // ✅ constant message, values as fields (chat_id comes from the span)
   tracing::warn!(error = flat!(err), "couldn't notify the chat about the shrinks");
@@ -386,6 +444,13 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
   A domain number answers `is_zero()`, so a comparison against zero is spelled with it rather than
   through `.value()`.
 
+  **Localization uses two aliases, not wrappers** (`domain/primitives/localization.rs`): `TrKey` for a
+  key passed as a value, `LocalizedText` for what `t!` returned. Most keys stand right in a `t!` and
+  would pass a wrapper by, so `every_key_in_the_code_has_a_text` checks them all against `en.yml`
+  instead. It reads literals only and doesn't see a key built with `format!`.
+  `every_locale_has_every_text` compares the other locales with `en.yml`, because `t!` shows a text
+  they lack in English without a word.
+
   **Booleans and `chrono` types stay bare.** A wrapper is worth it when the bare type doesn't say
   what it holds, so two values can be swapped unnoticed. A `bool` field is named at every
   construction, and `DateTime<Utc>` already carries its unit, epoch and timezone. A `NaiveDate` is
@@ -429,7 +494,7 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
   repo layer does this: a query binds `uid as UserId` and sqlx's `Encode` does the converting.
 
   The metrics are the counter-example, and worth knowing before trying to tidy them. `Gauge::set`
-  and `Histogram::observe` (`src/metrics.rs`) take a bare `i64` / `f64`, and the callers name the
+  and `Histogram::observe` (`src/metrics/primitives.rs`) take a bare `i64` / `f64`, and the callers name the
   conversion. They cannot do otherwise: `domain_types` implements these traits **only for the pairs
   that lose something**, on the principle that an exact conversion must say `From`. So there is no
   `SaturatingInto<i64> for i64`, and a caller holding a Unix timestamp could not satisfy such a
@@ -491,6 +556,19 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
   assert_eq!(lang, None);
   ```
 
+- **An error wrapper derives its `From`** (`#[derive(derive_more::From)]`), never a hand-written
+  `impl From<X> for Wrapper` that only puts `X` in a variant. The derive is what lets `?` convert
+  each wrapped error, and it can't drift from the variants.
+
+  ```rust
+  // ✅
+  #[derive(derive_more::From)]
+  enum ChallengeError {
+      Refused(OpponentRefusal),
+      Failed(anyhow::Error),
+  }
+  ```
+
 - **Prefer combinators over `match` on `Result`/`Option`** when there are only two outcomes and
   you don't need `return`, extra conditions, or other special control flow. Use `map` /
   `map_err` / `and_then` / `unwrap_or_default` for the values and `inspect` / `inspect_err` for
@@ -546,6 +624,14 @@ Runtime features are gated by environment variables parsed in `config/`. Check `
 
 Migration files live in `migrations/`, numbered sequentially. They are applied
 automatically at *startup* (`sqlx::migrate!`) — no manual step needed to run the bot.
+
+An index is named `<table>_idx_<columns>` in lower case (`loans_idx_chat_id_uid`,
+`scheduled_message_deletions_idx_fire_after_pending`). Indexes that back constraints keep the
+names Postgres gives them (`_pkey`, `_key`). An index already in production is renamed by a new
+migration (`ALTER INDEX … RENAME TO`), never by editing the one that created it.
+
+sqlx checksums a migration's exact bytes, so `.gitattributes` keeps the files LF on every checkout.
+A migration that was applied and then checked out with other line endings is reported as modified.
 
 However, `cargo build`/`cargo check` compile-time-check queries against the live
 `DATABASE_URL` schema (unless relying on the offline `.sqlx/` cache), so after adding

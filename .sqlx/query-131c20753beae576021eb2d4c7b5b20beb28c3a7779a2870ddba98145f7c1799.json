@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT message_kind::text AS \"kind!\",\n                round(EXTRACT(EPOCH FROM fire_after - created_at))::bigint AS \"seconds!\"\n            FROM Scheduled_Message_Deletions WHERE chat_id = $1 ORDER BY fire_after",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "seconds!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "131c20753beae576021eb2d4c7b5b20beb28c3a7779a2870ddba98145f7c1799"
+}

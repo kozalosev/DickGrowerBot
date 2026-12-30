@@ -70,6 +70,14 @@ commands:
       enable: "🔔 提到我"
       disable: "🔕 别提到我"
     group_hint: "要让我在本群不再提到你，请按缩水提醒下方的 🔕。要更改所有群的设置，请在私聊中给我发送 /mentions。"
+  keep:
+    description: "保留你回复的消息"
+    kept: "🗿 这条消息会保留下来。"
+    errors:
+      not_reply: "请用这个命令回复我那条需要保留的消息。"
+      not_initiator: "只有发起挑战的人才能保留它。"
+      not_found: "我只能保留自己即将被删除的消息。"
+      too_late: "🧹 太晚了：这条消息已经在删除了。"
   privacy:
     description: "存储数据说明详见隐私政策，"
   voucher:
@@ -131,7 +139,9 @@ commands:
     description: "斗鸡！"
     results:
       start: "<b>%{name}</b> 向聊天发起了一个<b>%{bet} 厘米</b>的挑战！"
+      start_targeted: "<b>%{name}</b> 向 %{opponent} 发起了一个<b>%{bet} 厘米</b>的挑战！"
       finish: "胜利者是<b>%{winner_name}</b>！他的丁丁现在长度为<b>%{winner_length} 厘米</b>。失败者的丁丁长度为<b>%{loser_length}</b>。\n赌注是<b>%{bet} 厘米</b>。"
+      alert: "🏆 胜利者是%{winner_name}！他的丁丁现在长度为%{winner_length} 厘米，失败者的为%{loser_length} 厘米。赌注是%{bet} 厘米。"
       position:
         winner: "<b>%{name}</b> 在排行榜上的位置是<b>%{pos}</b>。"
         loser: "<b>%{name}</b> 在排行榜上的位置是<b>%{pos}</b>。"
@@ -139,14 +149,28 @@ commands:
         text: "<b>胜利者</b>的胜率 — <b>%{winner_win_rate}</b>。\n他当前的连胜 — <b>%{winner_win_streak}</b>，最大连胜 — <b>%{winner_win_streak_max}</b>。\n<b>失败者</b>的胜率 — <b>%{loser_win_rate}</b>。"
         lost_win_streak: "<b>%{lost_win_streak}</b> 连胜被终结了。"
       withheld: "<b>%{payout} 厘米</b> 从胜利者那里被扣留以偿还贷款。"
+      withdrawn: "<b>%{name}</b> 怂了，撤回了挑战！"
+      declined: "<b>%{name}</b> 怂了，拒绝了挑战！"
     button: "斗鸡！"
+    refuse_button: "我怂了"
+    inline_refusals:
+      not_found: "我不认识用这个用户名的人。只能挑战已经在某个聊天里和我玩过的人。检查一下有没有拼错。"
+      same_person: "你不能和自己斗鸡！在赌注后面写上对手的用户名。"
     errors:
-      no_args: "发起斗鸡要下注。"
+      no_args: "发起斗鸡要下注，可以填厘米数，也可以填自己长度的百分比：/pvp 10%。想挑战某位玩家，就再提及他，或回复他的消息。"
+      bet_out_of_range: "赌注只能在 0 到 %{max} 厘米之间。"
+      share_out_of_range: "百分比只能在 0 到 100% 之间。"
       not_enough:
         initiator: "呃。发起者的丁丁不够长，无法下这么大的赌注！"
         acceptor: "你的枪不够长 😣"
+        opponent: "呃。对手的丁丁不够长，无法下这么大的赌注！"
       same_person: "你不能和自己斗鸡！"
+      not_for_you: "这个挑战不是给你的！"
+      unknown_opponent: "我在这个聊天里不认识 %{username}。只能挑战在这里玩过的人。"
+      unknown_player: "我不认识 %{username}"
+      invalid_opponent: "只能挑战玩家，不能挑战机器人或频道。"
       battle_already_in_progress: "已经在斗鸡！结果立等可取"
+      already_refused: "这个挑战已经取消了！"
   stats:
     description: "统计"
     length: "长度: <b>%{length}</b>\n在排行榜上的位置: <b>%{pos}</b>"
@@ -159,6 +183,7 @@ commands:
     debt: "还需偿还 <b>%{debt} 厘米</b>"
     confirmation:
       text: "你的浦西将被重置为零，但每次增长将减少 <b>%{payout_percentage}</b>，直到偿还所有 <b>%{debt} 厘米</b>。"
+      total_debt: "加上当前的贷款，你总共需要偿还 <b>%{total} 厘米</b>。"
       buttons:
         agree: "我同意！"
         disagree: "不同意"
@@ -182,7 +207,7 @@ commands:
     errors:
       not_admin: "此命令仅供管理员使用！"
       bot_not_admin: "要导入其他机器人的数据，我也需要在这个聊天中拥有管理员权限——否则我将无法读取它们的消息。请给我管理员权限后重试。"
-      not_reply: "你必须回复由 %{origin_bots} 发送的非转发消息"
+      not_reply: "你必须回复由 %{competitor_bots} 发送的非转发消息"
       nothing_found: "这条消息中没有找到排行榜条目。"
       ambiguous_names: "无法导入：无法仅凭名字区分这些玩家。那个机器人在排行榜中只显示名字，因此名字必须是唯一的。\n\n有歧义的名字：%{names}"
       legacy_group: "此聊天无法导入——这是 Telegram 的限制：在普通群组（非超级群组）中，机器人即使是管理员也无法读取其他机器人发送的消息。请将群组转换为超级群组（例如在群组设置中设置公开链接），然后重新导入。\n\n重要提示：转换之后，请不要回复转换之前发送的旧消息——Telegram 根本不会把这类回复发送给机器人。请让排行榜重新发一次，然后回复新消息。"
@@ -228,6 +253,7 @@ inline:
       top: "获取聊天中最大的丁丁"
       dick_of_day: "选举今日丁丁"
       pvp: "赌 %{bet} 厘米，发起挑战！"
+      pvp_targeted: "赌 %{bet} 厘米，挑战 %{username}！"
       stats: "胜利统计"
       loan: "负数？申请贷款！"
       shrinks: "查看最近的缩水"
@@ -269,6 +295,7 @@ errors:
   group_account: "不能以群组或频道的身份游玩——请关闭匿名模式后重试！"
   feature_disabled: "此功能当前暂时禁用。"
   internal: "我这边出了点问题，请过几分钟再试。"
+  flood_wait: "Telegram 暂时不允许我更新这条消息。请等待 %{seconds} 秒后再按。"
   banned: "你在 %{date} 之前无法游玩。如果你认为这是误判，请用 /support 联系我们。"
   banned_inline_title: "你已被封禁"
   rate_limited: "请求过多！请稍作休息，一分钟后再试。"
@@ -276,3 +303,4 @@ errors:
 self_destruction:
   warning: "🧹 <i>为保持群聊整洁，此消息将在 <b>%{seconds}</b> 秒后删除……</i>"
   placeholder: "🧹 <i>为保持群聊整洁，此消息已清理。</i>"
+  too_late: "🧹 此消息即将被删除。请重新调用命令以继续翻页。"

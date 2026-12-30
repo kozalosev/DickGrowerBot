@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT chat_id, shrink_date = current_date AS \"today!\", state::text AS \"state!\"\n                FROM Scheduled_Shrink_Broadcasts ORDER BY shrink_date",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "chat_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "scheduled_shrink_broadcasts",
+            "name": "chat_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "today!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "state!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "bc2843bfe4575f0a2b18603a1f094a6f045f9d63243d60c5b20a3caa4771351e"
+}

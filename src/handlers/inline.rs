@@ -1,10 +1,11 @@
-use autometrics::autometrics;
-use rustc_hash::FxHashSet;
+#[cfg(test)]
+#[path = "tests/inline.rs"]
+mod tests;
+
 use std::fmt::Debug;
 use std::str::FromStr;
 use anyhow::{anyhow, Context};
 use futures::TryFutureExt;
-use once_cell::sync::Lazy;
 use rust_i18n::t;
 use strum::IntoEnumIterator;
 use strum_macros::{EnumIter, EnumString};
@@ -15,16 +16,18 @@ use teloxide::types::ParseMode::Html;
 use crate::errors::moot::IgnoreMoot;
 use crate::config::{AppConfig, MessageGroup, ThrottledBot};
 use crate::domain::objects::InlineMessageIdInfo;
-use crate::domain::primitives::{CharCount, LanguageCode, Page, UserId as DomainUserId, Username};
+use crate::domain::primitives::{CharCount, LanguageCode, Page, UserId as DomainUserId, DisplayName};
 use crate::domain::primitives::chat::{ChatIdFull, ChatIdSource, InlineMessageId, TelegramChatInstanceId};
 use crate::errors::details::{DetailedContext, Details};
 use crate::errors::flat::flat;
+use crate::errors::unreachable::is_failure;
 use crate::handlers::{banned_until_of, dick, dod, FromRefs, HandlerDeps, HandlerImplResult, HandlerResult, loan, shrink, stats, utils, pvp};
 use crate::handlers::info::{self, InfoCommands};
 use crate::handlers::utils::callbacks::CallbackDataWithPrefix;
 use crate::handlers::utils::Incrementor;
 use crate::metrics;
 use crate::repo::{NoChatIdError, Repositories};
+use crate::instrumentation::{autometrics, span};
 
 #[derive(Debug, strum_macros::Display, EnumIter, EnumString)]
 #[strum(serialize_all = "snake_case")]
@@ -70,8 +73,8 @@ impl InlineCommand {
     /// Whether the command has anything to offer under this config.
     fn is_available(&self, config: &AppConfig) -> bool {
         match self {
-            InlineCommand::Shrinks => config.daily_shrink.enabled(),
-            InlineCommand::Buy => config.auction_bot.is_some(),
+            InlineCommand::Shrinks => config.regular_shrink.enabled(),
+            InlineCommand::Buy => config.auction.is_some(),
             InlineCommand::Donate => config.donate_url.is_some(),
             _ => true,
         }
@@ -148,40 +151,17 @@ impl InlineCommand {
     }
 }
 
-type ExternalVariantBuilder = fn(&InlineQuery, &LanguageCode, &AppConfig, &Username) -> InlineQueryResult;
+type ExternalVariantBuilder = fn(&InlineQuery, &LanguageCode, &AppConfig, &DisplayName) -> InlineQueryResult;
 
-struct ExternalVariant {
-    result_id: &'static str,
-    builder: ExternalVariantBuilder
-}
-
-struct ExternalVariants {
-    result_ids: FxHashSet<&'static str>,
-    builders: Vec<ExternalVariantBuilder>
-}
-impl ExternalVariants {
-    fn new(variants: &'static [ExternalVariant]) -> Self {
-        let result_ids = variants.iter()
-            .map(|v| v.result_id)
-            .collect();
-        let builders = variants.iter()
-            .map(|v| v.builder)
-            .collect();
-        Self { result_ids, builders }
+static EXTERNAL_VARIANTS: [ExternalVariantBuilder; 1] = [
+    |query, lang_code, app_config, name| {
+        pvp::build_inline_keyboard_article_result(DomainUserId::from(&query.from), lang_code, name,
+            app_config.pvp_default_bet, None)
     }
-}
+];
 
-static EXTERNAL_VARIANTS: Lazy<ExternalVariants> = Lazy::new(|| ExternalVariants::new(&[
-    ExternalVariant {
-        result_id: "pvp",
-        builder: |query, lang_code, app_config, name| {
-            pvp::build_inline_keyboard_article_result(DomainUserId::from(&query.from), lang_code, name, app_config.pvp_default_bet)
-        }
-    }
-]));
-
-#[autometrics]
-#[tracing::instrument(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn inline_handler(
     bot: ThrottledBot,
     query: InlineQuery,
@@ -192,7 +172,8 @@ pub async fn inline_handler(
     metrics::INLINE_COUNTER.invoked();
 
     let name = utils::get_full_name(&query.from);
-    match repos.users.create_or_update(DomainUserId::from(&query.from), &name).await {
+    let username = utils::get_username(&query.from);
+    match repos.users.create_or_update(DomainUserId::from(&query.from), &name, username.as_ref()).await {
         Ok(_) => {},
         Err(e) if banned_until_of(&e).is_some() => {
             bot.answer_inline_query(query.id, [])
@@ -232,7 +213,7 @@ pub async fn inline_handler(
             InlineQueryResult::Article(article)
         })
         .collect();
-    for builder in &EXTERNAL_VARIANTS.builders {
+    for builder in &EXTERNAL_VARIANTS {
         results.push(builder(&query, &lang_code, &app_config, &name))
     }
 
@@ -245,8 +226,8 @@ pub async fn inline_handler(
     Ok(())
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(uid = result.from.id.0, lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(uid = result.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn inline_chosen_handler(
     bot: ThrottledBot,
     result: ChosenInlineResult,
@@ -256,10 +237,6 @@ pub async fn inline_chosen_handler(
     let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
     let lang_code = lang_resolver.execute().await;
     metrics::INLINE_COUNTER.finished();
-
-    if EXTERNAL_VARIANTS.result_ids.contains(result.result_id.as_str()) {
-        return Ok(())
-    }
 
     let maybe_chat_in_sync = result.inline_message_id.as_deref()
         .and_then(utils::try_resolve_chat_id)
@@ -296,8 +273,8 @@ pub async fn inline_chosen_handler(
     Ok(())
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn inline_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
@@ -333,8 +310,7 @@ pub async fn inline_callback_handler(
             edit.await.ignore_moot()?;
 
             // Legacy groups send no chosen result. For them this is the first place the bot sees
-            // the id. If the message is already scheduled, the insert does nothing, so paging does
-            // not move the time it will go at.
+            // the id. If the message is already scheduled, the insert does nothing.
             self_destruction.schedule_inline(InlineMessageId::new(inline_msg_id.clone()),
                 Some(chat_id.kind()), inline_result.group, char_count, &lang_code).await;
         } else {

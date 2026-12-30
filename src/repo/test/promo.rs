@@ -7,7 +7,7 @@ use crate::domain::primitives::chat::ChatIdPartiality;
 use crate::repo;
 use crate::repo::{ActivationError, PromoCodeParams};
 use crate::repo::test::{fresh_db, user_id, CHAT_ID_KIND, UID, USER_ID};
-use crate::repo::test::dicks::{check_dick, create_dick, create_user, create_user_and_dick_2};
+use crate::repo::test::{check_dick, create_dick, create_user, create_user_and_dick_2};
 
 const PROMO_CODE: &str = "test10";
 const PROMO_CODE_UPPERCASE: &str = "TEST10";

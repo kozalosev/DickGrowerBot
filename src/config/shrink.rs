@@ -1,12 +1,16 @@
+#[cfg(test)]
+#[path = "tests/shrink.rs"]
+mod tests;
+
 use std::time::Duration;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeDelta, Utc};
-use crate::domain::primitives::{AttemptsCount, DaysCount, Limit, Ratio};
+use crate::domain::primitives::{AttemptsCount, DaysCount, Limit, RateLimit, Ratio};
 use domain_types::literal;
 
-/// Tuning for the daily job that shrinks dicks neglected for a while (issue #15), and for the
+/// Tuning for the regular job that shrinks dicks neglected for a while (issue #15), and for the
 /// worker that delivers the summaries it owes (issue #154).
 #[derive(Clone, Default)]
-pub struct DailyShrinkConfig {
+pub struct RegularShrinkConfig {
     pub ratio: Ratio,
     pub inactivity_days: DaysCount,
     pub ramp_up_days: DaysCount,
@@ -26,6 +30,8 @@ pub struct DailyShrinkConfig {
     /// bounds the rows that statement locks and the time it may spend inside `statement_timeout`,
     /// not how much gets cleared: the cleanup repeats until the queue is empty.
     pub expiry_batch_size: Limit,
+    /// Whether a run starts as soon as the bot does, besides the scheduled ones.
+    pub run_on_startup: bool,
     pub broadcast: BroadcastConfig,
 }
 
@@ -37,9 +43,10 @@ pub struct BroadcastConfig {
     /// How many summaries one run of the worker claims.
     pub batch_size: Limit,
     /// How many of them it sends at once. What one run gets through is this many messages per round
-    /// trip to Telegram, so this is the knob for throughput and `batch_size` only bounds how much a
-    /// run claims.
+    /// trip to Telegram, up to `requests_per_sec`; `batch_size` only bounds how much a run claims.
     pub concurrency: Limit,
+    /// How many summaries go out in a second; the ones over it wait. Zero leaves them unpaced.
+    pub requests_per_sec: RateLimit,
     /// How long a claimed batch stays out of every other worker's reach.
     pub lease: Duration,
     /// The longest a single send may take before the worker gives up on it and moves on. A backstop
@@ -63,8 +70,8 @@ pub struct BroadcastConfig {
     pub language_sample: Limit,
 }
 
-impl DailyShrinkConfig {
-    /// The daily shrink runs only when both knobs are meaningfully set: a positive ratio to lose
+impl RegularShrinkConfig {
+    /// The regular shrink runs only when both knobs are meaningfully set: a positive ratio to lose
     /// and a positive grace period. Either being zero disables the feature — there's no separate flag.
     pub fn enabled(&self) -> bool {
         self.ratio > literal!(Ratio = 0.0) && !self.inactivity_days.is_zero()
@@ -98,6 +105,7 @@ impl Default for BroadcastConfig {
             poll_interval: Duration::from_secs(5),
             batch_size: Limit::new(200),
             concurrency: Limit::new(16),
+            requests_per_sec: RateLimit::new(20),
             lease: Duration::from_mins(5),
             send_timeout: Duration::from_secs(30),
             retry_delay: Duration::from_mins(1),
@@ -106,94 +114,5 @@ impl Default for BroadcastConfig {
             retention: Duration::from_hours(72),
             language_sample: Limit::new(100),
         }
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use std::time::Duration;
-    use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
-    use crate::domain::primitives::DaysCount;
-    use super::DailyShrinkConfig;
-
-    #[test]
-    fn a_daily_period_is_due_every_day() {
-        let config = config(1);
-        assert!(config.is_due(date(2026, 10, 15)));
-        assert!(config.is_due(date(2026, 10, 16)));
-    }
-
-    #[test]
-    fn a_zero_period_is_read_as_daily() {
-        assert!(config(0).is_due(date(2026, 10, 15)));
-    }
-
-    #[test]
-    fn a_weekly_period_falls_on_one_weekday() {
-        let config = config(7);
-        let due: Vec<_> = (1..=28)
-            .map(|day| date(2026, 10, day))
-            .filter(|&d| config.is_due(d))
-            .collect();
-        assert_eq!(due.len(), 4);
-        let weekday = due[0].weekday();
-        assert!(due.iter().all(|d| d.weekday() == weekday));
-    }
-
-    #[test]
-    fn a_longer_period_skips_the_days_between() {
-        let config = config(30);
-        let due = (0..90)
-            .map(|offset| date(2026, 1, 1) + chrono::Days::new(offset))
-            .filter(|&d| config.is_due(d))
-            .count();
-        assert_eq!(due, 3);
-    }
-
-    #[test]
-    fn a_start_still_ahead_is_today() {
-        let wait = starting_at(4, 30).till_next_run(at(1, 0));
-        assert_eq!(wait, Duration::from_mins(3 * 60 + 30));
-    }
-
-    #[test]
-    fn a_start_already_passed_is_tomorrow() {
-        let wait = starting_at(4, 30).till_next_run(at(5, 0));
-        assert_eq!(wait, Duration::from_hours(23) + Duration::from_mins(30));
-    }
-
-    #[test]
-    fn the_moment_of_the_start_waits_for_the_next_one() {
-        let wait = starting_at(4, 30).till_next_run(at(4, 30));
-        assert_eq!(wait, Duration::from_hours(24));
-    }
-
-    #[test]
-    fn the_default_start_is_midnight() {
-        let wait = DailyShrinkConfig::default().till_next_run(at(22, 15));
-        assert_eq!(wait, Duration::from_mins(105));
-    }
-
-    #[test]
-    fn a_run_is_scheduled_for_its_own_date() {
-        let scheduled = starting_at(4, 30).scheduled_at(date(2026, 10, 15));
-        assert_eq!(scheduled, at(4, 30));
-    }
-
-    fn config(period: u32) -> DailyShrinkConfig {
-        DailyShrinkConfig { period_days: DaysCount::new(period), ..Default::default() }
-    }
-
-    fn starting_at(hour: u32, minute: u32) -> DailyShrinkConfig {
-        let start_time = NaiveTime::from_hms_opt(hour, minute, 0).expect("a valid time");
-        DailyShrinkConfig { start_time, ..Default::default() }
-    }
-
-    fn at(hour: u32, minute: u32) -> DateTime<Utc> {
-        date(2026, 10, 15).and_hms_opt(hour, minute, 0).expect("a valid time").and_utc()
-    }
-
-    fn date(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).expect("invalid date")
     }
 }

@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO Scheduled_Message_Deletions (chat_id, message_id, message_kind, message_group, lang_code,\n                                                      fire_after, state, created_at, finished_at)\n                VALUES ($1, $2, 'reply', 'report', 'en', now() + interval '1 hour', $3, $4, $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4",
+        {
+          "Custom": {
+            "name": "deletion_state",
+            "kind": {
+              "Enum": [
+                "created",
+                "warned",
+                "removed",
+                "removed_before",
+                "removed_on_retry",
+                "expired",
+                "failed"
+              ]
+            }
+          }
+        },
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aacf7525406858aac48b02ab6ee4c743b412c108b6421e9b5323884bfb03a030"
+}

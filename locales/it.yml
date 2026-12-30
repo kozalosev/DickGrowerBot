@@ -70,6 +70,14 @@ commands:
       enable: "🔔 Taggami"
       disable: "🔕 Non taggarmi"
     group_hint: "Per non essere più taggato in questa chat, premi 🔕 sotto un promemoria sull'accorciamento. Per cambiarlo in tutte le chat, mandami /mentions in privato."
+  keep:
+    description: "Non eliminare il messaggio a cui rispondi"
+    kept: "🗿 Questo messaggio resta."
+    errors:
+      not_reply: "Rispondi con questo comando al mio messaggio che deve restare."
+      not_initiator: "Solo chi ha lanciato la sfida può tenerla."
+      not_found: "Posso tenere solo un mio messaggio che sta per essere eliminato."
+      too_late: "🧹 Troppo tardi: questo messaggio viene già eliminato."
   privacy:
     description: "Informativa sulla privacy che descrive quali dati memorizziamo"
   voucher:
@@ -131,7 +139,9 @@ commands:
     description: "Combatti con il pisello del tuo amico!"
     results:
       start: "<b>%{name}</b> ha sfidato il gruppo con una scommessa di <b>%{bet} cm</b>!"
+      start_targeted: "<b>%{name}</b> ha sfidato %{opponent} con una scommessa di <b>%{bet} cm</b>!"
       finish: "Il vincitore è <b>%{winner_name}</b>! Il suo pisello ora è lungo <b>%{winner_length} cm</b>. Quello del giocatore perdente è ora di <b>%{loser_length}</b>.\nLa scommessa era di <b>%{bet} cm</b>."
+      alert: "🏆 Il vincitore è %{winner_name}! Il suo pisello ora è lungo %{winner_length} cm, quello del perdente %{loser_length} cm. La scommessa era di %{bet} cm."
       position:
         winner: "La posizione nella classifica di <b>%{name}</b> è <b>%{pos}</b>."
         loser: "La posizione nella classifica di <b>%{name}</b> è <b>%{pos}</b>."
@@ -139,14 +149,28 @@ commands:
         text: "Tasso di vittoria del <b>vincitore</b> — <b>%{winner_win_rate}</b>.\nLa sua serie di vittorie attuale — <b>%{winner_win_streak}</b>, serie di vittorie massima — <b>%{winner_win_streak_max}</b>.\nTasso di vittoria del <b>perdente</b> — <b>%{loser_win_rate}</b>."
         lost_win_streak: "La serie di <b>%{lost_win_streak}</b> vittorie di fila è stata persa."
       withheld: "<b>%{payout} cm</b> sono stati trattenuti dal vincitore per pagare il debito."
+      withdrawn: "<b>%{name}</b> si è tirato indietro e ha ritirato la sfida!"
+      declined: "<b>%{name}</b> si è tirato indietro e ha rifiutato la sfida!"
     button: "Attacca!"
+    refuse_button: "Mi tiro indietro"
+    inline_refusals:
+      not_found: "Non conosco nessuno con questo username. Si può sfidare solo chi ha già giocato con me in qualche gruppo. Controlla che non ci siano errori di battitura."
+      same_person: "Non puoi sfidarti da solo! Scrivi lo username del tuo avversario dopo la scommessa."
     errors:
-      no_args: "Chiama il comando con un numero di centimetri che sei disposto a scommettere."
+      no_args: "Chiama il comando con un numero di centimetri che sei disposto a scommettere, o con una percentuale della tua lunghezza: /pvp 10%. Per sfidare un giocatore in particolare, menzionalo o rispondi a un suo messaggio."
+      bet_out_of_range: "Si può scommettere da 0 a %{max} cm."
+      share_out_of_range: "La percentuale deve essere compresa tra 0 e 100%."
       not_enough:
         initiator: "Meh. Il pisello dello sfidante non è lungo abbastanza per una tale scommessa!"
         acceptor: "Il tuo pisello non è abbastanza lungo 😣"
+        opponent: "Meh. Il pisello dell'avversario non è lungo abbastanza per una tale scommessa!"
       same_person: "Non puoi sfidarti da solo!"
+      not_for_you: "Questa sfida è per qualcun altro!"
+      unknown_opponent: "Non conosco %{username} in questo gruppo. Si può sfidare solo chi ha già giocato qui."
+      unknown_player: "Non conosco %{username}"
+      invalid_opponent: "Si può sfidare solo un giocatore, non un bot o un canale."
       battle_already_in_progress: "La battaglia è già in corso! Il messaggio verrà aggiornato in un momento…"
+      already_refused: "Questa sfida è stata annullata!"
   stats:
     description: "Statistiche"
     length: "Lunghezza: <b>%{length}</b>\nPosizione in classifica: <b>%{pos}</b>"
@@ -159,6 +183,7 @@ commands:
     debt: "Ti rimangono da pagare <b>%{debt} cm</b>"
     confirmation:
       text: "Il tuo debito verrà resettato, ma ogni crescita del tuo pisello sarà ridotta del <b>%{payout_percentage}</b> finché il debito di <b>%{debt} cm</b> non sarà saldato."
+      total_debt: "Con il prestito attuale, dovrai restituire <b>%{total} cm</b> in totale."
       buttons:
         agree: "Va bene!"
         disagree: "No, grazie"
@@ -182,7 +207,7 @@ commands:
     errors:
       not_admin: "Questo comando può essere utilizzato solo dagli admin!"
       bot_not_admin: "Per importare i dati da altri bot, ho bisogno anch'io dei diritti di amministratore in questa chat — altrimenti non potrò leggere i loro messaggi. Concedimi i diritti di amministratore e riprova."
-      not_reply: "Devi rispondere a un messaggio inviato da uno di %{origin_bots}"
+      not_reply: "Devi rispondere a un messaggio inviato da uno di %{competitor_bots}"
       nothing_found: "Non ho trovato voci della classifica in questo messaggio."
       ambiguous_names: "Importazione impossibile: i giocatori non si distinguono per nome. Quel bot mostra in classifica solo il nome, quindi i nomi devono essere unici.\n\nNomi ambigui: %{names}"
       legacy_group: "L'importazione non funziona in questa chat — è una limitazione di Telegram: nei gruppi base (non super) un bot non può leggere i messaggi di altri bot, nemmeno da amministratore. Converti il gruppo in un supergruppo (ad esempio impostando un link pubblico nelle impostazioni del gruppo) e ripeti l'importazione.\n\nImportante: dopo la conversione, non rispondere a messaggi vecchi inviati prima della conversione — Telegram non consegna al bot questo tipo di risposte. Chiedi che la classifica venga pubblicata di nuovo e rispondi al nuovo messaggio."
@@ -228,6 +253,7 @@ inline:
       top: "Mostra i piselli più grandi del gruppo"
       dick_of_day: "Eleggi il Pisello del Giorno"
       pvp: "Sfida per %{bet} cm!"
+      pvp_targeted: "Sfida %{username} per %{bet} cm!"
       stats: "Statistiche"
       loan: "Sei in debito? Chiedi un prestito!"
       shrinks: "Vedi gli accorciamenti recenti"
@@ -269,6 +295,7 @@ errors:
   group_account: "Non puoi giocare per conto di un gruppo o canale — disattiva la modalità anonima e riprova!"
   feature_disabled: "Questa funzione non è al momento disponibile."
   internal: "Qualcosa non ha funzionato da parte mia. Riprova tra qualche minuto."
+  flood_wait: "Telegram per ora non mi lascia aggiornare questo messaggio. Aspetta %{seconds} s prima di premere di nuovo."
   banned: "Non puoi giocare fino al %{date}. Se pensi sia un errore, scrivi con /support."
   banned_inline_title: "Sei bloccato"
   rate_limited: "Troppe richieste! Fai una pausa e riprova tra un minuto."
@@ -276,3 +303,4 @@ errors:
 self_destruction:
   warning: "🧹 <i>Per mantenere pulita la chat, questo messaggio verrà eliminato tra <b>%{seconds}</b> secondi…</i>"
   placeholder: "🧹 <i>Questo messaggio è stato rimosso per mantenere pulita la chat.</i>"
+  too_late: "🧹 Questo messaggio sta per essere eliminato. Richiama il comando per continuare a sfogliare."

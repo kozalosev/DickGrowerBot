@@ -2,7 +2,7 @@
 paths:
   - "src/config/throttle.rs"
   - "src/main.rs"
-  - "src/metrics.rs"
+  - "src/metrics/**"
   - "src/scheduler/broadcasts.rs"
 ---
 
@@ -22,10 +22,11 @@ each would allow the full budget, and together they would send twice as much.
 
 **It only governs sending.** The adaptor throttles the message-*sending* methods and passes
 everything else through: edits, deletions, callback answers and inline answers. So the deletion
-worker is not bounded by it at all. That is teloxide's judgement, not an oversight: the documented
-limits are about sending, and a deletion produces no message and no notification. What bounds the
-worker is `MSG_SELFDESTRUCT_CONCURRENCY`. If that judgement is ever wrong, a 429 is not final: the
-row is postponed and tried again, and it shows as `telegram_request_errors_total{kind="rate_limited"}`.
+worker is not bounded by it at all. That is teloxide's judgement, and it was wrong for a backlog: a
+restart after an outage drained one in a burst of 429s. So the worker paces itself with a pacer of
+its own, `MSG_SELFDESTRUCT_REQUESTS_PER_SEC` (see `self-destruction.md`), and a 429 that still gets
+through only defers the row.
+A flood wait on an edit a handler makes is in `telegram-api.md`.
 
 ```
 THROTTLE_MESSAGES_PER_SEC_OVERALL=30
@@ -46,6 +47,10 @@ minute, and every other chat's requests go past them. Upstream's worker kept the
 of `THROTTLE_MESSAGES_PER_SEC_OVERALL` slots, where a held-back request kept its slot and one group
 could block the bot. That is why the supergroup limit used to be 60.
 
+That holds for the throttle, not for the handler waiting in it. A handler that sends past its
+chat's limit waits for its slot, and so does every update queued behind it in the dispatcher.
+Which updates share a queue is in `dispatcher.md`.
+
 **A 429 pauses only the chat that got it.** The adaptor holds that chat's requests for the
 `retry_after` and then retries the refused one, so the answer is late rather than lost. Only when
 three chats are refused at the same time (`Settings::global_freeze_chats`, teloxide's default) does
@@ -53,7 +58,7 @@ it pause every chat, because that points to the bot-wide limit rather than to on
 `telegram_request_errors_total{kind="rate_limited"}`: a steady stream of those means the limits
 should come down.
 
-A hang *inside* the throttle (see `DAILY_SHRINK_BROADCAST_SEND_TIMEOUT` in `daily-shrink.md`) now
+A hang *inside* the throttle (see `REGULAR_SHRINK_BROADCAST_SEND_TIMEOUT` in `regular-shrink.md`) now
 stops the answers to users too, not only the broadcast. Only the broadcast has a timeout around its
 sends.
 
@@ -66,9 +71,10 @@ The bot is never in a channel; the name is teloxide's.
 `Settings::on_queue_full` is wired to `telegram_throttle_queue_full_total`. The worker calls it when
 requests that their chats' limits would allow are still waiting, because
 `THROTTLE_MESSAGES_PER_SEC_OVERALL` is used up. It does so at most once every 4 seconds, so the
-counter counts moments, not requests. A few of them at midnight are normal: that is the shrink
-broadcast. A number that keeps growing all day means the bot asks for more than the overall limit
-allows, and the answers to users are waiting too.
+counter counts moments, not requests. The shrink broadcast stays below that limit by a rate of its
+own, `REGULAR_SHRINK_BROADCAST_REQUESTS_PER_SEC` (see `regular-shrink.md`), so the counter should
+hardly grow during a run either. A number that keeps growing all day means the bot asks for more
+than the overall limit allows, and the answers to users are waiting too.
 
 **How long a request waited is `telegram_throttle_wait_seconds{chat_kind}`**, from
 `Settings::on_wait`, which the fork calls for every request the worker lets through. `chat_kind`

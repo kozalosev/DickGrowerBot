@@ -171,9 +171,9 @@ cat <<EOF
 
 Seeded. Today's row is still missing on purpose — start the bot with
 
-    SHRINK_RUN_ON_STARTUP=true
+    REGULAR_SHRINK_RUN_ON_STARTUP=true
 
-and the daily job will shrink those dicks immediately and post the notification, adding today to
+and the regular shrink will run immediately, shrink those dicks and post the notification, adding today to
 the list above. Then use the inline 'shrinks' command in the chat to page through the history.
 EOF
 fi

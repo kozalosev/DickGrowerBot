@@ -6,6 +6,7 @@ paths:
   - "src/repo/test/chats.rs"
   - "src/repo/test/deletions.rs"
   - "src/repo/test/dicks.rs"
+  - "src/repo/test/fixtures.rs"
   - "src/repo/test/import.rs"
   - "src/repo/test/loans.rs"
   - "src/repo/test/mentions.rs"
@@ -15,6 +16,7 @@ paths:
   - "src/repo/test/pvpstats.rs"
   - "src/repo/test/shrinks.rs"
   - "src/repo/test/stats.rs"
+  - "src/repo/test/unshown_battles.rs"
   - "src/repo/test/users.rs"
   - "src/test_containers.rs"
   - "Taskfile.yml"
@@ -41,7 +43,12 @@ load-bearing:
   fine.
 * **A template database.** The migrations run once per run into `test_template`; each test's
   database is `CREATE DATABASE … TEMPLATE test_template`, which is far cheaper than replaying every
-  migration 54 times.
+  migration for every test. A copy is migrated already, so a test only connects to it
+  (`repo::connect`), without the migrator's extra pool and lock.
+* **No flushes to disk.** The container runs with `fsync`, `synchronous_commit` and
+  `full_page_writes` off. Docker Desktop makes every flush slow, and the tests commit often: with
+  them on, the suite took two to three times as long. A container a test run left behind keeps the
+  command it was started with, so it gets the settings only once `task test:clean` has removed it.
 * **A reused container.** It is marked `ReuseDirective::Always` and deliberately outlives the run,
   so the next run finds it instead of paying the startup again. It is *only* removed by
   `task test:clean`. Its databases are named `test_run<pid>_<n>` and the ones left by earlier runs
@@ -57,3 +64,12 @@ This replaced one container per test: ~35s for the suite instead of ~75s. Don't 
 per-test or per-file container, and don't put the shared pool in a plain `static` without the
 runtime — both were tried and both fail in the ways described above.
 
+## Shared helpers
+
+A helper that tests in more than one file use goes into `src/repo/test/fixtures.rs`, with the
+shared constants (`UID`, `CHAT_ID`, `USER_ID`, …). `mod.rs` re-exports it whole, so every test,
+the handlers' included, imports from `crate::repo::test` and never from a sibling file. A helper
+that only one file needs stays at the bottom of that file.
+
+A query in a test is a macro (`query!`, `query_scalar!`), checked against the schema like any
+other. The runtime `sqlx::query` is for SQL that is built while the test runs or has to fail.

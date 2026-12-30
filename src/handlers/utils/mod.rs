@@ -1,9 +1,12 @@
 pub mod callbacks;
-pub mod locks;
 mod command_filter;
 mod tghack;
 mod incrementor;
 mod self_destruction;
+
+#[cfg(test)]
+#[path = "tests/utils.rs"]
+mod tests;
 
 pub use command_filter::*;
 pub use tghack::*;
@@ -13,7 +16,9 @@ pub use self_destruction::*;
 use teloxide::prelude::{Requester, UserId};
 use teloxide::types::{Chat, ChatKind, LinkPreviewOptions, Message, PublicChatKind, User};
 use crate::config::ThrottledBot;
-use crate::domain::primitives::{DaysCount, Username};
+use crate::domain::primitives::{DaysCount, DisplayName, Username};
+use crate::errors::flat::flat;
+use crate::instrumentation::span;
 
 pub fn disabled_link_preview() -> LinkPreviewOptions {
     LinkPreviewOptions {
@@ -43,17 +48,25 @@ pub fn is_forum(chat: &Chat) -> bool {
 /// Whether the user may change a chat-wide setting. Asked again on every button press: the
 /// callback's owner check only proves who invoked the picker, and rights can be taken away
 /// between the message and the tap.
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = user_id.0))]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = user_id.0))]
 pub async fn is_chat_admin(bot: &ThrottledBot, msg: &Message, user_id: UserId) -> anyhow::Result<bool> {
     let admins = bot.get_chat_administrators(msg.chat.id).await?;
     Ok(admins.into_iter().any(|member| member.user.id == user_id))
 }
 
-pub fn get_full_name(user: &User) -> Username {
+pub fn get_full_name(user: &User) -> DisplayName {
     let name = user.last_name.as_ref()
         .map(|last_name| format!("{} {}", user.first_name, last_name))
         .unwrap_or(user.first_name.clone());
-    Username::new(name)
+    DisplayName::new(name)
+}
+
+/// The user's username; `None` without one, or if Telegram sent an invalid one.
+pub fn get_username(user: &User) -> Option<Username> {
+    user.username.clone()
+        .and_then(|username| Username::new(username)
+            .inspect_err(|e| tracing::warn!(error = flat!(e), "ignoring an invalid username of a user"))
+            .ok())
 }
 
 /// The Russian declension of "day" a count governs: день for 1, дня for 2-4, дней for everything
@@ -73,10 +86,9 @@ pub fn days_word_ru(n: DaysCount) -> &'static str {
 }
 
 pub mod date {
-    use std::borrow::Cow;
     use chrono::{DateTime, Duration, Timelike, Utc};
     use rust_i18n::t;
-    use crate::domain::primitives::LanguageCode;
+    use crate::domain::primitives::{LanguageCode, LocalizedText};
 
     fn now_utc() -> DateTime<Utc> {
         if cfg!(test) {
@@ -99,7 +111,7 @@ pub mod date {
             .map(|tomorrow| tomorrow - now)
     }
 
-    pub fn get_time_till_next_day_string(lang_code: &LanguageCode) -> Cow<'_, str> {
+    pub fn get_time_till_next_day_string(lang_code: &LanguageCode) -> LocalizedText {
         duration_till_next_day()
             .map(|time_left| {
                 let hrs = time_left.num_hours();
@@ -108,32 +120,5 @@ pub mod date {
                     hours = hrs, minutes = mins)
             })
             .unwrap_or(t!("titles.time_till_next_day.none", locale = lang_code))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::domain::primitives::LanguageCode;
-    use super::*;
-
-    #[test]
-    fn get_time_till_next_day_string() {
-        let expected = "<b>1</b>h <b>49</b>m.";
-        let lang_code = LanguageCode::of("en");
-        let actual = date::get_time_till_next_day_string(&lang_code);
-        let actual = &actual[actual.len()-expected.len()..];
-        assert_eq!(expected, actual)
-    }
-
-    #[test]
-    fn days_word_ru_declines_by_the_last_two_digits() {
-        let cases = [
-            (1, "день"), (21, "день"),
-            (2, "дня"), (4, "дня"), (24, "дня"),
-            (5, "дней"), (0, "дней"), (11, "дней"), (12, "дней"), (14, "дней"), (111, "дней"),
-        ];
-        for (n, expected) in cases {
-            assert_eq!(days_word_ru(DaysCount::new(n)), expected, "n = {n}");
-        }
     }
 }

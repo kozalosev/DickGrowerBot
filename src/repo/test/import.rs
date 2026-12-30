@@ -5,7 +5,7 @@ use crate::domain::primitives::{Length, LengthChange, UserId};
 use crate::domain::primitives::chat::{ChatIdKind, TelegramChatId};
 use crate::repo;
 use crate::repo::test::{fresh_db, repos, user_id, CHAT_ID, CHAT_ID_KIND, UID, USER_ID};
-use crate::repo::test::dicks::{check_dick, create_dick, create_user, create_user_and_dick_2};
+use crate::repo::test::{check_dick, create_dick, create_user, create_user_and_dick_2};
 
 /// A chat the import is not asked about, used to check it stays untouched.
 const OTHER_CHAT_ID: i64 = -11111;

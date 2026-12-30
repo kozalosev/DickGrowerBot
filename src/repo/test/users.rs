@@ -1,13 +1,13 @@
 use sqlx::{Pool, Postgres};
+use domain_types::literal;
 use domain_types::traits::ApproxInto;
 use crate::domain::objects::User;
-use crate::domain::primitives::{BonusPercent, DaysCount, LengthChange, Ratio, UserId};
+use crate::domain::primitives::{BonusPercent, DaysCount, LengthChange, Ratio, UserId, Username};
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TelegramChatId};
 use crate::repo;
-use crate::repo::test::{fresh_db, repos, user_id, CHAT_ID, NAME, UID, USER_ID};
-use crate::repo::test::dicks::{create_another_user_and_dick, create_user_and_dick_2};
+use crate::repo::test::{create_another_user_and_dick, create_user_and_dick_2, fresh_db, repos, user_id, CHAT_ID, INACTIVITY_DAYS, NAME, UID,
+    USER_ID};
 
-const INACTIVITY_DAYS: DaysCount = DaysCount::new(7);
 const POOREST_BONUS: BonusPercent = BonusPercent::new(100);
 const RECENT_WINS_DAYS: DaysCount = DaysCount::new(5);
 /// The χ² of four outcomes (three degrees of freedom) that chance alone exceeds once in a million runs.
@@ -22,9 +22,11 @@ async fn create_or_update() {
         .expect("couldn't fetch the empty list of members");
     assert_eq!(members.len(), 0);
 
-    let u = users.create_or_update(USER_ID, NAME).await
+    let u = users.create_or_update(USER_ID, NAME, Some(&literal!(Username = "Some_Player"))).await
         .expect("creation failed");
     check_user_with_name(&u, NAME);
+    let username = username_of(&db, USER_ID).await;
+    assert_eq!(username.as_deref(), Some("Some_Player"));
 
     let members = users.get_all_users().await
         .expect("couldn't fetch the list of members after creation");
@@ -32,13 +34,25 @@ async fn create_or_update() {
 
     const NEW_NAME: &str = "foo_bar";
 
-    let u = users.create_or_update(USER_ID, NEW_NAME).await
+    let u = users.create_or_update(USER_ID, NEW_NAME, None).await
         .expect("creation failed");
     check_user_with_name(&u, NEW_NAME);
+    let username = username_of(&db, USER_ID).await;
+    assert_eq!(username, None, "a user who dropped the username");
 
     let members = users.get_all_users().await
         .expect("couldn't fetch the list of members after update");
     check_member_with_name(&members, NEW_NAME);
+
+    let new_holder = user_id(UID + 1);
+    users.create_or_update(USER_ID, NEW_NAME, Some(&literal!(Username = "Some_Player"))).await
+        .expect("couldn't give the username back");
+    users.create_or_update(new_holder, NAME, Some(&literal!(Username = "some_player"))).await
+        .expect("a username seen on another account must move to it");
+    let old = username_of(&db, USER_ID).await;
+    let new = username_of(&db, new_holder).await;
+    assert_eq!(old, None, "the username must be taken off its previous holder, whatever the case");
+    assert_eq!(new.as_deref(), Some("some_player"));
 }
 
 #[tokio::test]
@@ -178,6 +192,71 @@ async fn get_random_active_member_with_poor_in_priority_penalizes_recent_winners
     assert!(recent_winner_wins > other_wins / 2, "past wins must not count when the window is empty");
 }
 
+#[tokio::test]
+async fn find_chat_member_by_username() {
+    let db = fresh_db().await;
+    let repo::Repositories { users, dicks, .. } = repos(&db);
+    let chat_id = ChatIdKind::ID(TelegramChatId::new(CHAT_ID));
+    let other_chat_id = ChatIdKind::ID(TelegramChatId::new(CHAT_ID - 1));
+
+    users.create_or_update(USER_ID, NAME, Some(&literal!(Username = "Some_Player")))
+        .await.expect("couldn't create the user");
+    let found = users.find_chat_member_by_username(&chat_id, &literal!(Username = "some_player"))
+        .await.expect("couldn't look the user up");
+    assert!(found.is_none(), "not a member without a dick in the chat");
+
+    dicks.create_or_grow(USER_ID, &chat_id.clone().into(), LengthChange::signed(0))
+        .await.expect("couldn't create a dick");
+    let found = users.find_chat_member_by_username(&chat_id, &literal!(Username = "some_player"))
+        .await.expect("couldn't look the user up")
+        .expect("the member must be found whatever the case");
+    assert_eq!(found.uid, USER_ID);
+
+    let elsewhere = users.find_chat_member_by_username(&other_chat_id, &literal!(Username = "some_player"))
+        .await.expect("couldn't look the user up in another chat");
+    assert!(elsewhere.is_none());
+}
+
+#[tokio::test]
+async fn find_player_by_username() {
+    let db = fresh_db().await;
+    let repo::Repositories { users, dicks, .. } = repos(&db);
+    let chat_id = ChatIdKind::ID(TelegramChatId::new(CHAT_ID));
+
+    users.create_or_update(USER_ID, NAME, Some(&literal!(Username = "Some_Player")))
+        .await.expect("couldn't create the user");
+    let found = users.find_player_by_username(&literal!(Username = "some_player"))
+        .await.expect("couldn't look the user up");
+    assert!(found.is_none(), "not a player without a dick anywhere");
+
+    dicks.create_or_grow(USER_ID, &chat_id.into(), LengthChange::signed(0))
+        .await.expect("couldn't create a dick");
+    let found = users.find_player_by_username(&literal!(Username = "some_player"))
+        .await.expect("couldn't look the user up")
+        .expect("the player must be found whatever the case");
+    assert_eq!(found.uid, USER_ID);
+
+    let nobody = users.find_player_by_username(&literal!(Username = "somebody"))
+        .await.expect("couldn't look an unknown username up");
+    assert!(nobody.is_none());
+}
+
+#[tokio::test]
+async fn the_username_column_follows_the_username_rule() {
+    let db = fresh_db().await;
+    let users = repo::Users::new(db.clone());
+    users.create_or_update(USER_ID, NAME, None)
+        .await.expect("couldn't create the user");
+
+    for sample in ["abcd", "p_l_a_y", "Some_Player2", "abc", "2player", "_player", "player_", "some__player", "some-player"] {
+        let stored = sqlx::query!("UPDATE Users SET username = $1 WHERE uid = $2", sample, USER_ID as UserId)
+            .execute(&db)
+            .await;
+        let valid = Username::new(sample.to_owned()).is_ok();
+        assert_eq!(stored.is_ok(), valid, "the column and the type must agree on {sample}");
+    }
+}
+
 async fn draw_winners(
     users: &repo::Users,
     chat_id: &ChatIdKind,
@@ -224,6 +303,12 @@ fn count(v: &[UserId], uid: i64) -> usize {
         .count()
 }
 
+async fn username_of(db: &Pool<Postgres>, uid: UserId) -> Option<String> {
+    sqlx::query_scalar!("SELECT username FROM Users WHERE uid = $1", uid as UserId)
+        .fetch_one(db)
+        .await.expect("couldn't read the username")
+}
+
 fn check_user_with_name(user: &User, name: &str) {
     assert_eq!(user.uid, USER_ID);
     assert_eq!(user.name.value(), name);
@@ -241,7 +326,7 @@ async fn create_member(db: &Pool<Postgres>) {
     let chat_id = ChatIdKind::ID(TelegramChatId::new(CHAT_ID));
     let uid = USER_ID;
 
-    users.create_or_update(uid, NAME)
+    users.create_or_update(uid, NAME, None)
         .await.expect("couldn't create a user");
     dicks.create_or_grow(uid, &chat_id.into(), LengthChange::signed(0))
         .await.expect("couldn't create a dick");

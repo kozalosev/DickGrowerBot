@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "tests/cleanup.rs"]
+mod tests;
+
 use std::time::Duration;
 use derive_more::Constructor;
 use crate::cache::{Cache, CacheKey};
@@ -8,6 +12,7 @@ use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality};
 use crate::errors::flat::flat;
 use crate::metrics;
 use crate::repo::Chats;
+use crate::instrumentation::span;
 
 /// Keyed by chat, because each of them decides for itself.
 #[derive(derive_more::Display)]
@@ -34,7 +39,7 @@ impl CleanupPolicy {
     ///
     /// A failed read reports the chat as having decided nothing, so a database the bot can't reach
     /// leaves its messages behaving the way they were configured to.
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn settings(&self, chat_id: &ChatIdKind) -> ChatCleanupSettings {
         self.cache.read_through(CleanupKey(chat_id.clone()), self.ttl, &metrics::CHAT_CLEANUP, || async {
             self.chats.get_cleanup_settings(chat_id).await

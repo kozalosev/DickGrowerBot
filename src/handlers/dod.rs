@@ -1,4 +1,7 @@
-use autometrics::autometrics;
+#[cfg(test)]
+#[path = "tests/dod.rs"]
+mod tests;
+
 use anyhow::anyhow;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
@@ -8,10 +11,13 @@ use crate::{metrics, reply_html_ephemeral, repo};
 use crate::config::{AppConfig, DickOfDaySelectionMode, MessageGroup, ThrottledBot};
 use crate::domain::objects::{DickOfDayResult, GrowthResult, User};
 use crate::repo::DickOfDayIntentStatus;
-use crate::domain::primitives::{LanguageCode, Username};
+use crate::domain::primitives::{LanguageCode, DisplayName};
+use crate::errors::flat::flat;
+use crate::errors::unreachable::is_failure;
 use crate::handlers::{FromRefs, HandlerDeps, HandlerResult, TaggedReply, reply_html, utils};
 use crate::handlers::utils::{Increment, Incrementor};
 use crate::handlers::utils::disabled_link_preview;
+use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]
 #[command(rename_rule = "snake_case")]
@@ -21,8 +27,8 @@ pub enum DickOfDayCommands {
     Dod,
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn dod_cmd_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -87,7 +93,10 @@ pub(crate) async fn dick_of_day_impl(
         },
         None => no_candidates_answer(lang_code),
     };
-    let announcement = repos.announcements.get_new(&chat_id.kind(), lang_code).await?
+    let announcement = repos.announcements.get_new(&chat_id.kind(), lang_code)
+        .await
+        .inspect_err(|e| tracing::warn!(error = flat!(e), "couldn't get the announcement"))
+        .unwrap_or_default()
         .inspect(|_| metrics::ANNOUNCEMENT_SHOWN.record(lang_code.to_supported_language()))
         .map(|announcement| format!("\n\n<i>{announcement}</i>"))
         .unwrap_or_default();
@@ -113,7 +122,7 @@ fn chosen_answer(
     (text, MessageGroup::Event)
 }
 
-fn already_chosen_answer(name: &Username, lang_code: &LanguageCode) -> (String, MessageGroup) {
+fn already_chosen_answer(name: &DisplayName, lang_code: &LanguageCode) -> (String, MessageGroup) {
     metrics::CMD_DOD_REJECTED.rejected(RejectionReason::DoneToday);
     let text = t!("commands.dod.already_chosen", locale = lang_code, name = name.escaped()).into_owned();
     (text, MessageGroup::Notice)

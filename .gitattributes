@@ -4,3 +4,7 @@
 
 # Shell scripts run inside Linux containers, where a CRLF checkout breaks the shebang (`/bin/bash^M`).
 *.sh text eol=lf
+
+# sqlx records a checksum of each migration's bytes, so a CRLF checkout is "modified" to a database
+# that applied the LF file, and the other way round.
+migrations/*.sql text eol=lf

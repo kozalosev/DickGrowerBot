@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name AS \"name: PerkName\", id AS \"id: PerkId\" FROM Perks\n                WHERE name IN ('add-perk-1', 'add-perk-2') ORDER BY name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name: PerkName",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "perks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id: PerkId",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "perks",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "b82e21963bb4edbebd6a513ccbe4307c76a6772caa63a3398fda14cba7b12366"
+}

@@ -1,22 +1,26 @@
-use std::borrow::Cow;
+#[cfg(test)]
+#[path = "tests/mentions.rs"]
+mod tests;
+
 use anyhow::anyhow;
-use autometrics::autometrics;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
 use teloxide::payloads::AnswerCallbackQuerySetters;
 use teloxide::prelude::{CallbackQuery, Message, Requester};
 use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, ReplyMarkup};
 use crate::errors::moot::IgnoreMoot;
+use crate::errors::unreachable::is_failure;
 use crate::commands::{CommandToggles, MenuScope, PublishedCommands};
 use crate::config::ThrottledBot;
 use crate::metrics::RejectionReason;
 use crate::config::MessageGroup::Notice;
-use crate::domain::primitives::{LanguageCode, UserId};
+use crate::domain::primitives::{LanguageCode, LocalizedText, UserId};
 use crate::domain::primitives::chat::ChatIdKind;
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
-use crate::handlers::utils::{callbacks, get_full_name};
+use crate::handlers::utils::{callbacks, get_full_name, get_username};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::{metrics, reply_html, reply_html_ephemeral};
+use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]
 #[command(rename_rule = "lowercase")]
@@ -33,8 +37,8 @@ impl PublishedCommands for MentionsCommands {
 
 /// In a private chat, shows the user's mention setting for every chat with a button to flip it.
 /// In a group, answers with a hint.
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn mentions_cmd_handler(bot: ThrottledBot, msg: Message, deps: HandlerDeps) -> HandlerResult {
     let HandlerDeps { repos, self_destruction, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
@@ -51,7 +55,7 @@ pub async fn mentions_cmd_handler(bot: ThrottledBot, msg: Message, deps: Handler
         .ok_or(anyhow!("unexpected absence of a FROM field"))?;
     let uid = UserId::from(from);
 
-    repos.users.create_or_update(uid, &get_full_name(from)).await?;
+    repos.users.create_or_update(uid, &get_full_name(from), get_username(from).as_ref()).await?;
     let enabled = repos.users.get_shrink_mentions_enabled(uid).await?;
 
     reply_html!(bot, msg, render_state(enabled, &lang_code),
@@ -59,18 +63,19 @@ pub async fn mentions_cmd_handler(bot: ThrottledBot, msg: Message, deps: Handler
     Ok(())
 }
 
-pub fn callback_filter(query: CallbackQuery) -> bool {
-    MentionsCallbackData::check_prefix(query)
-}
-
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
-pub async fn mentions_callback_handler(bot: ThrottledBot, query: CallbackQuery, deps: HandlerDeps) -> HandlerResult {
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+pub async fn mentions_callback_handler(
+    bot: ThrottledBot,
+    query: CallbackQuery,
+    data: MentionsCallbackData,
+    deps: HandlerDeps,
+) -> HandlerResult {
     let HandlerDeps { repos, lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
     let uid = UserId::from(&query.from);
 
-    match MentionsCallbackData::parse(&query)? {
+    match data {
         MentionsCallbackData::Set(enabled) => {
             repos.users.set_shrink_mentions_enabled(uid, enabled).await?;
             metrics::CMD_MENTIONS.finished();
@@ -103,7 +108,7 @@ pub async fn mentions_callback_handler(bot: ThrottledBot, query: CallbackQuery, 
     Ok(())
 }
 
-fn render_state(enabled: bool, lang_code: &LanguageCode) -> Cow<'static, str> {
+fn render_state(enabled: bool, lang_code: &LanguageCode) -> LocalizedText {
     let key = if enabled { "commands.mentions.enabled" } else { "commands.mentions.disabled" };
     t!(key, locale = lang_code)
 }
@@ -140,29 +145,6 @@ impl TryFrom<String> for MentionsCallbackData {
             "off" => Ok(Self::Set(false)),
             "here" => Ok(Self::ToggleHere),
             _ => Err(InvalidCallbackDataBuilder(&data).split_err()),
-        }
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
-    use super::MentionsCallbackData;
-
-    #[test]
-    fn test_callback_data_wire_format() {
-        assert_eq!(MentionsCallbackData::Set(true).to_data_string(), "mentions:on");
-        assert_eq!(MentionsCallbackData::Set(false).to_data_string(), "mentions:off");
-        assert_eq!(MentionsCallbackData::ToggleHere.to_data_string(), "mentions:here");
-    }
-
-    #[test]
-    fn test_callback_data_round_trip() {
-        for data in [MentionsCallbackData::Set(true), MentionsCallbackData::Set(false), MentionsCallbackData::ToggleHere] {
-            let query = build_callback_query(data.to_data_string());
-            let parsed = MentionsCallbackData::parse(&query)
-                .expect("couldn't parse the callback data");
-            assert_eq!(parsed, data);
         }
     }
 }

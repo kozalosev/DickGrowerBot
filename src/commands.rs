@@ -1,14 +1,18 @@
+#[cfg(test)]
+#[path = "tests/commands.rs"]
+mod tests;
+
+use std::sync::LazyLock;
 use rustc_hash::FxHashSet;
 use futures::future::join_all;
-use once_cell::sync::Lazy;
 use rust_i18n::t;
 use teloxide::RequestError;
 use teloxide::requests::Requester;
 use teloxide::types::{BotCommand, BotCommandScope};
 use teloxide::utils::command::BotCommands;
 use crate::config::{CachedEnvToggles, ThrottledBot};
-use crate::handlers::{CleanupCommands, DickCommands, DickOfDayCommands, HelpCommands, ImportCommands, InfoCommands, LanguageCommands, LoanCommands, MentionsCommands, PrivacyCommands, PromoCommands, StartCommands, SupportCommands, TopicsCommands};
-use crate::handlers::pvp::{BattleCommands, BattleCommandsNoArgs};
+use crate::handlers::{CleanupCommands, DickCommands, DickOfDayCommands, HelpCommands, ImportCommands, InfoCommands, KeepCommands, LanguageCommands, LoanCommands, MentionsCommands, PrivacyCommands, PromoCommands, StartCommands, SupportCommands, TopicsCommands};
+use crate::handlers::pvp::BattleCommands;
 use crate::handlers::stats::StatsCommands;
 
 /// The name of every command the bot answers, without the leading slash and lowercased — the
@@ -17,7 +21,7 @@ use crate::handlers::stats::StatsCommands;
 /// Built from the same `bot_commands()` the menu is built from, so a command added there is
 /// covered here as well. In a group with several bots most `/…` messages are addressed to someone
 /// else, and this is how the bot tells its own apart.
-pub static COMMAND_NAMES: Lazy<FxHashSet<String>> = Lazy::new(|| {
+pub static COMMAND_NAMES: LazyLock<FxHashSet<String>> = LazyLock::new(|| {
     [
         StartCommands::bot_commands(),
         HelpCommands::bot_commands(),
@@ -29,10 +33,10 @@ pub static COMMAND_NAMES: Lazy<FxHashSet<String>> = Lazy::new(|| {
         TopicsCommands::bot_commands(),
         CleanupCommands::bot_commands(),
         MentionsCommands::bot_commands(),
+        KeepCommands::bot_commands(),
         DickCommands::bot_commands(),
         DickOfDayCommands::bot_commands(),
         BattleCommands::bot_commands(),
-        BattleCommandsNoArgs::bot_commands(),
         LoanCommands::bot_commands(),
         ImportCommands::bot_commands(),
         InfoCommands::bot_commands(),
@@ -118,6 +122,7 @@ pub async fn set_my_commands(
         BattleCommands::bot_commands(),
         LoanCommands::bot_commands(),
         StatsCommands::bot_commands(),
+        KeepCommands::published_commands(MenuScope::Group, toggles),
         InfoCommands::published_commands(MenuScope::Group, toggles),
     ];
     // The chat-wide /language, /topics, /cleanup and /reset are admin-only, so they live in the
@@ -169,62 +174,4 @@ async fn set_commands(
     request.scope.replace(scope);
     request.await?;
     Ok(())
-}
-
-#[cfg(test)]
-mod test {
-    use crate::handlers::{CleanupCommands, InfoCommands, LanguageCommands, MentionsCommands, SupportCommands};
-    use super::{CommandToggles, PublishedCommands};
-    use super::MenuScope::{Admins, Group, Private};
-
-    const NOTHING: [&str; 0] = [];
-
-    #[test]
-    fn switched_commands_follow_their_toggles() {
-        let on = toggles(true);
-        assert_eq!(names(MentionsCommands::published_commands(Private, &on)), ["/mentions"]);
-        assert_eq!(names(SupportCommands::published_commands(Private, &on)), ["/support"]);
-        assert_eq!(names(CleanupCommands::published_commands(Admins, &on)), ["/cleanup"]);
-        assert_eq!(names(LanguageCommands::published_commands(Private, &on)), ["/language"]);
-        assert_eq!(names(InfoCommands::published_commands(Private, &on)), ["/buy", "/donate"]);
-
-        let off = toggles(false);
-        assert_eq!(names(MentionsCommands::published_commands(Private, &off)), NOTHING);
-        assert_eq!(names(SupportCommands::published_commands(Private, &off)), NOTHING);
-        assert_eq!(names(CleanupCommands::published_commands(Admins, &off)), NOTHING);
-        assert_eq!(names(LanguageCommands::published_commands(Private, &off)), NOTHING);
-        assert_eq!(names(LanguageCommands::published_commands(Admins, &off)), ["/language"]);
-        assert_eq!(names(InfoCommands::published_commands(Private, &off)), NOTHING);
-    }
-
-    #[test]
-    fn info_commands_are_published_where_they_make_sense() {
-        let on = toggles(true);
-        let private = names(InfoCommands::published_commands(Private, &on));
-        let group = names(InfoCommands::published_commands(Group, &on));
-        let admins = names(InfoCommands::published_commands(Admins, &on));
-        assert_eq!(private, ["/buy", "/donate"]);
-        assert_eq!(group, ["/voucher", "/buy", "/donate"]);
-        assert_eq!(admins, ["/reset"]);
-    }
-
-    fn toggles(enabled: bool) -> CommandToggles {
-        CommandToggles {
-            env: Default::default(),
-            personal_language_enabled: enabled,
-            support_enabled: enabled,
-            cleanup_enabled: enabled,
-            mentions_enabled: enabled,
-            auction_enabled: enabled,
-            donate_enabled: enabled,
-        }
-    }
-
-    /// The commands as the menu shows them: `set_commands` drops the undescribed aliases.
-    fn names(commands: Vec<teloxide::types::BotCommand>) -> Vec<String> {
-        commands.into_iter()
-            .filter(|cmd| !cmd.description.is_empty())
-            .map(|cmd| cmd.command)
-            .collect()
-    }
 }

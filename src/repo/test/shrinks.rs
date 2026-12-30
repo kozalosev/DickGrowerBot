@@ -103,19 +103,19 @@ async fn shrink_all(shrinks: &repo::Shrinks, ratio: Ratio, grace_days: DaysCount
             .await.expect("couldn't read a batch of chats");
         let Some(last) = batch.last().copied() else { break };
         after = Some(last);
-        total += shrinks.perform_daily_shrink(&batch, ratio, grace_days, ramp_up_days)
-            .await.expect("couldn't perform the daily shrink");
+        total += shrinks.perform_regular_shrink(&batch, ratio, grace_days, ramp_up_days)
+            .await.expect("couldn't perform the regular shrink");
     }
     total
 }
 
 #[tokio::test]
-async fn test_perform_daily_shrink() {
+async fn test_perform_regular_shrink() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
     // A fresh dick for USER_ID — also creates the Chats row. It must NOT be shrunk (grown today).
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the primary user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), LengthChange::signed(100))
         .await.expect("couldn't create the fresh dick");
@@ -123,21 +123,21 @@ async fn test_perform_daily_shrink() {
 
     // A stale, positive dick — the only expected victim.
     let victim_uid = UID + 1;
-    users.create_or_update(user_id(victim_uid), "stale-victim")
+    users.create_or_update(user_id(victim_uid), "stale-victim", None)
         .await.expect("couldn't create the victim user");
     seed_aged_dick(&db, chat_id, victim_uid, 100, 10).await;
     let victim_updated_at_before = updated_at_of(&db, victim_uid, chat_id).await;
 
     // A stale but zero-length dick — must be left alone (only length > 0 shrinks).
     let zero_uid = UID + 2;
-    users.create_or_update(user_id(zero_uid), "zero-length")
+    users.create_or_update(user_id(zero_uid), "zero-length", None)
         .await.expect("couldn't create the zero-length user");
     seed_aged_dick(&db, chat_id, zero_uid, 0, 10).await;
 
     // A stale, positive dick with a pending bonus attempt — shrinking it must not burn the attempt,
     // since a shrink is not a growth.
     let bonus_uid = UID + 3;
-    users.create_or_update(user_id(bonus_uid), "has-bonus")
+    users.create_or_update(user_id(bonus_uid), "has-bonus", None)
         .await.expect("couldn't create the bonus user");
     seed_aged_dick_with_bonus_attempts(&db, chat_id, bonus_uid, 100, 10, 1).await;
 
@@ -170,18 +170,18 @@ async fn test_perform_daily_shrink() {
 /// A chat the bot can't post to keeps shrinking — only the broadcast is skipped, and the scheduler
 /// needs the flag to know that.
 #[tokio::test]
-async fn test_perform_daily_shrink_reports_unreachable_chats() {
+async fn test_perform_regular_shrink_reports_unreachable_chats() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, chats, .. } = repos(&db);
 
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), LengthChange::signed(100))
         .await.expect("couldn't create the dick");
     let chat_id = internal_chat_id(&db).await;
 
     let victim_uid = UID + 1;
-    users.create_or_update(user_id(victim_uid), "stale-victim")
+    users.create_or_update(user_id(victim_uid), "stale-victim", None)
         .await.expect("couldn't create the victim user");
     seed_aged_dick(&db, chat_id, victim_uid, 100, 10).await;
 
@@ -205,7 +205,7 @@ async fn test_perform_daily_shrink_reports_unreachable_chats() {
 /// A chat known only by its `chat_instance` can't be messaged proactively at all, so it shrinks
 /// without ever being queued. Its members still see the events through the `shrinks` command.
 #[tokio::test]
-async fn test_perform_daily_shrink_queues_nothing_for_an_inline_only_chat() {
+async fn test_perform_regular_shrink_queues_nothing_for_an_inline_only_chat() {
     let db = fresh_db().await;
     let repo::Repositories { shrinks, users, .. } = repos(&db);
 
@@ -213,7 +213,7 @@ async fn test_perform_daily_shrink_queues_nothing_for_an_inline_only_chat() {
         .fetch_one(&db).await.expect("couldn't create the inline-only chat");
 
     let victim_uid = UID + 1;
-    users.create_or_update(user_id(victim_uid), "stale-victim")
+    users.create_or_update(user_id(victim_uid), "stale-victim", None)
         .await.expect("couldn't create the victim user");
     seed_aged_dick(&db, chat_id, victim_uid, 100, 10).await;
 
@@ -229,18 +229,18 @@ async fn test_perform_daily_shrink_queues_nothing_for_an_inline_only_chat() {
 /// The unique index is what keeps a chat from being told twice about the same day, however often
 /// the run is repeated — the property that makes re-running a partly failed day safe.
 #[tokio::test]
-async fn test_perform_daily_shrink_queues_one_summary_per_chat_and_day() {
+async fn test_perform_regular_shrink_queues_one_summary_per_chat_and_day() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the primary user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), LengthChange::signed(100))
         .await.expect("couldn't create the fresh dick");
     let chat_id = internal_chat_id(&db).await;
 
     let victim_uid = UID + 1;
-    users.create_or_update(user_id(victim_uid), "stale-victim")
+    users.create_or_update(user_id(victim_uid), "stale-victim", None)
         .await.expect("couldn't create the victim user");
     seed_aged_dick(&db, chat_id, victim_uid, 100, 10).await;
 
@@ -251,7 +251,7 @@ async fn test_perform_daily_shrink_queues_one_summary_per_chat_and_day() {
     // second length change nor a second summary.
     let batch = shrinks.select_chats_batch(None, BATCH_SIZE)
         .await.expect("couldn't read a batch of chats");
-    let repeated = shrinks.perform_daily_shrink(&batch, literal!(Ratio = 0.1), GRACE_DAYS, NO_RAMP).await;
+    let repeated = shrinks.perform_regular_shrink(&batch, literal!(Ratio = 0.1), GRACE_DAYS, NO_RAMP).await;
     assert!(repeated.is_err(), "shrinking the same chat twice in one day must not go through");
 
     assert_eq!(length_of(&db, victim_uid, chat_id).await, 90);
@@ -259,11 +259,11 @@ async fn test_perform_daily_shrink_queues_one_summary_per_chat_and_day() {
 }
 
 #[tokio::test]
-async fn test_perform_daily_shrink_ramps_up_the_ratio() {
+async fn test_perform_regular_shrink_ramps_up_the_ratio() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the primary user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), LengthChange::signed(1))
         .await.expect("couldn't create a dummy dick and the Chats row");
@@ -272,21 +272,21 @@ async fn test_perform_daily_shrink_ramps_up_the_ratio() {
     // Just past the grace period (7 days): the first overdue day, so the ramp (over 4 days)
     // is at its smallest step — 1/4 of the full ratio.
     let just_overdue_uid = UID + 1;
-    users.create_or_update(user_id(just_overdue_uid), "just-overdue")
+    users.create_or_update(user_id(just_overdue_uid), "just-overdue", None)
         .await.expect("couldn't create the just-overdue user");
     seed_aged_dick(&db, chat_id, just_overdue_uid, 1000, 7).await;
 
     // Overdue for exactly the ramp's length (grace + ramp = 11 days): the ramp has fully
     // kicked in, so the full ratio applies.
     let fully_ramped_uid = UID + 2;
-    users.create_or_update(user_id(fully_ramped_uid), "fully-ramped")
+    users.create_or_update(user_id(fully_ramped_uid), "fully-ramped", None)
         .await.expect("couldn't create the fully-ramped user");
     seed_aged_dick(&db, chat_id, fully_ramped_uid, 1000, 10).await;
 
     // Way overdue: the ramp is capped, so this must lose the same as the fully-ramped dick above,
     // not more.
     let way_overdue_uid = UID + 3;
-    users.create_or_update(user_id(way_overdue_uid), "way-overdue")
+    users.create_or_update(user_id(way_overdue_uid), "way-overdue", None)
         .await.expect("couldn't create the way-overdue user");
     seed_aged_dick(&db, chat_id, way_overdue_uid, 1000, 20).await;
 
@@ -303,18 +303,18 @@ async fn test_perform_daily_shrink_ramps_up_the_ratio() {
 /// current length so it can never be shrunk past 0 into negative territory. This pins down the
 /// terminal step directly: a 1 cm dick with a tiny ratio still loses exactly 1 cm, landing on 0.
 #[tokio::test]
-async fn test_perform_daily_shrink_floor_reaches_exactly_zero() {
+async fn test_perform_regular_shrink_floor_reaches_exactly_zero() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the primary user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), LengthChange::signed(1))
         .await.expect("couldn't create a dummy dick and the Chats row");
     let chat_id = internal_chat_id(&db).await;
 
     let victim_uid = UID + 1;
-    users.create_or_update(user_id(victim_uid), "one-cm-left")
+    users.create_or_update(user_id(victim_uid), "one-cm-left", None)
         .await.expect("couldn't create the victim");
     seed_aged_dick(&db, chat_id, victim_uid, 1, 100).await;
 
@@ -327,7 +327,7 @@ async fn test_perform_daily_shrink_floor_reaches_exactly_zero() {
 }
 
 /// `DaysCount` wraps a `u32`; a `grace_days` above `i32::MAX` (but still a perfectly valid `u32`,
-/// e.g. from a misconfigured `DAILY_SHRINK_INACTIVITY_DAYS`) used to get bound into the query as `.value() as
+/// e.g. from a misconfigured `REGULAR_SHRINK_INACTIVITY_DAYS`) used to get bound into the query as `.value() as
 /// i32`, which silently flipped negative on overflow — turning "hasn't grown in N days" into
 /// "grown within N days" and shrinking *everyone*, including dicks grown moments ago, with no
 /// error anywhere. `DaysCount` now embeds directly (`u32` bumped to `i64`/`bigint` on the wire,
@@ -335,24 +335,24 @@ async fn test_perform_daily_shrink_floor_reaches_exactly_zero() {
 /// now surfaces as a genuine Postgres error instead of silently corrupting the result — fail loud,
 /// not silently wrong. Nothing gets shrunk on this call, so it's a safe failure mode too.
 #[tokio::test]
-async fn test_perform_daily_shrink_rejects_overflowing_grace_days_instead_of_wrapping() {
+async fn test_perform_regular_shrink_rejects_overflowing_grace_days_instead_of_wrapping() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the primary user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), LengthChange::signed(1))
         .await.expect("couldn't create a dummy dick and the Chats row");
     let chat_id = internal_chat_id(&db).await;
 
     let victim_uid = UID + 1;
-    users.create_or_update(user_id(victim_uid), "hundred-days-old")
+    users.create_or_update(user_id(victim_uid), "hundred-days-old", None)
         .await.expect("couldn't create the victim");
     seed_aged_dick(&db, chat_id, victim_uid, 100, 100).await;
 
     let absurd_grace_days = DaysCount::new(3_000_000_000); // > i32::MAX (~2.15 billion), valid u32
     let chat_ids = &[internal(chat_id)];
-    let result = shrinks.perform_daily_shrink(chat_ids, literal!(Ratio = 0.5), absurd_grace_days, NO_RAMP).await;
+    let result = shrinks.perform_regular_shrink(chat_ids, literal!(Ratio = 0.5), absurd_grace_days, NO_RAMP).await;
 
     assert!(result.is_err(), "an out-of-range grace_days must error, not silently wrap to negative");
     assert_eq!(length_of(&db, victim_uid, chat_id).await, 100,
@@ -364,14 +364,14 @@ async fn test_get_shrinks_for_date_only_returns_that_day() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the primary user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), LengthChange::signed(100))
         .await.expect("couldn't create the fresh dick");
     let chat_id = internal_chat_id(&db).await;
 
     let victim_uid = UID + 1;
-    users.create_or_update(user_id(victim_uid), "victim")
+    users.create_or_update(user_id(victim_uid), "victim", None)
         .await.expect("couldn't create the victim");
     seed_aged_dick(&db, chat_id, victim_uid, 100, 10).await;
 
@@ -396,7 +396,7 @@ async fn test_get_shrinks_for_date_pages() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the primary user and the Chats row");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), LengthChange::signed(1))
         .await.expect("couldn't create a dummy dick");
@@ -406,7 +406,7 @@ async fn test_get_shrinks_for_date_pages() {
     // unambiguous (get_shrinks_for_date orders by lost_length DESC).
     for (n, lost) in [(1i32, 30i64), (2, 20), (3, 10)] {
         let uid = UID + i64::from(n);
-        users.create_or_update(user_id(uid), &format!("victim-{n}"))
+        users.create_or_update(user_id(uid), &format!("victim-{n}"), None)
             .await.expect("couldn't create a victim");
         seed_aged_dick(&db, chat_id, uid, 100, 10).await;
         seed_old_shrink(&db, chat_id, uid, lost, 1).await;
@@ -434,7 +434,7 @@ async fn test_get_latest_shrink_date_returns_none_without_history() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the primary user and the Chats row");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), LengthChange::signed(1))
         .await.expect("couldn't create a dummy dick");
@@ -452,7 +452,7 @@ async fn test_get_latest_and_adjacent_shrink_dates() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, shrinks, users, .. } = repos(&db);
 
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the primary user and the Chats row");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), LengthChange::signed(1))
         .await.expect("couldn't create a dummy dick");
@@ -462,7 +462,7 @@ async fn test_get_latest_and_adjacent_shrink_dates() {
     // confirm MAX/MIN collapse duplicates rather than erroring.
     for (n, days_ago) in [(1i32, 1i32), (2, 1), (3, 3), (4, 8)] {
         let uid = UID + i64::from(n);
-        users.create_or_update(user_id(uid), &format!("victim-{n}"))
+        users.create_or_update(user_id(uid), &format!("victim-{n}"), None)
             .await.expect("couldn't create a victim");
         seed_old_shrink(&db, chat_id, uid, 10, days_ago).await;
     }
@@ -497,7 +497,7 @@ async fn test_get_player_uids_sample() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
 
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the primary user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), LengthChange::signed(1))
         .await.expect("couldn't create the first dick");
@@ -505,7 +505,7 @@ async fn test_get_player_uids_sample() {
 
     for n in 1..=2 {
         let uid = UID + n;
-        users.create_or_update(user_id(uid), &format!("player-{n}"))
+        users.create_or_update(user_id(uid), &format!("player-{n}"), None)
             .await.expect("couldn't create a player");
         seed_aged_dick(&db, chat_id, uid, 10, 1).await;
     }
@@ -527,7 +527,7 @@ async fn the_player_sample_stops_at_its_limit() {
     let db = fresh_db().await;
     let repo::Repositories { dicks, users, .. } = repos(&db);
 
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the primary user");
     dicks.create_or_grow(USER_ID, &CHAT_ID_KIND.into(), LengthChange::signed(1))
         .await.expect("couldn't create the first dick");
@@ -535,7 +535,7 @@ async fn the_player_sample_stops_at_its_limit() {
 
     for n in 1..=4 {
         let uid = UID + n;
-        users.create_or_update(user_id(uid), &format!("player-{n}"))
+        users.create_or_update(user_id(uid), &format!("player-{n}"), None)
             .await.expect("couldn't create a player");
         seed_aged_dick(&db, chat_id, uid, 10, 1).await;
     }
@@ -561,7 +561,7 @@ async fn every_chat_is_reached_across_the_batches() {
         let chat_id = sqlx::query_scalar!("INSERT INTO Chats (chat_id) VALUES ($1) RETURNING id", -1000 - i)
             .fetch_one(&db).await.expect("couldn't create the chat");
         let uid = UID + 100 + i;
-        users.create_or_update(user_id(uid), "stale-victim")
+        users.create_or_update(user_id(uid), "stale-victim", None)
             .await.expect("couldn't create the victim user");
         seed_aged_dick(&db, chat_id, uid, 100, 10).await;
         seeded.push((chat_id, uid));

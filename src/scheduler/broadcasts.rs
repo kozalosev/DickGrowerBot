@@ -1,5 +1,8 @@
+#[cfg(test)]
+#[path = "tests/broadcasts.rs"]
+mod tests;
+
 use std::time::Duration;
-use autometrics::autometrics;
 use chrono::Utc;
 use futures::{stream, StreamExt};
 use teloxide::{ApiError, RequestError};
@@ -14,12 +17,18 @@ use crate::config::{AppConfig, ThrottledBot};
 use crate::domain::primitives::{LanguageCode, Page, ScheduledBroadcastId, SupportedLanguage};
 use crate::domain::primitives::chat::{ChatIdKind, InternalChatId};
 use crate::errors::flat::flat;
+use crate::errors::unreachable::is_chat_unreachable;
 use crate::handlers::shrink::{build_shrink_keyboard, shrinks_page_for_internal_chat, ShrinkView};
 use crate::metrics;
 use crate::repo::{BroadcastState, Repositories, ScheduledBroadcast};
 use super::{backoff, never_reached_telegram};
+use super::pacer::Pacer;
 use crate::topics::TopicPolicy;
 use crate::users::LanguageService;
+use crate::instrumentation::{autometrics, span};
+
+/// A summary is one message.
+pub(super) const REQUESTS_PER_SUMMARY: u64 = 1;
 
 /// Keyed by chat, because what is cached is which language that chat's players speak.
 #[derive(derive_more::Display)]
@@ -32,6 +41,7 @@ impl CacheKey for BroadcastLanguageKey {}
 #[derive(Clone, Copy)]
 pub struct BroadcastDeps<'a> {
     pub bot: &'a ThrottledBot,
+    pub pacer: &'a Pacer,
     pub repos: &'a Repositories,
     pub language_service: &'a LanguageService,
     pub topics: &'a TopicPolicy,
@@ -56,15 +66,16 @@ enum Outcome {
 
 /// Takes one batch of summaries whose time has come and sends each of them.
 #[autometrics]
-#[tracing::instrument(skip_all)]
+#[span(skip_all)]
 pub async fn run_pending_broadcasts(deps: BroadcastDeps<'_>) -> anyhow::Result<()> {
-    let config = &deps.config.daily_shrink.broadcast;
+    let config = &deps.config.regular_shrink.broadcast;
+    let lease = deps.pacer.lease(config.batch_size, REQUESTS_PER_SUMMARY, config.lease);
     let due = deps.repos.broadcasts
-        .claim_due(config.batch_size, Utc::now() + config.lease)
+        .claim_due(config.batch_size, Utc::now() + lease)
         .await?;
     // The empty runs are measured too: an idle worker is what tells a queue that keeps up from one
     // that is merely being asked for less than it holds.
-    metrics::DAILY_SHRINK_BROADCAST_BATCH_SIZE.observe(due.len().approx_into());
+    metrics::REGULAR_SHRINK_BROADCAST_BATCH_SIZE.observe(due.len().approx_into());
     if due.is_empty() {
         return Ok(())
     }
@@ -72,8 +83,8 @@ pub async fn run_pending_broadcasts(deps: BroadcastDeps<'_>) -> anyhow::Result<(
 
     // Concurrently, because what one run gets through would otherwise be one chat per round trip to
     // Telegram however large the batch — which is what let a broadcast to two hundred thousand
-    // chats outlast the day it belonged to. The rate is still Telegram's to set: every request here
-    // goes through the shared `Throttle`.
+    // chats outlast the day it belonged to. The concurrency bounds how many requests are in flight;
+    // how many go out in a second is the pacer's.
     stream::iter(due)
         .for_each_concurrent(usize::from(config.concurrency), |broadcast| async move {
             send_and_record(deps, broadcast).await
@@ -88,7 +99,7 @@ pub async fn run_pending_broadcasts(deps: BroadcastDeps<'_>) -> anyhow::Result<(
 /// did, so how long they are kept is a decision of its own, and clearing them must never be part of
 /// the run that produced them.
 #[autometrics]
-#[tracing::instrument(skip_all)]
+#[span(skip_all)]
 pub async fn clean_finished_broadcasts(repos: &Repositories, retention: Duration) -> anyhow::Result<()> {
     let older_than = Utc::now() - retention;
     tracing::debug!(%older_than, ?retention, "cleaning the finished shrink summaries up");
@@ -103,9 +114,9 @@ pub async fn clean_finished_broadcasts(repos: &Repositories, retention: Duration
 ///
 /// A span per chat, so it is `debug`: a run reaches every chat that is owed a summary, and at `info`
 /// one midnight would be a few hundred thousand spans. `OTEL_SPAN_FILTER=debug` brings them back.
-#[tracing::instrument(level = "debug", skip_all, fields(id = %broadcast.id, chat_id = %broadcast.chat_id, date = %broadcast.shrink_date))]
+#[span(level = "debug", skip_all, fields(id = %broadcast.id, chat_id = %broadcast.chat_id, date = %broadcast.shrink_date))]
 async fn send_and_record(deps: BroadcastDeps<'_>, broadcast: ScheduledBroadcast) {
-    let config = &deps.config.daily_shrink.broadcast;
+    let config = &deps.config.regular_shrink.broadcast;
     let id = broadcast.id;
     let failures = broadcast.attempts;
     // The language travels back out so that the row can remember it: whatever happens to this
@@ -120,7 +131,7 @@ async fn send_and_record(deps: BroadcastDeps<'_>, broadcast: ScheduledBroadcast)
         Outcome::Unreachable => finish(deps.repos, id, BroadcastState::Unreachable, lang).await,
         Outcome::Failed => finish(deps.repos, id, BroadcastState::Failed, lang).await,
         Outcome::Retry => {
-            metrics::DAILY_SHRINK.broadcast_retried();
+            metrics::REGULAR_SHRINK.broadcast_retried();
             let next_attempt = Utc::now() + backoff(config.retry_delay, failures, config.max_retry_delay);
             match deps.repos.broadcasts.postpone(id, next_attempt, lang).await {
                 Ok(attempts) if attempts >= config.max_attempts => {
@@ -131,7 +142,7 @@ async fn send_and_record(deps: BroadcastDeps<'_>, broadcast: ScheduledBroadcast)
             }
         },
         Outcome::Offline => {
-            metrics::DAILY_SHRINK.broadcast_retried();
+            metrics::REGULAR_SHRINK.broadcast_retried();
             deps.repos.broadcasts.defer(id, Utc::now() + config.retry_delay, lang).await
         },
     };
@@ -148,7 +159,7 @@ async fn finish(
     state: BroadcastState,
     lang: Option<SupportedLanguage>,
 ) -> anyhow::Result<()> {
-    metrics::DAILY_SHRINK.broadcast_finished(state);
+    metrics::REGULAR_SHRINK.broadcast_finished(state);
     repos.broadcasts.finish(id, state, lang).await
 }
 
@@ -157,8 +168,8 @@ async fn finish(
 /// The page comes from the same query the "next page" button uses, so what a chat reads first and
 /// what it reads after tapping are one list rather than two orderings of it.
 async fn send(deps: BroadcastDeps<'_>, broadcast: &ScheduledBroadcast) -> (Outcome, Option<SupportedLanguage>) {
-    let BroadcastDeps { bot, repos, topics, config, .. } = deps;
-    let broadcast_config = &config.daily_shrink.broadcast;
+    let BroadcastDeps { bot, pacer, repos, topics, config, .. } = deps;
+    let broadcast_config = &config.regular_shrink.broadcast;
 
     let chat = ChatIdKind::from(broadcast.chat_id);
     // What an earlier attempt settled on wins outright: it is already what this chat was going to
@@ -191,6 +202,9 @@ async fn send(deps: BroadcastDeps<'_>, broadcast: &ScheduledBroadcast) -> (Outco
     if let Some(topic) = topics.allowed(&chat).await.primary() {
         request = request.message_thread_id(topic.into());
     }
+
+    // Outside the timeout below: a summary waiting for its turn hasn't failed.
+    pacer.ready().await;
 
     // Bounded on top of the request itself: BOT_HTTP_TIMEOUT covers the HTTP call, but a request can
     // also hang before that even starts — stuck inside Throttle's own queue, waiting on a lock its
@@ -239,44 +253,6 @@ async fn outcome_of(
     Outcome::Unreachable
 }
 
-/// The three errors teloxide has no variant for, in the wording Telegram actually sends. The first
-/// two are what a modern group returns instead of [`ApiError::BotKicked`]; the last one is a bot
-/// that is still a member but was muted by an admin.
-const UNREACHABLE_ERROR_TEXTS: [&str; 3] = [
-    "bot was kicked from the group chat",
-    "bot is not a member of the group chat",
-    "have no rights to send a message",
-];
-
-/// Whether a failed send means the bot can't post to that chat at all, as opposed to a hiccup worth
-/// retrying.
-///
-/// Rate limits, timeouts and network errors are all transient, so they never mark a chat. Neither
-/// does [`RequestError::MigrateToChatId`]: the chat is alive and well under its new id, and the
-/// `migration_handler` repoints its row on the service message Telegram sends alongside.
-fn is_chat_unreachable(error: &RequestError) -> bool {
-    let RequestError::Api(api_err) = error else {
-        return false
-    };
-    match api_err {
-        ApiError::BotBlocked
-        | ApiError::BotKicked
-        | ApiError::BotKickedFromSupergroup
-        | ApiError::BotKickedFromChannel
-        | ApiError::ChatNotFound
-        | ApiError::GroupDeactivated
-        | ApiError::UserDeactivated
-        | ApiError::NotEnoughRightsToPostMessages => true,
-        // Telegram keeps adding wordings teloxide doesn't know yet, and the ones a group hits most
-        // often are among them, so the raw text is the only thing left to look at.
-        ApiError::Unknown(text) => {
-            let text = text.to_lowercase();
-            UNREACHABLE_ERROR_TEXTS.iter().any(|known| text.contains(known))
-        }
-        _ => false
-    }
-}
-
 /// Whether retrying could ever help. A rejection teloxide has a variant for is one Telegram thought
 /// about and refused, so the same payload gets the same answer, and spending three attempts on it
 /// costs three requests per chat — which at a few hundred thousand chats is the difference between
@@ -294,7 +270,7 @@ fn is_final(error: &RequestError) -> bool {
 /// the first night and a hit on the ones after, which is the difference the cache is here for.
 ///
 /// Called once per chat, so it is `debug` for the same reason as [`send_and_record`].
-#[tracing::instrument(level = "debug", skip_all)]
+#[span(level = "debug", skip_all)]
 async fn resolve_broadcast_language(
     deps: BroadcastDeps<'_>,
     chat: &ChatIdKind,
@@ -332,7 +308,7 @@ async fn tallied_language(
     let ttl = config.caches.broadcast_language;
     cache.read_through(key, ttl, &metrics::BROADCAST_LANGUAGE_TALLY, || async {
         let uids: Vec<TeloxideUserId> = repos.dicks
-            .get_player_uids_sample(internal_chat_id, config.daily_shrink.broadcast.language_sample).await
+            .get_player_uids_sample(internal_chat_id, config.regular_shrink.broadcast.language_sample).await
             .inspect_err(|e| tracing::warn!(error = flat!(e), "couldn't list the players of the chat"))
             .unwrap_or_default()
             .into_iter()
@@ -340,56 +316,4 @@ async fn tallied_language(
             .collect();
         language_service.popular_language(&uids).await
     }).await
-}
-
-#[cfg(test)]
-mod tests {
-    use teloxide::{ApiError, RequestError};
-    use super::is_chat_unreachable;
-
-    #[test]
-    fn known_api_errors_make_a_chat_unreachable() {
-        for err in [
-            ApiError::BotBlocked,
-            ApiError::BotKicked,
-            ApiError::BotKickedFromSupergroup,
-            ApiError::BotKickedFromChannel,
-            ApiError::ChatNotFound,
-            ApiError::GroupDeactivated,
-            ApiError::UserDeactivated,
-            ApiError::NotEnoughRightsToPostMessages,
-        ] {
-            assert!(is_chat_unreachable(&RequestError::Api(err.clone())), "{err:?} should mark the chat");
-        }
-    }
-
-    /// The wordings a group really gets: teloxide has no variant for any of them, so they arrive as
-    /// `Unknown` and only the text tells them apart from a transient error.
-    #[test]
-    fn unknown_api_errors_are_matched_by_their_text() {
-        for text in [
-            "Forbidden: bot was kicked from the group chat",
-            "Forbidden: bot is not a member of the group chat",
-            "Bad Request: have no rights to send a message",
-        ] {
-            let err = RequestError::Api(ApiError::Unknown(text.to_owned()));
-            assert!(is_chat_unreachable(&err), "{text:?} should mark the chat");
-        }
-    }
-
-    #[test]
-    fn transient_errors_leave_the_chat_alone() {
-        let unknown = RequestError::Api(ApiError::Unknown("Bad Request: message is too long".to_owned()));
-        assert!(!is_chat_unreachable(&unknown));
-
-        let too_long = RequestError::Api(ApiError::MessageIsTooLong);
-        assert!(!is_chat_unreachable(&too_long));
-
-        let retry_after = RequestError::RetryAfter(teloxide::types::Seconds::from_seconds(30));
-        assert!(!is_chat_unreachable(&retry_after));
-
-        // A migrated chat is alive under its new id; the migration handler repoints its row.
-        let migrated = RequestError::MigrateToChatId(teloxide::types::ChatId(-100));
-        assert!(!is_chat_unreachable(&migrated));
-    }
 }

@@ -1,14 +1,14 @@
-use autometrics::autometrics;
 use crate::domain::primitives::UserId;
 use crate::domain::primitives::chat::ChatIdKind;
 use crate::errors::details::DetailedContext;
 use crate::repository;
+use crate::instrumentation::{autometrics, span};
 
 repository!(PlayerSettings,
     /// Flips the user's mention setting for this chat, starting from the one in effect.
     /// Returns the new value, or `None` when the chat or the user is unknown.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, uid = user_id.value()))]
+    #[span(skip_all, fields(chat_id = %chat_id, uid = user_id.value()))]
     pub async fn toggle_shrink_mentions_enabled(
         &self,
         chat_id: &ChatIdKind,

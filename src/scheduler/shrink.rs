@@ -1,12 +1,16 @@
+#[cfg(test)]
+#[path = "tests/shrink.rs"]
+mod tests;
+
 use std::time::Duration;
-use autometrics::autometrics;
 use crate::config::AppConfig;
 use crate::domain::primitives::Limit;
 use crate::errors::flat::flat;
 use crate::metrics;
 use crate::repo::{BroadcastState, Repositories, ShrinkBatchOutcome};
+use crate::instrumentation::{autometrics, span};
 
-/// Runs the daily shrink: applies the decay to every stale dick and queues one summary per chat the
+/// Runs the regular shrink: applies the decay to every stale dick and queues one summary per chat the
 /// bot can post to. Nothing is sent from here — the queue's worker does that, at its own pace.
 ///
 /// The chats are walked in batches, so neither the locks nor a failure covers more than a batch,
@@ -15,11 +19,11 @@ use crate::repo::{BroadcastState, Repositories, ShrinkBatchOutcome};
 ///
 /// Inline-only chats (no messageable `chat_id`) get no summary — their members see the events via
 /// the `shrinks` inline command — and neither do the ones the bot is known to have lost access to.
-/// Both are counted, under the `inline_only` and `unreachable` labels of [`metrics::DAILY_SHRINK`].
+/// Both are counted, under the `inline_only` and `unreachable` labels of [`metrics::REGULAR_SHRINK`].
 #[autometrics]
-#[tracing::instrument(skip_all)]
-pub async fn run_daily_shrink(repos: Repositories, config: AppConfig) -> anyhow::Result<()> {
-    let shrink_config = &config.daily_shrink;
+#[span(skip_all)]
+pub async fn run_regular_shrink(repos: Repositories, config: AppConfig) -> anyhow::Result<()> {
+    let shrink_config = &config.regular_shrink;
     expire_superseded(&repos, shrink_config.expiry_batch_size, shrink_config.batch_delay).await;
 
     let mut total = ShrinkBatchOutcome::default();
@@ -32,20 +36,20 @@ pub async fn run_daily_shrink(repos: Repositories, config: AppConfig) -> anyhow:
     loop {
         let batch = repos.shrinks.select_chats_batch(after, shrink_config.batch_size)
             .await
-            .inspect_err(|_| metrics::DAILY_SHRINK.run_failed())?;
+            .inspect_err(|_| metrics::REGULAR_SHRINK.run_failed())?;
         let Some(last) = batch.last().copied() else { break };
         tracing::debug!(chats = batch.len(), up_to = %last, "shrinking a batch of chats");
         after = Some(last);
         chats += batch.len();
 
-        match repos.shrinks.perform_daily_shrink(&batch, shrink_config.ratio,
+        match repos.shrinks.perform_regular_shrink(&batch, shrink_config.ratio,
                                                  shrink_config.inactivity_days, shrink_config.ramp_up_days).await {
             // A batch that fails takes its own chats down and nothing else: the ones already
             // shrunk keep their summaries, and the rest are still ahead. Nothing retries it, so
             // those chats have lost the day — an error, not a warning.
             Err(e) => {
                 failed_batches += 1;
-                tracing::error!(chats = batch.len(), error = flat!(e), "a batch of the daily shrink failed");
+                tracing::error!(chats = batch.len(), error = flat!(e), "a batch of the regular shrink failed");
             },
             Ok(outcome) => total += outcome,
         }
@@ -59,26 +63,26 @@ pub async fn run_daily_shrink(repos: Repositories, config: AppConfig) -> anyhow:
         }
     }
 
-    metrics::DAILY_SHRINK.victims_to_broadcast(total.to_broadcast.value());
-    metrics::DAILY_SHRINK.victims_inline_only(total.inline_only.value());
-    metrics::DAILY_SHRINK.victims_unreachable(total.unreachable.value());
-    metrics::DAILY_SHRINK.broadcast_skipped(total.chats_skipped.value());
+    metrics::REGULAR_SHRINK.victims_to_broadcast(total.to_broadcast.value());
+    metrics::REGULAR_SHRINK.victims_inline_only(total.inline_only.value());
+    metrics::REGULAR_SHRINK.victims_unreachable(total.unreachable.value());
+    metrics::REGULAR_SHRINK.broadcast_skipped(total.chats_skipped.value());
 
     // A run that lost a batch is a failed run even if the others went through: a partial day must
     // not read like a whole one. Each batch has already said so in its own line, with the error;
     // this only counts the day.
     if failed_batches > 0 {
-        metrics::DAILY_SHRINK.run_failed();
+        metrics::REGULAR_SHRINK.run_failed();
     } else if total.victims.is_zero() {
-        metrics::DAILY_SHRINK.run_empty();
+        metrics::REGULAR_SHRINK.run_empty();
         tracing::info!(chats, "nothing to shrink today");
         return Ok(())
     } else {
-        metrics::DAILY_SHRINK.run_succeeded();
+        metrics::REGULAR_SHRINK.run_succeeded();
     }
     tracing::info!(chats, failed_batches, victims = total.victims.value(),
         queued = total.chats_queued.value(), skipped = total.chats_skipped.value(),
-        "the daily shrink is done");
+        "the regular shrink is done");
     Ok(())
 }
 
@@ -96,7 +100,7 @@ async fn expire_superseded(repos: &Repositories, batch_size: Limit, batch_delay:
             return
         }
 
-        metrics::DAILY_SHRINK.broadcasts_finished(BroadcastState::Expired, expired.count.value());
+        metrics::REGULAR_SHRINK.broadcasts_finished(BroadcastState::Expired, expired.count.value());
         tracing::warn!(count = expired.count.value(), oldest = ?expired.oldest,
             "shrink summaries were superseded by a newer run");
 

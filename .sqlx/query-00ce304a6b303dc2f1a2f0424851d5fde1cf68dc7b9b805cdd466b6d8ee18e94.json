@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO Users (uid, name, username) VALUES ($1, $2, 'some_player')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Varchar"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "00ce304a6b303dc2f1a2f0424851d5fde1cf68dc7b9b805cdd466b6d8ee18e94"
+}

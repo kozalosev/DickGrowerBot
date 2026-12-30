@@ -1,8 +1,9 @@
 use sqlx::{AssertSqlSafe, Pool, Postgres};
+use domain_types::literal;
 use crate::handlers::banned_until_of;
 use crate::repo;
-use crate::domain::primitives::UserId;
-use crate::repo::test::{fresh_db, CHAT_ID, NAME, USER_ID};
+use crate::domain::primitives::{UserId, Username};
+use crate::repo::test::{ban, create_user, fresh_db, unban, user_id, CHAT_ID, NAME, UID, USER_ID};
 
 /// Every table `erase_user` must clear, as `(table, uid column)`. The guard test below fails when a
 /// new one appears in the schema, because then the function needs a new DELETE too.
@@ -38,10 +39,13 @@ async fn erase_user_deletes_everything_and_bans() {
     let users_left = count_rows(&db, "users", "uid").await;
     assert_eq!(users_left, 1, "the Users row itself must survive an erasure");
 
-    let user = sqlx::query!(r#"SELECT name, settings, banned_until, created_at FROM Users WHERE uid = $1"#, USER_ID as UserId)
+    let user = sqlx::query!(
+            r#"SELECT name, username, settings, banned_until, created_at FROM Users WHERE uid = $1"#,
+            USER_ID as UserId)
         .fetch_one(&db)
         .await.expect("the Users row must survive an erasure");
     assert_eq!(user.name, "", "the name must be cleared");
+    assert_eq!(user.username, None, "the username must be cleared");
     assert_eq!(user.settings, serde_json::json!({}), "the settings must be cleared");
     let banned_until = user.banned_until.expect("the user must be banned");
     assert!(banned_until > user.created_at, "the ban must end in the future");
@@ -78,7 +82,7 @@ async fn erase_user_covers_every_table_with_a_uid() {
 async fn ban_and_unban() {
     let db = fresh_db().await;
     let users = repo::Users::new(db.clone());
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the user");
 
     let banned = users.get_banned()
@@ -101,7 +105,7 @@ async fn ban_and_unban() {
 async fn get_banned_skips_expired_bans() {
     let db = fresh_db().await;
     let users = repo::Users::new(db.clone());
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the user");
 
     sqlx::query!("UPDATE Users SET banned_until = current_timestamp - interval '1 day' WHERE uid = $1", USER_ID as UserId)
@@ -117,12 +121,19 @@ async fn get_banned_skips_expired_bans() {
 async fn a_banned_user_cannot_be_upserted() {
     let db = fresh_db().await;
     let users = repo::Users::new(db.clone());
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, Some(&literal!(Username = "some_player")))
         .await.expect("couldn't create the user");
 
     ban(&db, 90).await;
 
-    let err = users.create_or_update(USER_ID, "a new name")
+    users.create_or_update(user_id(UID + 1), NAME, Some(&literal!(Username = "some_player")))
+        .await.expect("a banned holder must not stop another account taking the username");
+    let username = sqlx::query_scalar!("SELECT username FROM Users WHERE uid = $1", USER_ID as UserId)
+        .fetch_one(&db)
+        .await.expect("couldn't read the username");
+    assert_eq!(username, None, "the only change a banned row allows is losing the username");
+
+    let err = users.create_or_update(USER_ID, "a new name", None)
         .await.expect_err("the upsert must be refused while the user is banned");
     let date = banned_until_of(&err)
         .expect("the error must carry the ban's end date");
@@ -134,11 +145,25 @@ async fn a_banned_user_cannot_be_upserted() {
     assert_eq!(user.name.value(), NAME, "the name must not have changed");
 }
 
+/// A player with no username sends the very row the bot already holds, so nothing changes, and
+/// that is not the username being taken away either.
+#[tokio::test]
+async fn a_banned_user_without_a_username_cannot_be_upserted_unchanged() {
+    let db = fresh_db().await;
+    create_user(&db).await;
+    ban(&db, 90).await;
+
+    let err = repo::Users::new(db.clone())
+        .create_or_update(USER_ID, NAME, None)
+        .await.expect_err("the upsert must be refused while the user is banned");
+    assert!(banned_until_of(&err).is_some(), "the refusal must be the ban");
+}
+
 #[tokio::test]
 async fn the_admin_functions_still_work_on_a_banned_user() {
     let db = fresh_db().await;
     let users = repo::Users::new(db.clone());
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the user");
 
     ban(&db, 90).await;
@@ -155,14 +180,14 @@ async fn the_admin_functions_still_work_on_a_banned_user() {
 async fn an_expired_ban_lets_the_user_be_upserted_again() {
     let db = fresh_db().await;
     let users = repo::Users::new(db.clone());
-    users.create_or_update(USER_ID, NAME)
+    users.create_or_update(USER_ID, NAME, None)
         .await.expect("couldn't create the user");
 
     sqlx::query!("UPDATE Users SET banned_until = current_timestamp - interval '1 day' WHERE uid = $1", USER_ID as UserId)
         .execute(&db)
         .await.expect("couldn't set an expired ban");
 
-    users.create_or_update(USER_ID, "back again")
+    users.create_or_update(USER_ID, "back again", None)
         .await.expect("an expired ban must not block the upsert");
 }
 
@@ -182,7 +207,7 @@ async fn fill_all_tables(db: &Pool<Postgres>) {
         .await.expect("couldn't create the chat")
         .id;
 
-    sqlx::query!("INSERT INTO Users (uid, name) VALUES ($1, $2)", USER_ID as UserId, NAME)
+    sqlx::query!("INSERT INTO Users (uid, name, username) VALUES ($1, $2, 'some_player')", USER_ID as UserId, NAME)
         .execute(db).await.expect("couldn't create the user");
     sqlx::query!("INSERT INTO Dicks (uid, chat_id, length) VALUES ($1, $2, 5)", USER_ID as UserId, internal_chat_id)
         .execute(db).await.expect("couldn't create the dick");
@@ -232,16 +257,4 @@ async fn erase(db: &Pool<Postgres>, days: i32) {
     sqlx::query!("SELECT erase_user($1, $2)", USER_ID as UserId, days)
         .execute(db)
         .await.expect("couldn't erase the user");
-}
-
-async fn ban(db: &Pool<Postgres>, days: i32) {
-    sqlx::query!("SELECT ban_user($1, $2)", USER_ID as UserId, days)
-        .execute(db)
-        .await.expect("couldn't ban the user");
-}
-
-async fn unban(db: &Pool<Postgres>) {
-    sqlx::query!("SELECT unban_user($1)", USER_ID as UserId)
-        .execute(db)
-        .await.expect("couldn't unban the user");
 }

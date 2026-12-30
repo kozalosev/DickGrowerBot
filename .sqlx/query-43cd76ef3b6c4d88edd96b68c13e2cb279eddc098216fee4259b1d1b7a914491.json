@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM Scheduled_Message_Deletions",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "43cd76ef3b6c4d88edd96b68c13e2cb279eddc098216fee4259b1d1b7a914491"
+}

@@ -1,21 +1,34 @@
 ---
 paths:
   - "src/telegram_observer.rs"
+  - "src/tests/telegram_observer.rs"
   - "src/errors/details.rs"
+  - "src/errors/tests/details.rs"
   - "src/errors/flat.rs"
+  - "src/errors/tests/flat.rs"
+  - "src/errors/flood.rs"
+  - "src/errors/tests/flood.rs"
   - "src/errors/handler.rs"
+  - "src/errors/tests/handler.rs"
   - "src/errors/mod.rs"
   - "src/errors/moot.rs"
+  - "src/errors/tests/moot.rs"
+  - "src/errors/unreachable.rs"
+  - "src/errors/tests/unreachable.rs"
   - "src/handlers/utils/tghack.rs"
+  - "src/handlers/utils/tests/tghack.rs"
   - "src/domain/objects/tghack.rs"
   - "src/handlers/info/mod.rs"
+  - "src/handlers/info/tests/info.rs"
   - "src/handlers/privacy/mod.rs"
   - "src/handlers/utils/callbacks.rs"
   - "src/handlers/utils/command_filter.rs"
   - "src/handlers/utils/incrementor.rs"
-  - "src/handlers/utils/locks.rs"
+  - "src/handlers/utils/tests/incrementor.rs"
   - "src/handlers/utils/mod.rs"
+  - "src/handlers/utils/tests/utils.rs"
   - "src/handlers/utils/self_destruction.rs"
+  - "src/handlers/utils/tests/self_destruction.rs"
   - "src/handlers/utils/tghack.rs"
   - "src/config/bot.rs"
 ---
@@ -76,15 +89,76 @@ They are still counted, as kinds of `telegram_request_errors_total` of their own
 `api`, which therefore stays the count of requests that were really wrong. A few of them are normal;
 a burst of `stale_query` says updates arrive late.
 
+## A chat that doesn't let the bot write
+
+The bot can be kicked, blocked or muted, and the chat can be deleted. Telegram then refuses every
+message, and `errors::unreachable::is_chat_unreachable` names those refusals. Most of them have a
+teloxide variant (`BotBlocked`, `BotKickedFromSupergroup`, …). The ones a group hits most often
+arrive as `ApiError::Unknown`, so they are matched by their text: a muted bot gets
+`not enough rights to send text messages to the chat`, `have no rights to send a message` or
+`CHAT_WRITE_FORBIDDEN`.
+
+**That is the chat's choice, not a failure of the bot**, so nothing about it is an error:
+
+* `classify` gives it a kind of its own, `unreachable`, so `api` stays the count of requests that
+  were really wrong, and `TelegramObserver` doesn't log the payload of such an `Unknown`;
+* `trace_updates` logs a handler that ended on one at `info` (`the chat doesn't let the bot write`)
+  instead of `an update failed`, and sends no apology, which Telegram would refuse too;
+* every fallible `#[autometrics]` in `handlers/` takes `error_if = is_failure`, so such a handler is
+  `result="ok"` and the alerts on `result="error"` (`DickGrowerBotImportFailed`) stay quiet. A test
+  in `errors::unreachable` fails on a fallible handler without it.
+
+**The chat is marked `is_unreachable` only on proof**, the same mark the shrink broadcast sets
+(see `regular-shrink.md`). Every answer goes through `reply_html!`, a text `sendMessage` to the
+chat of the message it answers, and a failure there comes back as `handlers::FailedReply`, which
+names that chat. `trace_updates` marks it only when that reply was refused this way and its chat
+is the update's. Any other refusal marks nothing. A request to another chat says nothing about
+this one, and a refused photo or edit may leave text allowed.
+
+## A flood wait on an edit
+
+Edits pass by the `Throttle` (see `throttle.md`), yet Telegram limits them too: about 20 a minute
+in a group, and a button pressed again and again gets there. The refusal is a
+`RequestError::RetryAfter`, and it comes back to the handler at once.
+
+**Nothing waits it out.** The waits Telegram gives on an edit are mostly tens of seconds, longer
+than a button press can wait for its answer, and while a handler sleeps the chat's other updates
+wait behind it (see `dispatcher.md`). Only about one in eight is a few seconds long.
+`telegram_request_duration_seconds{method="EditMessageText", outcome="rate_limited"}` shows how
+often they come, should a retry for the short ones ever seem worth it.
+
+**The user still learns the outcome.** An edit that ends in a flood wait has nothing to show, so
+the outcome goes into the answer to the query as an alert, `flood::FallBackToAlert`. A PvP
+battle (`commands.pvp.results.alert`) and a confirmed loan do this: both have changed the database
+by then, and the alert is the only place left to say what happened. An alert holds 200 UTF-16
+units, so `fit_alert` cuts the text to that. Every other handler lets the error go, and
+`trace_updates` answers it. What the next press on a battle's offer does is in `pvp.md`.
+
+**It is neither a failure nor moot.** `trace_updates` finds the wait anywhere in the cause chain
+(`flood::find`) and logs `telegram limits the requests in the chat` at `warn` with `retry_after`,
+instead of `an update failed`; the sender gets `errors.flood_wait` with the seconds, not
+`errors.internal`. `is_failure` leaves it out too, so autometrics counts the handler `ok`. Every
+refusal is still `telegram_request_errors_total{kind="rate_limited"}`.
+
+`flood_wait_answers_total{answer}` counts what was answered instead, and the "Flood-wait answers"
+panel shows it: `result_alert` for an outcome told in an alert, `result_notification` and
+`result_shown_later` for later presses on an unshown battle result, `apology` for
+`errors.flood_wait`.
+
+A paging callback (`answer_and_edit_page`) answers the query alongside the edit, so the apology
+comes too late there and is dropped at `debug`: the page simply stays as it was.
+
 ## An id of an unexpected shape
 
 The chat of an inline message is read out of its `inline_message_id` (`handlers/utils/tghack.rs`),
 a format Telegram never documented. **A change to it has to be noticed the day it happens**, so
 anything that doesn't decode is refused, logged at `error!` with the raw id, and counted in
 `unexpected_telegram_ids_total{source="inline_message_id"}`; `DickGrowerBotUnexpectedTelegramId`
-in server-configs fires on the first one. That includes a peer id no channel can have (past
-10¹² − 2³¹): it means the bytes aren't laid out the way they are read, so nothing decoded from them
-is trusted, the message id included. `resolve_inline_message_id` is the one place that logs it; its
+in server-configs fires on the first one. That includes a peer id no chat can have. The two ranges
+it may fall in are TDLib's (`td/telegram/ChannelId.h`): channels and supergroups up to 10¹² − 2³¹,
+and the direct-messages chats of channels (monoforums, Bot API ids `-2002…` to `-3999…`) from
+10¹² + 2³¹ + 1 up to 3·10¹². A peer between or past them means the bytes aren't laid out the way
+they are read, so nothing decoded from them is trusted, the message id included. `resolve_inline_message_id` is the one place that logs it; its
 callers fall back without logging again.
 
 The throttle is the backstop. teloxide's `ChatId::to_bare` panics on an id outside every range
@@ -92,5 +166,10 @@ Telegram assigns, and the throttle's worker used to call it for each request it 
 killed the worker, the requests waiting in it panicked, and the bot went on sending unthrottled
 until a restart. The fork now throttles such a request like a private chat, logs
 `Malformed chat id …`, and reports it as `ThrottledChatKind::Malformed`, which the bot counts as
-`source="outgoing_chat_id"` under the same alert.
+`source="outgoing_chat_id"` under the same alert. The fork's `ChatId` knows the same two ranges,
+so a direct-messages chat is throttled as a supergroup.
+
+The topic of a direct-messages chat (`direct_messages_topic.topic_id`) is the user's id, so it
+takes 64 bits: the fork's `TopicId` is an `i64`, because with an `i32` a message from any user
+whose id is past 2³¹ fails to parse and is dropped as `Cannot parse an update`.
 

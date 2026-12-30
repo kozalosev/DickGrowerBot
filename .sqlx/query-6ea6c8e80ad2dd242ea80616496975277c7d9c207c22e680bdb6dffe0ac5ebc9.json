@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE Dicks SET updated_at = updated_at - interval '1 day'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "6ea6c8e80ad2dd242ea80616496975277c7d9c207c22e680bdb6dffe0ac5ebc9"
+}

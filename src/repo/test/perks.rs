@@ -3,7 +3,7 @@ use sqlx::types::JsonValue;
 use crate::domain::objects::{GrowthResult, PerkStateUpdate};
 use crate::domain::primitives::{LengthChange, PerkId, PerkName};
 use crate::repo;
-use crate::repo::test::dicks::create_user;
+use crate::repo::test::create_user;
 use crate::repo::test::{CHAT_ID_KIND, fresh_db, USER_ID};
 
 fn state_of(value: i64) -> JsonValue {

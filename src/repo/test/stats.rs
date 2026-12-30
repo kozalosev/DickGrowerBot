@@ -1,12 +1,6 @@
-use crate::domain::primitives::LengthChange;
 use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality, TelegramChatId};
 use crate::repo;
-use crate::repo::test::{fresh_db, repos, CHAT_ID, USER_ID};
-use crate::repo::test::dicks::create_user;
-
-fn increment_of(value: i64) -> LengthChange {
-    LengthChange::signed(value)
-}
+use crate::repo::test::{create_user, fresh_db, increment_of, repos, CHAT_ID, USER_ID};
 
 #[tokio::test]
 async fn test_all() {

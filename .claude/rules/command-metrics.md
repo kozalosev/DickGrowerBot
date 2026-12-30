@@ -1,15 +1,19 @@
 ---
 paths:
-  - "src/metrics.rs"
+  - "src/metrics/**"
   - "src/handlers/info/mod.rs"
+  - "src/handlers/info/tests/info.rs"
   - "src/handlers/privacy/mod.rs"
   - "src/handlers/utils/callbacks.rs"
   - "src/handlers/utils/command_filter.rs"
   - "src/handlers/utils/incrementor.rs"
-  - "src/handlers/utils/locks.rs"
+  - "src/handlers/utils/tests/incrementor.rs"
   - "src/handlers/utils/mod.rs"
+  - "src/handlers/utils/tests/utils.rs"
   - "src/handlers/utils/self_destruction.rs"
+  - "src/handlers/utils/tests/self_destruction.rs"
   - "src/handlers/utils/tghack.rs"
+  - "src/handlers/utils/tests/tghack.rs"
 ---
 
 ## How a command is counted
@@ -32,11 +36,19 @@ decline (a loan's Refuse, a promo's Cancel) is not a refusal; neither is an empt
 dispatcher's gates, which have counters of their own.
 
 A failure is an error returned to the dispatcher, and autometrics already counts it on every
-handler: `function_calls_total{function="…_handler", result="error"}`. So an invocation that never
+handler: `function_calls_total{function="…_handler", result="error"}`. An answer the chat refused
+because the bot may not write there is not one: every fallible handler's attribute is
+`#[autometrics(error_if = is_failure)]` (`errors::unreachable`), which counts it as `ok`, and a new
+handler takes the same, or a test fails. So an invocation that never
 ended is `invoked − finished − rejected − failed`, and a refused path must never count `finished`
 too.
 
 A new command that can refuse gets a `RejectionCounter` with its reasons, adding to
-`RejectionReason` only a refusal no other command gives, and joins the `Lazy::force` list in
-`metrics::force_registration`.
+`RejectionReason` only a refusal no other command gives, and is declared in the
+`metrics!` block of `metrics/mod.rs`. That macro declares the statics and generates `force_registration`
+from the same list, so none of them can be left out of `/metrics`. A metric that must stay absent until
+its first use, such as a worker's heartbeat, goes into `lazy_metrics!` instead.
+
+A counter with one label whose values are an enum's `Display` strings is a `LabeledCounter`; one with a
+few fixed values and a method for each is declared with `counter_set!`.
 

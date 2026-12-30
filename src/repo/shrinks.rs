@@ -1,17 +1,17 @@
-use autometrics::autometrics;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDate, Utc};
-use crate::domain::primitives::{Count, DaysCount, Length, Limit, Offset, Ratio, UserId, Username};
+use crate::domain::primitives::{Count, DaysCount, Length, Limit, Offset, Ratio, UserId, DisplayName};
 use crate::domain::primitives::chat::{ChatIdKind, InternalChatId};
 use crate::errors::details::{DetailedContext, Details};
 use crate::repo::Chat;
 use crate::repository;
+use crate::instrumentation::{autometrics, span};
 
-/// What one batch of the daily shrink did. The shrinks themselves are in `Stale_Dick_Shrinks` and
+/// What one batch of the regular shrink did. The shrinks themselves are in `Stale_Dick_Shrinks` and
 /// the summaries they owe are in `Scheduled_Shrink_Broadcasts`, so nothing but the counts has to
 /// travel back: at a million victims a day, the rows would be the run's whole memory footprint.
 ///
-/// The three delivery counts partition `victims`, and they are what the daily-shrink metrics are
+/// The three delivery counts partition `victims`, and they are what the regular-shrink metrics are
 /// split by. A victim is one shrunk dick, not one user: the same person is counted once per chat
 /// they play in, which is also how the summaries are addressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,10 +42,10 @@ impl std::ops::AddAssign for ShrinkBatchOutcome {
 }
 
 /// The log only stores how much was lost, so `length` (the owner's *current* length) comes from a
-/// `Dicks` join — the post-shrink value when read moments after the daily run, self-updating later.
+/// `Dicks` join — the post-shrink value when read moments after the regular run, self-updating later.
 pub struct RecentShrink {
     pub uid: UserId,
-    pub owner_name: Username,
+    pub owner_name: DisplayName,
     pub lost_length: Length,
     pub length: Length,
     /// Whether the owner is tagged. Taken from their setting for this chat; if there is none, from
@@ -71,7 +71,7 @@ repository!(Shrinks,
     /// a neglected dick in it. Reading the primary key instead is an index scan, and a batch whose
     /// chats turn out to have nothing stale simply shrinks nothing.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(after = ?after, limit = %limit))]
+    #[span(skip_all, fields(after = ?after, limit = %limit))]
     pub async fn select_chats_batch(
         &self,
         after: Option<InternalChatId>,
@@ -104,8 +104,8 @@ repository!(Shrinks,
     /// afterwards) — so neglect is punished gradually rather than with one abrupt cut the moment
     /// the grace period lapses. `ramp_up_days <= 1` reproduces the old instant-full-ratio behavior.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chats = chat_ids.len(), ratio = %ratio, grace_days = %grace_days, ramp_up_days = %ramp_up_days))]
-    pub async fn perform_daily_shrink(
+    #[span(skip_all, fields(chats = chat_ids.len(), ratio = %ratio, grace_days = %grace_days, ramp_up_days = %ramp_up_days))]
+    pub async fn perform_regular_shrink(
         &self,
         chat_ids: &[InternalChatId],
         ratio: Ratio,
@@ -155,7 +155,7 @@ repository!(Shrinks,
                 chat_ids as &[InternalChatId])
             .fetch_one(&self.pool)
             .await
-            .context("couldn't perform the daily shrink")?;
+            .context("couldn't perform the regular shrink")?;
         Ok(outcome)
     },
 
@@ -165,7 +165,7 @@ repository!(Shrinks,
     /// Published as a gauge, which is the only shape that answers "is the scheduler still alive?"
     /// across a restart: the table remembers, where a counter in this process does not.
     #[autometrics]
-    #[tracing::instrument(skip_all)]
+    #[span(skip_all)]
     pub async fn get_last_shrink_timestamp(&self) -> anyhow::Result<Option<DateTime<Utc>>> {
         sqlx::query_scalar!(
             r#"SELECT (max(created_at)::timestamp AT TIME ZONE 'UTC') AS "at?" FROM Stale_Dick_Shrinks"#)
@@ -175,7 +175,7 @@ repository!(Shrinks,
     },
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, date = %date, offset = %offset, limit = %limit))]
+    #[span(skip_all, fields(chat_id = %chat_id, date = %date, offset = %offset, limit = %limit))]
     pub async fn get_shrinks_for_date(
         &self,
         chat_id: &ChatIdKind,
@@ -184,7 +184,7 @@ repository!(Shrinks,
         limit: Limit,
     ) -> anyhow::Result<Vec<RecentShrink>> {
         sqlx::query_as!(RecentShrink,
-            r#"SELECT s.uid AS "uid: UserId", usr.name AS "owner_name: Username",
+            r#"SELECT s.uid AS "uid: UserId", usr.name AS "owner_name: DisplayName",
                        s.lost_length AS "lost_length!: Length", d.length AS "length!: Length",
                        COALESCE((ps.settings->>'shrink_mentions_enabled')::bool,
                                 (usr.settings->>'shrink_mentions_enabled')::bool, true) AS "shrink_mentions_enabled!"
@@ -215,7 +215,7 @@ repository!(Shrinks,
     /// key out of the row it just claimed, where the other one would have had it look the chat up
     /// by the Telegram id it had just been given in exchange for that very key.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, date = %date, offset = %offset, limit = %limit))]
+    #[span(skip_all, fields(chat_id = %chat_id, date = %date, offset = %offset, limit = %limit))]
     pub async fn get_shrinks_for_internal_chat(
         &self,
         chat_id: InternalChatId,
@@ -224,7 +224,7 @@ repository!(Shrinks,
         limit: Limit,
     ) -> anyhow::Result<Vec<RecentShrink>> {
         sqlx::query_as!(RecentShrink,
-            r#"SELECT s.uid AS "uid: UserId", usr.name AS "owner_name: Username",
+            r#"SELECT s.uid AS "uid: UserId", usr.name AS "owner_name: DisplayName",
                        s.lost_length AS "lost_length!: Length", d.length AS "length!: Length",
                        COALESCE((ps.settings->>'shrink_mentions_enabled')::bool,
                                 (usr.settings->>'shrink_mentions_enabled')::bool, true) AS "shrink_mentions_enabled!"
@@ -245,7 +245,7 @@ repository!(Shrinks,
     },
 
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id))]
+    #[span(skip_all, fields(chat_id = %chat_id))]
     pub async fn get_latest_shrink_date(
         &self,
         chat_id: &ChatIdKind,
@@ -264,7 +264,7 @@ repository!(Shrinks,
     /// Nearest older and newer dates with logged shrinks. Two scalar lookups rather than a date
     /// list, so day-navigation stays constant-work however deep the history goes.
     #[autometrics]
-    #[tracing::instrument(skip_all, fields(chat_id = %chat_id, date = %date))]
+    #[span(skip_all, fields(chat_id = %chat_id, date = %date))]
     pub async fn get_adjacent_shrink_dates(
         &self,
         chat_id: &ChatIdKind,

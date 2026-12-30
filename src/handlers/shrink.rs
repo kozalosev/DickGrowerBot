@@ -1,18 +1,21 @@
+#[cfg(test)]
+#[path = "tests/shrink.rs"]
+mod tests;
 
-use anyhow::anyhow;
-use autometrics::autometrics;
 use chrono::NaiveDate;
 use derive_more::Display;
 use rust_i18n::t;
 use teloxide::types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup};
-use crate::config::{AppConfig, ThrottledBot};
-use crate::domain::primitives::{LanguageCode, Limit, Offset, Page};
+use crate::errors::unreachable::is_failure;
+use crate::config::{AppConfig, MessageGroup, ThrottledBot};
+use crate::domain::primitives::{CharCount, LanguageCode, Limit, Offset, Page};
 use crate::domain::primitives::chat::{ChatIdKind, InternalChatId};
-use crate::handlers::{answer_callback_feature_disabled, FromRefs, HandlerDeps, HandlerResult};
-use crate::handlers::utils::{callbacks, days_word_ru};
+use crate::handlers::{answer_callback_feature_disabled, send_error_callback_answer, FromRefs, HandlerDeps, HandlerResult};
+use crate::handlers::utils::{callbacks, days_word_ru, PageTurn};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::handlers::mentions::MentionsCallbackData;
 use crate::repo::{AdjacentDates, RecentShrink, Repositories};
+use crate::instrumentation::{autometrics, span};
 
 pub(crate) struct ShrinksPage {
     pub lines: String,
@@ -33,11 +36,12 @@ pub(crate) enum ShrinkView {
 }
 
 impl ShrinkView {
-    fn template_prefix(self) -> &'static str {
-        match self {
-            ShrinkView::Broadcast => "commands.shrink.notification",
-            ShrinkView::Recent => "commands.shrink.recent",
-        }
+    fn key(self, part: &str) -> String {
+        let section = match self {
+            ShrinkView::Broadcast => "notification",
+            ShrinkView::Recent => "recent",
+        };
+        format!("commands.shrink.{section}.{part}")
     }
 }
 
@@ -88,8 +92,7 @@ pub(crate) fn render_shrinks_page(
         return ShrinksPage { lines, has_more_pages: false };
     }
 
-    let prefix = view.template_prefix();
-    let line_key = format!("{prefix}.line");
+    let line_key = view.key("line");
     let lines = rows.iter()
         .take(usize::from(config.top_limit))
         .map(|s| {
@@ -103,9 +106,9 @@ pub(crate) fn render_shrinks_page(
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let header_key = format!("{prefix}.header");
-    let header = t!(&header_key, locale = lang_code, days = config.daily_shrink.inactivity_days,
-        word_days = days_word_ru(config.daily_shrink.inactivity_days));
+    let header_key = view.key("header");
+    let header = t!(&header_key, locale = lang_code, days = config.regular_shrink.inactivity_days,
+        word_days = days_word_ru(config.regular_shrink.inactivity_days));
     ShrinksPage { lines: format!("{header}\n{lines}"), has_more_pages }
 }
 
@@ -223,25 +226,21 @@ pub(crate) async fn recent_shrinks_impl(
     Ok((page, keyboard))
 }
 
-pub fn callback_filter(query: CallbackQuery) -> bool {
-    ShrinkCallbackData::check_prefix(query)
-}
-
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&q), uid = q.from.id.0, lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&q), uid = q.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn shrink_callback_handler(
     bot: ThrottledBot,
     q: CallbackQuery,
+    data: ShrinkCallbackData,
     deps: HandlerDeps,
 ) -> HandlerResult {
-    let HandlerDeps { repos, config, lang_resolver, .. } = deps;
+    let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
     let lang_code = lang_resolver.execute().await;
     let edit_msg_req_params = callbacks::get_params_for_message_edit(&q)?;
-    if !config.daily_shrink.enabled() {
+    if !config.regular_shrink.enabled() {
         return answer_callback_feature_disabled(bot, &q, edit_msg_req_params, lang_code).await
     }
 
-    let data = ShrinkCallbackData::parse(&q).map_err(|e| anyhow!(e))?;
     let chat_id: ChatIdKind = edit_msg_req_params.clone().into();
     let page = shrinks_page_impl(&repos, &config, &chat_id, &lang_code, data.view, data.date, data.page).await?;
 
@@ -252,44 +251,11 @@ pub async fn shrink_callback_handler(
     let keyboard = build_shrink_keyboard(data.view, data.date, data.page, page.has_more_pages, adjacent, &lang_code)
         .unwrap_or_default(); // an explicit empty markup clears any now-dead buttons already on the message
 
+    let char_count = CharCount::of(&page.lines);
+    let turn = self_destruction.extend_page(&q, &chat_id, MessageGroup::Report, char_count).await;
+    if turn == PageTurn::TooLate {
+        return send_error_callback_answer(bot, q, "self_destruction.too_late").await
+    }
     callbacks::answer_and_edit_page(&bot, &q, &edit_msg_req_params, page.lines, keyboard).await?;
     Ok(())
-}
-
-#[cfg(test)]
-mod test {
-    use crate::config::AppConfig;
-    use crate::domain::primitives::{Length, LanguageCode, Limit, UserId, Username};
-    use crate::repo::RecentShrink;
-    use super::{render_shrinks_page, ShrinkView};
-
-    #[test]
-    fn only_the_players_who_agreed_are_mentioned() {
-        let text = render(ShrinkView::Broadcast);
-        assert!(text.contains(r#"<b><a href="tg://user?id=1">"#));
-        assert!(!text.contains("tg://user?id=2"));
-        assert!(text.contains("Bob"));
-    }
-
-    #[test]
-    fn the_recent_view_mentions_nobody() {
-        let text = render(ShrinkView::Recent);
-        assert!(!text.contains("tg://user"));
-    }
-
-    fn render(view: ShrinkView) -> String {
-        let config = AppConfig { top_limit: Limit::new(10), ..Default::default() };
-        let rows = [shrink(1, "Alice", true), shrink(2, "Bob", false)];
-        render_shrinks_page(&rows, &config, &LanguageCode::new("en".to_owned()), view, false).lines
-    }
-
-    fn shrink(uid: u64, name: &str, shrink_mentions_enabled: bool) -> RecentShrink {
-        RecentShrink {
-            uid: UserId::new(uid),
-            owner_name: Username::new(name.to_owned()),
-            lost_length: Length::new(3),
-            length: Length::new(30),
-            shrink_mentions_enabled,
-        }
-    }
 }

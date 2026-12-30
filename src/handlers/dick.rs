@@ -1,4 +1,6 @@
-use autometrics::autometrics;
+#[cfg(test)]
+#[path = "tests/dick.rs"]
+mod tests;
 
 use anyhow::anyhow;
 use chrono::{Datelike, Utc};
@@ -12,11 +14,14 @@ use crate::metrics::RejectionReason;
 use crate::config::{AppConfig, MessageGroup, ThrottledBot};
 use crate::{metrics, reply_html_ephemeral, repo};
 use crate::domain::objects::GrowthResult;
-use crate::domain::primitives::chat::ChatIdPartiality;
-use crate::domain::primitives::{LanguageCode, Username, Offset, Page, UserId, DaysCount, InvalidPage};
+use crate::domain::primitives::chat::{ChatIdKind, ChatIdPartiality};
+use crate::domain::primitives::{CharCount, LanguageCode, DisplayName, Offset, Page, UserId, DaysCount, InvalidPage};
 use crate::errors::details::Details;
-use crate::handlers::{answer_callback_feature_disabled, banned_until_of, HandlerDeps, HandlerResult, TaggedReply, reply_html, utils};
-use crate::handlers::utils::{callbacks, days_word_ru, Incrementor};
+use crate::errors::unreachable::is_failure;
+use crate::handlers::{answer_callback_feature_disabled, banned_until_of, send_error_callback_answer, HandlerDeps, HandlerResult,
+                      TaggedReply, reply_html, utils};
+use crate::handlers::utils::{callbacks, days_word_ru, Incrementor, PageTurn};
+use crate::instrumentation::{autometrics, span};
 
 const CALLBACK_PREFIX_TOP_PAGE: &str = "top:page:";
 
@@ -29,8 +34,8 @@ pub enum DickCommands {
     Top,
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn dick_cmd_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -75,7 +80,8 @@ pub(crate) async fn grow_impl(
     let (from, chat_id) = (from_refs.0, from_refs.1);
     let uid = UserId::from(from);
     let name = utils::get_full_name(from);
-    let user = match repos.users.create_or_update(uid, &name).await {
+    let username = utils::get_username(from);
+    let user = match repos.users.create_or_update(uid, &name, username.as_ref()).await {
         Ok(user) => user,
         Err(e) if let Some(date) = banned_until_of(&e) => {
             metrics::CMD_GROW_REJECTED.rejected(RejectionReason::Banned);
@@ -156,7 +162,7 @@ pub(crate) async fn top_impl(
         .take(usize::from(config.top_limit))
         .enumerate()
         .map(|(i, d)| {
-            let escaped_name = Username::new(d.owner_name).escaped();
+            let escaped_name = DisplayName::new(d.owner_name).escaped();
             let name = if d.owner_uid == from.id {
                 format!("<u>{escaped_name}</u>")
             } else {
@@ -200,20 +206,24 @@ pub(crate) async fn top_impl(
     Ok(res)
 }
 
-pub fn page_callback_filter(query: CallbackQuery) -> bool {
-    query.data
-        .filter(|d| d.starts_with(CALLBACK_PREFIX_TOP_PAGE))
-        .is_some()
+/// The page of the top a button asks for; `None` for a button of another kind.
+pub fn requested_page(query: CallbackQuery) -> Option<Result<Page, InvalidPage>> {
+    query.data.as_deref()
+        .and_then(|data| data.strip_prefix(CALLBACK_PREFIX_TOP_PAGE))
+        .map(|page| page.parse::<u16>()
+            .map(Page::new)
+            .map_err(|_| InvalidPage::message("not a page number")))
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&q), uid = q.from.id.0, lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&q), uid = q.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn page_callback_handler(
     bot: ThrottledBot,
     q: CallbackQuery,
+    page: Page,
     deps: HandlerDeps,
 ) -> HandlerResult {
-    let HandlerDeps { repos, config, lang_resolver, .. } = deps;
+    let HandlerDeps { repos, config, self_destruction, lang_resolver } = deps;
     let lang_code = lang_resolver.execute().await;
     let edit_msg_req_params = callbacks::get_params_for_message_edit(&q)?;
     if !config.features.top_unlimited {
@@ -221,19 +231,17 @@ pub async fn page_callback_handler(
         return answer_callback_feature_disabled(bot, &q, edit_msg_req_params, lang_code).await
     }
 
-    let page = q.data.as_ref()
-        .ok_or(InvalidPage::message("no data"))
-        .and_then(|d| d.strip_prefix(CALLBACK_PREFIX_TOP_PAGE)
-            .ok_or(InvalidPage::message("invalid prefix")))
-        .and_then(|r| r.parse::<u16>()
-            .map(Page::new)
-            .map_err(|_| InvalidPage::message("not a page number")))?;
-    let chat_id_kind = edit_msg_req_params.clone().into();
-    let chat_id_partiality = ChatIdPartiality::Specific(chat_id_kind);
+    let chat_id_kind: ChatIdKind = edit_msg_req_params.clone().into();
+    let chat_id_partiality = ChatIdPartiality::Specific(chat_id_kind.clone());
     let from_refs = FromRefs(&q.from, &chat_id_partiality);
     let top = top_impl(&repos, &config, from_refs, &lang_code, page).await?;
 
     let keyboard = build_pagination_keyboard(page, top.has_more_pages);
+    let char_count = CharCount::of(&top.lines);
+    let turn = self_destruction.extend_page(&q, &chat_id_kind, MessageGroup::Report, char_count).await;
+    if turn == PageTurn::TooLate {
+        return send_error_callback_answer(bot, q, "self_destruction.too_late").await
+    }
     callbacks::answer_and_edit_page(&bot, &q, &edit_msg_req_params, top.lines, keyboard).await?;
     Ok(())
 }

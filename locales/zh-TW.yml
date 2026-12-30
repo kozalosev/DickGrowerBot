@@ -1,4 +1,12 @@
 commands:
+  keep:
+    description: "保留你回覆的訊息"
+    kept: "🗿 這則訊息會保留下來。"
+    errors:
+      not_reply: "請用這個指令回覆我那則需要保留的訊息。"
+      not_initiator: "只有發起挑戰的人才能保留它。"
+      not_found: "我只能保留自己即將被刪除的訊息。"
+      too_late: "🧹 太晚了：這則訊息已經在刪除了。"
   language:
     description: "變更介面語言"
     prompt: "請選擇你的語言："
@@ -68,7 +76,9 @@ commands:
   pvp:
     results:
       start: "<b>%{name}</b> 向聊天發起了一個<b>%{bet} 公分</b>的挑戰！"
+      start_targeted: "<b>%{name}</b> 向 %{opponent} 發起了一個<b>%{bet} 公分</b>的挑戰！"
       finish: "勝利者是<b>%{winner_name}</b>！他的老二現在長度為<b>%{winner_length} 公分</b>。失敗者的老二長度為<b>%{loser_length}</b>。\n賭注是<b>%{bet} 公分</b>。"
+      alert: "🏆 勝利者是%{winner_name}！他的老二現在長度為%{winner_length} 公分，失敗者的為%{loser_length} 公分。賭注是%{bet} 公分。"
       position:
         winner: "<b>%{name}</b> 在排行榜上的位置是<b>%{pos}</b>。"
         loser: "<b>%{name}</b> 在排行榜上的位置是<b>%{pos}</b>。"
@@ -76,14 +86,28 @@ commands:
         text: "<b>勝利者</b>的勝率 — <b>%{winner_win_rate}</b>。\n他當前的連勝 — <b>%{winner_win_streak}</b>，最大連勝 — <b>%{winner_win_streak_max}</b>。\n<b>失敗者</b>的勝率 — <b>%{loser_win_rate}</b>。"
         lost_win_streak: "<b>%{lost_win_streak}</b> 連勝被終結了。"
       withheld: "<b>%{payout} 公分</b> 從勝利者那裡被扣留以償還貸款。"
+      withdrawn: "<b>%{name}</b> 怕了，收回了挑戰！"
+      declined: "<b>%{name}</b> 怕了，拒絕了挑戰！"
     button: "PK！"
+    refuse_button: "我怕了"
+    inline_refusals:
+      not_found: "我不認識用這個使用者名稱的人。只能挑戰已經在某個聊天裡和我玩過的人。檢查一下有沒有拼錯。"
+      same_person: "你不能和自己PK！在賭注後面寫上對手的使用者名稱。"
     errors:
-      no_args: "發起PK要下注。"
+      no_args: "發起PK要下注，可以填公分數，也可以填自己長度的百分比：/pvp 10%。想挑戰某位玩家，就再提及他，或回覆他的訊息。"
+      bet_out_of_range: "賭注只能在 0 到 %{max} 公分之間。"
+      share_out_of_range: "百分比只能在 0 到 100% 之間。"
       not_enough:
         initiator: "呃。發起者的老二不夠長，無法下這麼大的賭注！"
         acceptor: "你的老二不夠長 😣"
+        opponent: "呃。對手的老二不夠長，無法下這麼大的賭注！"
       same_person: "你不能和自己PK！"
+      not_for_you: "這個挑戰不是給你的！"
+      unknown_opponent: "我在這個聊天裡不認識 %{username}。只能挑戰在這裡玩過的人。"
+      unknown_player: "我不認識 %{username}"
+      invalid_opponent: "只能挑戰玩家，不能挑戰機器人或頻道。"
       battle_already_in_progress: "已經在對戰了！結果稍後就會更新……"
+      already_refused: "這個挑戰已經取消了！"
   stats:
     length: "長度: <b>%{length}</b>\n在排行榜上的位置: <b>%{pos}</b>"
     streak: "連續天數: <b>%{current}</b>\n最長連續增長次數: <b>%{max}</b>"
@@ -94,6 +118,7 @@ commands:
     debt: "還需償還 <b>%{debt} 公分</b>"
     confirmation:
       text: "你的長度將重設為零，但每次增長將減少 <b>%{payout_percentage}</b>，直到償還所有 <b>%{debt} 公分</b>。"
+      total_debt: "加上目前的貸款，你總共需要償還 <b>%{total} 公分</b>。"
       buttons:
         agree: "我同意！"
         disagree: "不同意"
@@ -116,7 +141,7 @@ commands:
     errors:
       not_admin: "此命令僅供管理員使用！"
       bot_not_admin: "要匯入其他機器人的資料，我也需要在這個聊天中擁有管理員權限——否則我將無法讀取它們的訊息。請給我管理員權限後重試。"
-      not_reply: "你必須回覆由 %{origin_bots} 發送的非轉發訊息"
+      not_reply: "你必須回覆由 %{competitor_bots} 發送的非轉發訊息"
       nothing_found: "在這則訊息中找不到排行榜項目。"
       ambiguous_names: "無法匯入：無法僅憑名字區分這些玩家。那個機器人在排行榜中只顯示名字，因此名字必須是唯一的。\n\n有歧義的名字：%{names}"
       legacy_group: "此聊天無法匯入——這是 Telegram 的限制：在普通群組（非超級群組）中，機器人即使是管理員也無法讀取其他機器人發送的訊息。請將群組轉換為超級群組（例如在群組設定中設定公開連結），然後重新匯入。\n\n重要提示：轉換之後，請不要回覆轉換之前發送的舊訊息——Telegram 根本不會把這類回覆傳給機器人。請讓排行榜重新發一次，然後回覆新訊息。"
@@ -215,6 +240,7 @@ inline:
       top: "取得聊天中最大的老二"
       dick_of_day: "選出今日老二"
       pvp: "賭 %{bet} 公分，發起挑戰！"
+      pvp_targeted: "賭 %{bet} 公分，挑戰 %{username}！"
       stats: "勝利統計"
       loan: "負數？申請貸款！"
       shrinks: "查看最近的縮水"
@@ -256,6 +282,7 @@ errors:
   group_account: "不能以群組或頻道的身份遊玩——請關閉匿名模式後重試！"
   feature_disabled: "此功能當前暫時禁用。"
   internal: "我這邊出了點問題，請過幾分鐘再試。"
+  flood_wait: "Telegram 暫時不允許我更新這則訊息。請等待 %{seconds} 秒後再按。"
   banned: "你在 %{date} 之前無法遊玩。如果你認為這是誤判，請用 /support 聯絡我們。"
   banned_inline_title: "你已被封鎖"
   rate_limited: "請求過多！請稍作休息，一分鐘後再試。"
@@ -263,3 +290,4 @@ errors:
 self_destruction:
   warning: "🧹 <i>為保持群聊整潔，此訊息將在 <b>%{seconds}</b> 秒後刪除……</i>"
   placeholder: "🧹 <i>為保持群聊整潔，此訊息已清理。</i>"
+  too_late: "🧹 此訊息即將被刪除。請重新呼叫指令以繼續翻頁。"

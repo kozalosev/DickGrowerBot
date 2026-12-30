@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO Chats (chat_id, chat_instance) VALUES ($1, NULL), (NULL, $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Varchar"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a9e7939c8488ce6ba58ab99e29c3432e61a7bda5347eb6d939c2acadc2ddb2c4"
+}

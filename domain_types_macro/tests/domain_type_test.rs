@@ -424,7 +424,30 @@ mod validated_strings {
         assert!(Tag::of("!").is_err());
     }
 
+    #[test]
+    fn a_runtime_value_is_normalized_before_the_check() {
+        let handle = Handle::new("#release".to_owned()).expect("the # is taken off");
+        assert_eq!(handle.value(), "release");
+        let parsed: Handle = "#release".parse().expect("parsing goes through new");
+        assert_eq!(parsed, handle);
+        assert_eq!(literal!(Handle = "release"), handle);
+        assert!(Handle::new("#".to_owned()).is_err(), "checked after the normalizer");
+    }
 }
+
+const fn bare_tag(value: &str) -> bool {
+    tag_format(value) && value.as_bytes()[0] != b'#'
+}
+
+fn strip_hash(mut value: String) -> String {
+    if value.starts_with('#') {
+        value.remove(0);
+    }
+    value
+}
+
+#[domain_type(validated(bare_tag, error_message("must be 2 to 8 bytes long, no #"), normalizer(strip_hash)))]
+struct Handle(String);
 
 mod division_result {
     use super::*;

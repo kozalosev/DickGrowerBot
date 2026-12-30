@@ -1,18 +1,31 @@
 ---
 paths:
   - "src/scheduler/deletions.rs"
+  - "src/scheduler/tests/deletions.rs"
+  - "src/scheduler/pacer.rs"
+  - "src/scheduler/tests/pacer.rs"
   - "src/scheduler/mod.rs"
+  - "src/scheduler/tests/scheduler.rs"
   - "src/handlers/utils/self_destruction.rs"
+  - "src/handlers/utils/tests/self_destruction.rs"
   - "src/config/self_destruction.rs"
+  - "src/config/tests/self_destruction.rs"
   - "src/cleanup.rs"
   - "src/handlers/cleanup.rs"
+  - "src/handlers/tests/cleanup.rs"
+  - "src/handlers/keep.rs"
+  - "src/handlers/tests/keep.rs"
   - "src/domain/objects/cleanup.rs"
+  - "src/domain/objects/tests/cleanup.rs"
   - "src/repo/deletions.rs"
   - "src/telegram_backoff.rs"
+  - "src/tests/telegram_backoff.rs"
   - "src/handlers/rights.rs"
+  - "src/handlers/tests/rights.rs"
   - "migrations/37_create-scheduled-message-deletions-table.sql"
   - "migrations/44_partial-index-deletions-fire-after.sql"
   - "migrations/53_deletions-removed-on-retry.sql"
+  - "migrations/55_unshown-battle-results.sql"
 ---
 
 ## Optional: self-destruction of messages
@@ -36,6 +49,7 @@ MSG_SELFDESTRUCT_POLL=5s           # how often the worker looks for the due mess
 MSG_SELFDESTRUCT_BATCH_SIZE=50          # messages one run takes on
 MSG_SELFDESTRUCT_EXPIRY_BATCH_SIZE=5000 # rows one statement of the startup cleanup expires
 MSG_SELFDESTRUCT_CONCURRENCY=8          # how many of them it acts on at once
+MSG_SELFDESTRUCT_REQUESTS_PER_SEC=5     # requests to Telegram per second, the whole worker; 0 => unpaced
 MSG_SELFDESTRUCT_LEASE=5m          # how long a claimed batch is held out of reach
 MSG_SELFDESTRUCT_INLINE_GROUPS=         # comma-separated groups; empty => inline messages are kept
 MSG_SELFDESTRUCT_RETRY_DELAY=1m # the first wait after a failure; it doubles with each one
@@ -99,7 +113,7 @@ message's own id, which is shared by every member, so `deleteMessage` works on i
 message. A legacy group's id encodes neither.
 
 The bot also has to hold the right, and the rights cache answers that. Nothing known counts as yes
-(`rights::may_delete_inline`), the same guess `ENABLED` makes for commands. `schedule_inline` picks
+(`rights::inline_removal`), the same guess `ENABLED` makes for commands. `schedule_inline` picks
 the delay by it (`SelfDestructionConfig::inline_delay`). The worker asks again when the row is due,
 so nothing about the right is stored in the row.
 
@@ -140,8 +154,8 @@ is `fire_after`, not `fire_at`: the worker polls, so it acts somewhat after the 
 Two things are load-bearing in the schema:
 
 * the **unique indexes** on `(chat_id, message_id)` and on `inline_message_id` make scheduling
-  idempotent (`ON CONFLICT DO NOTHING`), which is why paging through a leaderboard can't push its
-  deletion off for ever, and give `cancel` an exact key;
+  idempotent (`ON CONFLICT DO NOTHING`), so scheduling a message twice never moves it, and give
+  `cancel` and `extend` an exact key;
 * the **`state`** enum carries the grace period in the same row: the message is edited into the
   warning and rescheduled, rather than held in memory.
 
@@ -182,6 +196,7 @@ bot's own replies (`is_expected_refusal` tells them apart) still warns.
 | the bot may not touch it, or the chat is gone | `failed` |
 | every attempt failed for a reason that looked transient | `failed`, after `MAX_ATTEMPTS` |
 | Telegram couldn't be reached or didn't answer in time | unchanged; postponed by `RETRY_DELAY`, `attempts` untouched |
+| Telegram refused with a flood wait (429) | unchanged; postponed by its `retry_after`, `attempts` untouched |
 | anything else | unchanged; postponed by the back-off, `attempts` + 1 |
 
 **An outage spends no attempts.** A failed connection or a timeout says nothing about the message,
@@ -190,6 +205,11 @@ due during it into `failed` within minutes. The row is simply tried again every 
 the network is back; a long enough outage ends it as `expired` at 48 hours. A timeout is safe to
 repeat here because every request the worker makes is: a second deletion finds the message gone, a
 second edit finds it unchanged (`MessageNotModified`).
+
+**A flood wait spends no attempt either.** Telegram refused without looking at the message, so the
+row is deferred by the `retry_after` it gave and keeps its state: a refused warning is given later
+instead of being counted as given, and a refused deletion can't run a message out of attempts and
+leave it for good. `timed_out` is kept through it, as through a failed connection.
 
 **A timed-out request is remembered, so that its success is not credited to somebody else.** The
 row's `timed_out` flag is set by a deferral after a timeout, kept through a failed connection after
@@ -201,10 +221,10 @@ that the network to Telegram drops answers. A message deleted by somebody during
 waited is counted as ours; that is rare enough not to matter.
 
 **The shrink broadcast exempts only the failed connection**, with
-`DAILY_SHRINK_BROADCAST_RETRY_DELAY`, and its rows end at the next run, as `expired`. A timed-out
+`REGULAR_SHRINK_BROADCAST_RETRY_DELAY`, and its rows end at the next run, as `expired`. A timed-out
 `sendMessage` may have been delivered, and repeating it posts the summary again; exempting it would
 let a request whose answers keep getting lost post one every minute for a day. So a timeout there
-still counts towards `DAILY_SHRINK_BROADCAST_MAX_ATTEMPTS`.
+still counts towards `REGULAR_SHRINK_BROADCAST_MAX_ATTEMPTS`.
 
 **The counter counts endings, one per message.** `self_destruction_total{group,kind,outcome}` grows
 only when a row reaches a terminal state, and the `outcome` values are those states — a rate, where
@@ -243,6 +263,38 @@ per failure already recorded, capped at `MSG_SELFDESTRUCT_MAX_RETRY_DELAY`
 Telegram's 48 hours. Without a cap the doubling would push an old row past that limit, and every
 attempt after it is refused for sure.
 
+**The worker paces its own requests** (issue #218). This is throttling, not rate limiting: nothing
+is refused, every request goes eventually, and the ones over the limit wait. `Throttle` can't do it,
+since it passes edits and deletions straight through (see `throttle.md`). So `scheduler::pacer::Pacer`
+— a `governor` token bucket of `MSG_SELFDESTRUCT_REQUESTS_PER_SEC`, built once by
+`spawn_deletion_worker` so it spans ticks — is awaited before every request the worker makes:
+deletions, warnings and placeholders alike, through `Cleaner::send`. Up to a second's worth may go at
+once after a quiet spell, then they are spaced out.
+
+The concurrency and the pacer bound different things: the concurrency, how many requests are in
+flight; the pacer, how many go out in a second. With fast answers, eight in flight was far more than
+Telegram allows — that is how a restart after the outage of December 5 drained its backlog in a burst
+of 429s. In normal operation the worker is far below the rate and nothing changes; only a catch-up is
+slowed down. Keep the rate well under what the answers to users need, since Telegram's limits don't
+care which part of the bot asked.
+
+The wait is bounded by the batch, and the rows are already claimed, so a run takes about
+`2 × MSG_SELFDESTRUCT_BATCH_SIZE / MSG_SELFDESTRUCT_REQUESTS_PER_SEC` at worst — twice, because an
+inline message whose deletion is refused takes a second request for the placeholder. That is 20
+seconds with the defaults. **The lease can't be shorter than that**: `Pacer::lease` stretches
+`MSG_SELFDESTRUCT_LEASE` to the paced time plus `LEASE_MARGIN` (a minute, for the round trips of the
+last requests and the writes after them) wherever the pace would spread a batch past it. A worker
+never claims again while its own run is going, but a second instance would, and a message acted on
+twice is warned twice or counted as `removed_before`. The lease in effect is in the worker's startup
+line. The margin is a constant: it is about how long a request and a write take, not about how busy
+the bot is.
+
+A stretched lease works, but it means the settings disagree with each other, so the worker says so
+at startup: "the self-destruction lease is too short for a batch at the configured pace and was
+stretched" (at `warn`, with both leases), and `self_destruction_lease_stretched` is 1. The alert
+`DickGrowerBotSelfDestructionLeaseStretched` (server-configs) fires on it. Raise
+`MSG_SELFDESTRUCT_LEASE` or `MSG_SELFDESTRUCT_REQUESTS_PER_SEC`, or lower `MSG_SELFDESTRUCT_BATCH_SIZE`.
+
 **The worker rests while Telegram is refusing us.** Every deletion and every warning is a request
 to Telegram, and under a flood they compete with the answers to users for a quota that is already
 spent. `telegram_backoff::TelegramBackoff` counts the `RetryAfter` refusals that `TelegramObserver`
@@ -261,7 +313,8 @@ for ever because it was sent during a flood is not. The rows wait with `fire_aft
 and the first tick after the pause claims them, bounded by the batch size and the concurrency as
 always. If the catch-up provokes refusals again, the worker simply pauses again. The heartbeat is
 still written on the skipped ticks, since a resting worker isn't a dead one. The threshold is well
-above the occasional 429 the midnight broadcast gets, which `Throttle` retries on its own.
+above the occasional 429 the midnight broadcast gets, which `Throttle` retries on its own. With the
+pacer in place the pause is a safety net, and `self_destruction_paused` should stay at 0.
 
 **Only `MAX_AGE` stays a constant** (`scheduler::deletions`). 48 hours is Telegram's number, and a
 setting for it would be a knob that changes nothing. Everything else the worker uses — the batch
@@ -281,11 +334,13 @@ batch limit. Read together:
 | at or over it | hitting the limit | saturated — raise `MSG_SELFDESTRUCT_CONCURRENCY`, and the batch size with it if a run then empties the queue early; a longer interval makes it worse |
 | at or over it | well under it | Telegram is slow, not the queue — a longer interval costs nothing |
 
-**The knob for throughput is `MSG_SELFDESTRUCT_CONCURRENCY`, not the batch size.** A run gets
-through that many messages per round trip to Telegram; the batch size only bounds how much it
-claims, so raising it alone lengthens the run and drains the queue no faster. Keep the concurrency
-under `DATABASE_MAX_CONNECTIONS` — every finished message writes a row — and watch
-`telegram_request_errors_total{kind="rate_limited"}` after raising it.
+**The knob for throughput is `MSG_SELFDESTRUCT_CONCURRENCY`, up to the pacer's rate, and not the
+batch size.** A run gets through that many messages per round trip to Telegram, but never more than
+`MSG_SELFDESTRUCT_REQUESTS_PER_SEC` a second; the batch size only bounds how much it claims, so
+raising it alone lengthens the run and drains the queue no faster. A run that is slow while the batch
+is full and the rate is reached is paced, not saturated — raising the concurrency then changes
+nothing. Keep the concurrency under `DATABASE_MAX_CONNECTIONS` — every finished message writes a row
+— and watch `telegram_request_errors_total{kind="rate_limited"}` after raising the rate.
 
 Changing `MSG_SELFDESTRUCT_BATCH_SIZE` needs no other change. The buckets go up to 500, well past
 any sane limit, and the limit itself is exported as `self_destruction_batch_limit`
@@ -321,7 +376,7 @@ stays behind it at `debug`, for the row that crosses the line while the worker i
 headroom under `MAX_AGE` allows for exactly that one.
 
 A worker that hangs therefore also stops the only thing that clears up after it, so
-`self_destruction_last_tick_timestamp_seconds` is what says it happened (see the gauges in `daily-shrink.md`).
+`self_destruction_last_tick_timestamp_seconds` is what says it happened (see the gauges in `regular-shrink.md`).
 
 The command behind an answer is a row of its own (`message_kind = 'command'`), scheduled at
 `fire_after + warning` so that both messages disappear together — a user's message can't be edited
@@ -343,9 +398,59 @@ Two limits are Telegram's:
   chat for good, which is worth being conservative about. The bot gets an `inline_message_id` from a
   `ChosenInlineResult`, so that is where the scheduling sits. Legacy groups send no chosen result,
   so `inline_callback_handler` schedules too. The second call only fills the gap: the unique index
-  on `inline_message_id` makes the insert do nothing for a message that already waits, so paging
-  through a leaderboard does not delay its placeholder.
+  on `inline_message_id` makes the insert do nothing for a message that already waits.
 
-An application answered before it expires is *cancelled* (`loan.rs`, `pvp.rs`): the message has
-stopped being an offer, and its outcome is kept like any other event.
+**Turning a page puts the deletion off**, since somebody is reading the message. The page handlers
+of `/top` and `/shrinks`, inline or not, call `SelfDestructionService::extend_page` before the edit.
+It moves the row (`ScheduledDeletions::extend`) to the delay a fresh answer with the new page would
+get. The command behind the answer, found through `reply_to_message`, follows a grace period later,
+as when it was scheduled. Three bounds:
+
+* the moment never comes earlier than the one stored, so a lease or a longer delay holds;
+* it never passes `created_at + MAX_DELAY`, so endless paging still ends while Telegram lets the bot
+  delete the message;
+* only a `created` row moves.
+
+**A warned message is going, and its page isn't turned.** The warning is an edit without a keyboard,
+so a warned message has no buttons. But a press made just before the warning can reach the bot
+after it, and turning the page would put it back over the warning, so the message would go with
+nothing said. The press gets the `self_destruction.too_late` alert instead (`PageTurn::TooLate`).
+`ScheduledDeletions::extend` checks the state on the row it moves, not on the one it found, so a
+`mark_warned` committed while the press waits for the row's lock is seen too, and reported as warned.
+
+One race is left open: a press handled between the worker's warning edit and its `mark_warned`
+still sees `created`, and puts the page back over the warning. That takes the two to overlap within one
+request, so it gets no guard.
+
+An application answered before it expires is *cancelled* (`loan.rs`, `pvp/`): the message has
+stopped being an offer, and its outcome is kept like any other event. A battle's offer is cancelled
+only once its result is on the message; one Telegram wouldn't let the bot edit keeps its schedule.
+Removing a message also deletes its row in `Unshown_Battle_Results`, through a trigger (see
+`pvp.md`).
+
+**A battle offer that was called off goes early** (`SelfDestructionService::count_as_warned`): its row, and the
+row of the command behind it, move to `MSG_SELFDESTRUCT_WARNING` from now. The rows become `warned`,
+so the worker removes the message without putting its warning over the text that says the offer is
+over. An offer with no row was to be kept, by the settings or with `/keep`, and stays with that text;
+the command behind it isn't moved either.
+
+**A refused loan offer is deleted at once, and its command follows**
+(`SelfDestructionService::hurry_command_behind`): the command's row becomes due, so the worker removes it on
+its next tick, with the usual check of the bot's rights. A command with no row stays, as the settings
+say. Where the offer couldn't be deleted, it says that it was refused, and the command keeps its schedule.
+
+**A member can keep a message too**, with `/keep` in reply to it (`handlers/keep.rs`). Its row is
+deleted (`ScheduledDeletions::keep`), and the message gets a 🗿 reaction, one of the few emoji
+Telegram lets a bot react with. Where the chat forbids that reaction, a `kept` notice says the same.
+
+* **Anyone may keep anything, except a battle offer**, which only its initiator may. The initiator is
+  read off the offer's own button (`pvp::offer_initiator`), so nothing is stored for it.
+* **Only the bot's own messages are kept**: the query matches `message_kind = 'reply'`. The command
+  behind a kept answer goes as scheduled, since nobody needs it kept.
+* **A warned message is refused as too late.** Its text has already been replaced by the warning,
+  and keeping that would leave the warning in the chat for good.
+* **The `/keep` itself goes like any other command**, as a `Notice`
+  (`SelfDestructionService::schedule_command`, the delay without a reading time, since nothing is
+  left to read). A deleted message is still listed in the chat's *Recent actions*, and that is how
+  an admin sees who kept what. A refusal is an ephemeral reply and takes the command with it.
 

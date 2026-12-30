@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE Scheduled_Message_Deletions SET state = 'warned', fire_after = $4, timed_out = false\n                WHERE ((chat_id = $1 AND message_id = $2) OR inline_message_id = $3) AND finished_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8d30e1f1ca3ea3fe37c81f4e554178b8c1d7d3f2b5706badca504108192fcd34"
+}

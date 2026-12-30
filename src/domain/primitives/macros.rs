@@ -1,7 +1,7 @@
 #[macro_export]
 macro_rules! error {
     ($name:ident) => {
-        #[derive(Debug, derive_more::Error, derive_more::Display)]
+        #[derive(Clone, Debug, derive_more::Error, derive_more::Display)]
         pub struct $name(#[error(not(source))] &'static str);
 
         impl $name {

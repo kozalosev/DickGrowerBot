@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT round(EXTRACT(EPOCH FROM fire_after - created_at))::bigint AS \"seconds!\"\n            FROM Scheduled_Message_Deletions WHERE inline_message_id IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seconds!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "aedd86b38784a1a15b9681b1c7a79872fba4325dd510d21041c0d87b653ed775"
+}

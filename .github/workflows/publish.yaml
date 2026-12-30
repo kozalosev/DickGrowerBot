@@ -53,6 +53,10 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # 1.2.3 for the tag v1.2.3
+          build-args: |
+            BOT_VERSION=${{ steps.meta.outputs.version }}
+            BOT_COMMIT=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

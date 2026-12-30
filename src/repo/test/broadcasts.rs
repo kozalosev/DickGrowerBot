@@ -72,24 +72,11 @@ async fn the_language_of_an_attempt_is_remembered_for_the_next_one() {
 
 /// The whole point of the lease: a summary being sent is invisible to everyone else, and
 /// nothing here holds a lock long enough to do that on its own.
+/// The whole point of the lease: a summary being worked on is invisible to everyone else. A worker
+/// that dies mid-batch must not take its summaries down with it, though, which is the whole reason
+/// the queue exists, so an expired lease gives the summary back.
 #[tokio::test]
-async fn a_claimed_summary_is_not_claimed_again() {
-    let db = fresh_db().await;
-    let repo = ScheduledBroadcasts::new(db.clone());
-    queue(&db, create_chat(&db, -1001234567890).await, 0).await;
-
-    let claimed = repo.claim_due(Limit::new(10), far_future())
-        .await.expect("couldn't claim the summaries");
-    assert_eq!(claimed.len(), 1);
-    let claimed_again = repo.claim_due(Limit::new(10), far_future())
-        .await.expect("couldn't claim the summaries");
-    assert!(claimed_again.is_empty());
-}
-
-/// A worker that dies mid-batch must not take its summaries down with it — which is the whole
-/// reason the queue exists.
-#[tokio::test]
-async fn a_summary_of_an_expired_lease_comes_back() {
+async fn a_claimed_summary_is_hidden_until_its_lease_expires() {
     let db = fresh_db().await;
     let repo = ScheduledBroadcasts::new(db.clone());
     queue(&db, create_chat(&db, -1001234567890).await, 0).await;
@@ -102,73 +89,54 @@ async fn a_summary_of_an_expired_lease_comes_back() {
         .await.expect("couldn't claim the summaries");
     assert_eq!(claimed_again.len(), 1);
     assert_eq!(claimed_again[0].id, claimed[0].id);
+
+    let claimed_under_the_lease = repo.claim_due(Limit::new(10), far_future())
+        .await.expect("couldn't claim the summaries");
+    assert!(claimed_under_the_lease.is_empty());
 }
 
-/// Two runs of the same day owe the chat one message, not two. The unique index is what says so.
-#[tokio::test]
-async fn the_same_chat_and_day_is_queued_once() {
-    let db = fresh_db().await;
-    let repo = ScheduledBroadcasts::new(db.clone());
-    let internal_id = create_chat(&db, -1001234567890).await;
-
-    queue(&db, internal_id, 0).await;
-    queue(&db, internal_id, 0).await;
-
-    let pending = repo.count_pending()
-        .await.expect("couldn't count the pending summaries");
-    assert_eq!(pending, 1);
-}
-
+/// Two runs of the same day owe the chat one message, not two: the unique index is what says so.
 /// Yesterday's summary and today's are different messages, so both are owed.
 #[tokio::test]
-async fn each_day_is_queued_on_its_own() {
+async fn a_summary_is_queued_once_per_chat_and_day() {
     let db = fresh_db().await;
     let repo = ScheduledBroadcasts::new(db.clone());
     let internal_id = create_chat(&db, -1001234567890).await;
 
+    queue(&db, internal_id, 0).await;
     queue(&db, internal_id, 0).await;
     queue(&db, internal_id, 1).await;
 
-    let pending = repo.count_pending().await.expect("couldn't count the pending summaries");
+    let pending = repo.count_pending()
+        .await.expect("couldn't count the pending summaries");
     assert_eq!(pending, 2);
 }
 
 #[tokio::test]
-async fn a_postponed_summary_counts_its_attempts() {
+async fn a_postponed_summary_spends_an_attempt_and_a_deferred_one_keeps_its_language() {
     let db = fresh_db().await;
     let repo = ScheduledBroadcasts::new(db.clone());
     queue(&db, create_chat(&db, -1001234567890).await, 0).await;
+    queue(&db, create_chat(&db, -1009876543210).await, 0).await;
     let claimed = repo.claim_due(Limit::new(10), far_future())
         .await.expect("couldn't claim the summaries");
+    let (postponed, deferred) = (claimed[0].id, claimed[1].id);
 
-    let attempts = repo.postpone(claimed[0].id, Utc::now() - Duration::from_secs(1), None)
+    let attempts = repo.postpone(postponed, Utc::now() - Duration::from_secs(1), None)
         .await.expect("couldn't postpone the summary");
     assert_eq!(attempts, 1);
+    repo.defer(deferred, Utc::now() - Duration::from_secs(1), Some(SupportedLanguage::RU))
+        .await.expect("couldn't defer the summary");
 
     // The count the back-off is computed from has to survive the round trip, or every attempt
     // would rest as long as the first.
     let claimed_again = repo.claim_due(Limit::new(10), far_future())
         .await.expect("couldn't claim the summaries");
-    assert_eq!(claimed_again.len(), 1);
-    assert_eq!(claimed_again[0].attempts, 1);
-}
-
-#[tokio::test]
-async fn a_deferred_summary_keeps_its_attempts_and_language() {
-    let db = fresh_db().await;
-    let repo = ScheduledBroadcasts::new(db.clone());
-    queue(&db, create_chat(&db, -1001234567890).await, 0).await;
-    let claimed = repo.claim_due(Limit::new(10), far_future())
-        .await.expect("couldn't claim the summaries");
-
-    repo.defer(claimed[0].id, Utc::now() - Duration::from_secs(1), Some(SupportedLanguage::RU))
-        .await.expect("couldn't defer the summary");
-
-    let claimed_again = repo.claim_due(Limit::new(10), far_future())
-        .await.expect("couldn't claim the summaries");
-    assert_eq!(claimed_again.len(), 1);
-    assert_eq!(claimed_again[0].attempts, 0);
-    assert_eq!(claimed_again[0].lang_code, Some(SupportedLanguage::RU));
+    let state_of = |id| claimed_again.iter()
+        .find(|summary| summary.id == id)
+        .map(|summary| (summary.attempts.value(), summary.lang_code));
+    assert_eq!(state_of(postponed), Some((1, None)));
+    assert_eq!(state_of(deferred), Some((0, Some(SupportedLanguage::RU))));
 }
 
 /// A finished row stays in the table as the account of what happened, but is out of the

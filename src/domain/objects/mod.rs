@@ -11,4 +11,5 @@ pub_use_modules!(
     cleanup,
     perk,
     import,
-    bot_names);
+    bot_names,
+    auction);

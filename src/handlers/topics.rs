@@ -1,5 +1,7 @@
-use std::borrow::Cow;
-use autometrics::autometrics;
+#[cfg(test)]
+#[path = "tests/topics.rs"]
+mod tests;
+
 use anyhow::anyhow;
 use rust_i18n::t;
 use teloxide::macros::BotCommands;
@@ -7,17 +9,19 @@ use teloxide::payloads::SendMessageSetters;
 use teloxide::prelude::{CallbackQuery, Message, UserId};
 use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, ReplyMarkup};
 use crate::errors::moot::IgnoreMoot;
+use crate::errors::unreachable::is_failure;
 use crate::config::ThrottledBot;
 use crate::metrics::RejectionReason;
 use crate::{check_invoked_by_owner_and_get_answer_params, reply_html};
 use crate::domain::objects::AllowedTopics;
-use crate::domain::primitives::LanguageCode;
+use crate::domain::primitives::{LanguageCode, LocalizedText};
 use crate::domain::primitives::chat::{ChatIdPartiality, TopicId};
 use crate::handlers::{reply_html, HandlerDeps, HandlerResult};
 use crate::handlers::utils::{callbacks, is_chat_admin, is_forum};
 use crate::handlers::utils::callbacks::{CallbackDataWithPrefix, InvalidCallbackData, InvalidCallbackDataBuilder};
 use crate::metrics;
 use crate::topics::TopicPolicy;
+use crate::instrumentation::{autometrics, span};
 
 #[derive(BotCommands, Clone)]
 #[command(rename_rule = "lowercase")]
@@ -26,8 +30,8 @@ pub enum TopicsCommands {
     Topics,
 }
 
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = msg.chat.id.0, uid = ?crate::handlers::msg_user_id(&msg), lang_code = tracing::field::Empty))]
 pub async fn topics_cmd_handler(
     bot: ThrottledBot,
     msg: Message,
@@ -60,21 +64,17 @@ pub async fn topics_cmd_handler(
     Ok(())
 }
 
-pub fn callback_filter(query: CallbackQuery) -> bool {
-    TopicsCallbackData::check_prefix(query)
-}
-
-#[autometrics]
-#[tracing::instrument(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
+#[autometrics(error_if = is_failure)]
+#[span(skip_all, fields(chat_id = ?crate::handlers::cq_chat_id(&query), uid = query.from.id.0, lang_code = tracing::field::Empty))]
 pub async fn topics_callback_handler(
     bot: ThrottledBot,
     query: CallbackQuery,
+    data: TopicsCallbackData,
     topics: TopicPolicy,
     deps: HandlerDeps,
 ) -> HandlerResult {
     let HandlerDeps { lang_resolver, .. } = deps;
     let lang_code = lang_resolver.execute().await;
-    let data = TopicsCallbackData::parse(&query)?;
     let answer = check_invoked_by_owner_and_get_answer_params!(bot, query, data.uid,
         on_another_user = metrics::CMD_TOPICS_REJECTED.rejected(RejectionReason::AnotherUser));
     let edit_msg_params = callbacks::get_params_for_message_edit(&query)?;
@@ -103,7 +103,7 @@ pub async fn topics_callback_handler(
 ///
 /// The other topics can't be named — the Bot API doesn't tell us their names — so they are a count
 /// rather than a list, and each one is managed from inside itself.
-fn render_state(allowed: &AllowedTopics, current: TopicId, lang_code: &LanguageCode) -> Cow<'static, str> {
+fn render_state(allowed: &AllowedTopics, current: TopicId, lang_code: &LanguageCode) -> LocalizedText {
     if allowed.is_unrestricted() {
         return t!("commands.topics.state.unrestricted", locale = lang_code)
     }
@@ -168,7 +168,7 @@ enum TopicsAction {
 /// `topics:<uid>:<current>:<a|f|all>[:<topic>]`: `uid` is the invoker (checked on press),
 /// `current` is the topic the picker was opened in (so the keyboard and the status line can be
 /// rebuilt around it), and the rest is the action.
-#[derive(derive_more::Display)]
+#[derive(Clone, derive_more::Display)]
 #[display("{uid}:{current}:{action}")]
 pub struct TopicsCallbackData {
     uid: UserId,
@@ -197,92 +197,5 @@ impl TryFrom<String> for TopicsCallbackData {
             _ => return Err(err.split_err()),
         };
         Ok(Self { uid, current: TopicId::new(current), action })
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use teloxide::types::{InlineKeyboardButtonKind, UserId};
-    use crate::domain::objects::AllowedTopics;
-    use crate::domain::primitives::LanguageCode;
-    use crate::domain::primitives::chat::TopicId;
-    use crate::handlers::topics::{build_keyboard, TopicsAction, TopicsCallbackData};
-    use crate::handlers::utils::callbacks::{build_callback_query, CallbackDataWithPrefix};
-
-    fn round_trip(action: TopicsAction) -> TopicsCallbackData {
-        let data = TopicsCallbackData {
-            uid: UserId(12345),
-            current: TopicId::new(7),
-            action,
-        };
-        let query = build_callback_query(data.to_data_string());
-        TopicsCallbackData::parse(&query).expect("couldn't parse the callback data")
-    }
-
-    /// The buttons of every picker already sent carry this exact layout, so it is a contract with
-    /// the past, not an implementation detail — a `Display` that renders it differently would
-    /// answer those presses with "invalid data".
-    #[test]
-    fn test_callback_data_wire_format() {
-        let data = TopicsCallbackData {
-            uid: UserId(12345),
-            current: TopicId::new(7),
-            action: TopicsAction::Allow(TopicId::new(42)),
-        };
-        assert_eq!(data.to_data_string(), "topics:12345:7:a:42");
-
-        let data = TopicsCallbackData {
-            uid: UserId(12345),
-            current: TopicId::GENERAL,
-            action: TopicsAction::AllowAll,
-        };
-        assert_eq!(data.to_data_string(), "topics:12345:0:all");
-    }
-
-    /// The payloads the picker offers, in order. Language-independent, unlike the labels.
-    fn keyboard_actions(allowed: &AllowedTopics, current: TopicId) -> Vec<String> {
-        build_keyboard(allowed, current, UserId(1), &LanguageCode::new("en".to_owned()))
-            .inline_keyboard
-            .into_iter()
-            .flatten()
-            .filter_map(|button| match button.kind {
-                InlineKeyboardButtonKind::CallbackData(data) => Some(data),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn allowed_topics(ids: &[u32]) -> AllowedTopics {
-        AllowedTopics::new(ids.iter().map(|id| TopicId::new(*id)).collect())
-    }
-
-    /// Lifting a restriction is only on offer when there is one to lift.
-    #[test]
-    fn test_the_unrestricted_chat_is_only_offered_to_narrow_down() {
-        let actions = keyboard_actions(&AllowedTopics::default(), TopicId::new(7));
-        assert_eq!(actions, vec!["topics:1:7:a:7"]);
-    }
-
-    #[test]
-    fn test_a_restricted_chat_can_always_lift_the_restriction() {
-        // standing in an allowed topic: forbid it, or drop the restriction
-        let actions = keyboard_actions(&allowed_topics(&[7, 42]), TopicId::new(7));
-        assert_eq!(actions, vec!["topics:1:7:f:7", "topics:1:7:all"]);
-
-        // standing in a forbidden one: allow it, or drop the restriction
-        let actions = keyboard_actions(&allowed_topics(&[42]), TopicId::new(7));
-        assert_eq!(actions, vec!["topics:1:7:a:7", "topics:1:7:all"]);
-    }
-
-    #[test]
-    fn test_callback_data_round_trip() {
-        for action in [TopicsAction::Allow(TopicId::new(42)),
-                       TopicsAction::Forbid(TopicId::GENERAL),
-                       TopicsAction::AllowAll] {
-            let parsed = round_trip(action);
-            assert_eq!(parsed.uid, UserId(12345));
-            assert_eq!(parsed.current, TopicId::new(7));
-            assert_eq!(parsed.action, action);
-        }
     }
 }
